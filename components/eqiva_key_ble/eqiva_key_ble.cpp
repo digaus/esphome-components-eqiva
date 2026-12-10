@@ -20,6 +20,7 @@ void EqivaKeyBle::dump_config() {
   // Keys are secrets: only report whether they are set.
   ESP_LOGCONFIG(TAG, "  UserKey: %s", clientState.user_key.length() == 16 ? "set" : "missing/invalid");
   ESP_LOGCONFIG(TAG, "  UserId: %d", clientState.user_id);
+  ESP_LOGCONFIG(TAG, "  Command timeout (open/unlock): %u ms", (unsigned) commandTimeout);
   ESP_LOGCONFIG(TAG, "  CardKey: %s", clientState.card_key.length() > 0 ? "set" : "not set");
 
 }
@@ -193,6 +194,8 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               ESP_LOGI(TAG, "Pairing successfull, please copy user_key: %s and user_id: %d into your yaml", string_to_hex(clientState.user_key).c_str(), clientState.user_id);
             }
             clientState.card_key.clear();
+            publish(this->user_key_sensor_, string_to_hex(clientState.user_key));
+            publish(this->user_id_sensor_, std::to_string((uint8_t) clientState.user_id));
           }
           msgdata = decrypted;
           ESP_LOGD(TAG, "# Decrypted: ");
@@ -244,8 +247,12 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               }
 
               int user_id = message.getUserId();
-              publish(this->user_key_sensor_, string_to_hex(clientState.user_key));
-              publish(this->user_id_sensor_, std::to_string(user_id));
+              // While pairing (card key set) the key is not confirmed yet; it is published
+              // when the first secure message validates with it (see pairing success above).
+              if (clientState.card_key.empty()) {
+                publish(this->user_key_sensor_, string_to_hex(clientState.user_key));
+                publish(this->user_id_sensor_, std::to_string(user_id));
+              }
 
               sendingNonce = false;
               nonceRetries = 0;
@@ -258,13 +265,20 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
                   delete currentMsg;
                   currentMsg = nullptr;
                 }
+                if ((uint8_t) clientState.user_id == 255) {
+                  ESP_LOGW(TAG, "Lock answered user_id 255: pairing will fail. Is the lock in pairing mode "
+                                "(hold the open button for 5 s)?");
+                }
                 finishPair();
               } else if (currentMsg != nullptr) {
                 // Detach before sending: on success sendMessage() deletes the message,
                 // on failure it re-retains it via retainMessage() (no leak, no loss).
                 eQ3Message::Message *pending = currentMsg;
+                const uint32_t since = pendingSince;
                 currentMsg = nullptr;
-                sendMessage(pending, false);
+                if (!sendMessage(pending, false) && currentMsg == pending) {
+                  pendingSince = since;  // keep the original expiry time
+                }
               }
               break;
           }
@@ -502,6 +516,7 @@ void EqivaKeyBle::retainMessage(eQ3Message::Message *msg) {
       delete currentMsg;
     }
     currentMsg = msg;
+    pendingSince = millis();
 }
 
 void EqivaKeyBle::sendFragment() {
@@ -544,10 +559,27 @@ void EqivaKeyBle::handleWriteFailure(int err) {
     clientState.remote_session_nonce.clear();
 }
 
+// open/unlock must not run long after the request; lock/status keep waiting (Human decision).
+// id 0x87 is only used by eQ3Message::CommandMessage (see eQ3_message.cpp), so the cast is safe.
+bool EqivaKeyBle::isExpiringCommand(eQ3Message::Message *msg) {
+    if (msg == nullptr || msg->id != (char) 0x87) {
+      return false;
+    }
+    const char command = static_cast<eQ3Message::CommandMessage *>(msg)->command;
+    return command == (char) UNLOCK || command == (char) OPEN;
+}
+
 void EqivaKeyBle::watchdog() {
   const uint32_t now = millis();
 
-  // (Task 2 inserts the pending-command expiry here, before the connection check.)
+  // Runs regardless of the connection state: the typical case is an unreachable lock.
+  if (isExpiringCommand(currentMsg) && now - pendingSince > commandTimeout) {
+    const bool open = static_cast<eQ3Message::CommandMessage *>(currentMsg)->command == (char) OPEN;
+    ESP_LOGW(TAG, "Pending %s dropped: lock not reachable within %u ms", open ? "open" : "unlock",
+             (unsigned) commandTimeout);
+    delete currentMsg;
+    currentMsg = nullptr;
+  }
 
   if (this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
     return;

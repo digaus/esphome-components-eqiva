@@ -57,6 +57,9 @@ class EqivaKeyBle : public BLEClientBase {
     uint32_t nonceSentAt{0};
     uint8_t nonceRetries{0};
     uint8_t writeFailures{0};
+    uint32_t pendingSince{0};       // millis() when currentMsg was retained
+    uint32_t commandTimeout{20000}; // pending open/unlock expire after this
+    static bool isExpiringCommand(eQ3Message::Message *msg);
     eQ3Message::Message *currentMsg{nullptr};
     bool requestPair{false};
 
@@ -102,6 +105,7 @@ class EqivaKeyBle : public BLEClientBase {
         void set_user_id(int user_id) {
             clientState.user_id = user_id;
         }
+        void set_command_timeout(uint32_t command_timeout) { commandTimeout = command_timeout; }
         void set_user_key(std::string user_key) {
             if (user_key.length() > 0) {
                 clientState.user_key = hexstring_to_string(user_key);
