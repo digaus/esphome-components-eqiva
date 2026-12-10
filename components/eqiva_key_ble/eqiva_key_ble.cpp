@@ -20,7 +20,11 @@ void EqivaKeyBle::dump_config() {
   // Keys are secrets: only report whether they are set.
   ESP_LOGCONFIG(TAG, "  UserKey: %s", clientState.user_key.length() == 16 ? "set" : "missing/invalid");
   ESP_LOGCONFIG(TAG, "  UserId: %d", clientState.user_id);
-  ESP_LOGCONFIG(TAG, "  Command timeout (open/unlock): %u ms", (unsigned) commandTimeout);
+  if (commandTimeout == 0) {
+    ESP_LOGCONFIG(TAG, "  Command timeout (open/unlock): disabled");
+  } else {
+    ESP_LOGCONFIG(TAG, "  Command timeout (open/unlock): %u ms", (unsigned) commandTimeout);
+  }
   ESP_LOGCONFIG(TAG, "  CardKey: %s", clientState.card_key.length() > 0 ? "set" : "not set");
 
 }
@@ -571,8 +575,9 @@ bool EqivaKeyBle::isExpiringCommand(eQ3Message::Message *msg) {
 }
 
 // Drops a pending open/unlock whose command_timeout has passed. Returns true if dropped.
+// command_timeout: 0s disables the expiry.
 bool EqivaKeyBle::dropExpiredPending(uint32_t now) {
-    if (!isExpiringCommand(currentMsg) || now - pendingSince <= commandTimeout) {
+    if (commandTimeout == 0 || !isExpiringCommand(currentMsg) || now - pendingSince <= commandTimeout) {
       return false;
     }
     const bool open = static_cast<eQ3Message::CommandMessage *>(currentMsg)->command == (char) OPEN;
