@@ -24,11 +24,19 @@ void EqivaKeyBle::dump_config() {
 
 }
 
+void EqivaKeyBle::setup() {
+  BLEClientBase::setup();
+  // Runs via the scheduler, i.e. also while BLEClientBase has disabled its loop() (idle).
+  this->set_interval("eqiva_watchdog", WATCHDOG_INTERVAL_MS, [this]() { this->watchdog(); });
+}
+
 void EqivaKeyBle::resetSession() {
   while (!this->sendQueue.empty()) {
     this->sendQueue.pop();
   }
   this->sending = 0;
+  this->nonceRetries = 0;
+  this->writeFailures = 0;
   this->sendingNonce = false;
   this->clientState.remote_session_nonce.clear();
   this->clientState.local_session_nonce.clear();
@@ -50,8 +58,9 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
   switch (event) {
     case ESP_GATTC_SEARCH_CMPL_EVT: {
       if (this->state() == espbt::ClientState::ESTABLISHED) {
-        clientState.remote_session_nonce.clear();
-        clientState.local_session_nonce.clear();
+        // New connection: start from a clean session even if the previous link was torn
+        // down without CLOSE/DISCONNECT event (BLEClientBase safety timeout, BLE disable).
+        resetSession();
         write = this->get_characteristic(esp32_ble_tracker::ESPBTUUID::from_raw("58e06900-15d8-11e6-b737-0002a5d5c51b"), esp32_ble_tracker::ESPBTUUID::from_raw("3141dd40-15db-11e6-a24b-0002a5d5c51b"));
         read = this->get_characteristic(esp32_ble_tracker::ESPBTUUID::from_raw("58e06900-15d8-11e6-b737-0002a5d5c51b"), esp32_ble_tracker::ESPBTUUID::from_raw("359d4820-15db-11e6-82bd-0002a5d5c51b"));
         if (write == nullptr || read == nullptr) {
@@ -103,8 +112,15 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
     }
     case ESP_GATTC_WRITE_CHAR_EVT: {
       ESP_LOGD(TAG, "ESP_GATTC_WRITE_CHAR_EVT");
-      unsigned long currentMillis = getTime();
-      ESP_LOGI(TAG, "Send successfull: %lu | %lu | %lu", sending, currentMillis,  currentMillis - sending);
+      if (param->write.status != ESP_GATT_OK) {
+        sending = 0;
+        handleWriteFailure(param->write.status);
+        break;
+      }
+      if (sending != 0) {
+        ESP_LOGI(TAG, "Send successful after %u ms", (unsigned) (millis() - sending));
+      }
+      writeFailures = 0;
       sending = 0;
       sendFragment();
       break;
@@ -232,6 +248,7 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               publish(this->user_id_sensor_, std::to_string(user_id));
 
               sendingNonce = false;
+              nonceRetries = 0;
               if (requestPair) {
                 // Pairing goes first: a pending message (e.g. a status poll) would otherwise
                 // be sent instead and the pairing request would never go out.
@@ -377,17 +394,29 @@ void EqivaKeyBle::finishPair() {
   }
 
 void EqivaKeyBle::sendNonce() {
+    // Only when connected; SEARCH_CMPL calls init() after every (re)connect anyway.
+    if (this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
+      sendingNonce = false;
+      return;
+    }
+    // Fragments still queued were encrypted for the old session.
+    while (!sendQueue.empty()) {
+      sendQueue.pop();
+    }
+    sending = 0;
     sendingNonce = true;
+    nonceSentAt = millis();
     clientState.local_session_nonce.clear();
     for (int i = 0; i < 8; i++)
-        clientState.local_session_nonce.append(1,esp_random());
-  
+        clientState.local_session_nonce.append(1, (char) esp_random());
+
     auto *noncemsg = new eQ3Message::Connection_Request_Message;
     sendMessage(noncemsg, true);
 }
 
 bool EqivaKeyBle::sendMessage(eQ3Message::Message *msg, bool nonce) {
-    if (((sendingNonce == false && clientState.remote_session_nonce.length() > 0) || nonce) && this->state() == espbt::ClientState::ESTABLISHED) {
+    const bool connected = this->state() == espbt::ClientState::ESTABLISHED && write != nullptr;
+    if (((sendingNonce == false && clientState.remote_session_nonce.length() > 0) || nonce) && connected) {
       ESP_LOGD(TAG, "Start send message");
       std::string data;
       if (msg->isSecure()) {
@@ -421,36 +450,29 @@ bool EqivaKeyBle::sendMessage(eQ3Message::Message *msg, bool nonce) {
           if (frag.data.length() < 16)
               frag.data.append(16 - (frag.data.length() % 16), 0);  // padding
           sendQueue.push(frag);
-          sendFragment();
       }
+      // Queue all fragments before the first write: a synchronous write failure can then
+      // clear the whole message, and no fragment is pushed after a renegotiation.
+      sendFragment();
       delete msg;
       return true;
     } else {
       ESP_LOGI(TAG, "Retaining message...");
-      unsigned long currentMillis = getTime();
-      // ESP_LOGE(TAG, "Millis: %d | %d", sending, currentMillis);
-      if (sending > 0 && currentMillis - sending > 3) {
-        sending = 0;
-        if (sendingNonce) {
-          ESP_LOGI(TAG, "Nonce timeout, sending again...");
-          sendNonce();
-        } else {
-          // The send condition above does not depend on `sending`, so an immediate
-          // retry would fail again. Keep the message until the next nonce exchange.
-          ESP_LOGI(TAG, "Message timeout, keeping message for next session");
-        }
-        retainMessage(msg);
-      } else {
-        if (sendingNonce) {
-          ESP_LOGI(TAG, "Reason: exchanging nonce");
-        }
-        if (clientState.remote_session_nonce.length() == 0) {
-          ESP_LOGI(TAG, "Reason: no remote session");
-        }
-        if (this->state() != espbt::ClientState::ESTABLISHED) {
-          ESP_LOGI(TAG, "Reason: lock not connected");
-        }
-        retainMessage(msg);
+      if (sendingNonce) {
+        ESP_LOGI(TAG, "Reason: exchanging nonce");
+      }
+      if (clientState.remote_session_nonce.length() == 0) {
+        ESP_LOGI(TAG, "Reason: no remote session");
+      }
+      if (!connected) {
+        ESP_LOGI(TAG, "Reason: lock not connected");
+      }
+      retainMessage(msg);
+      // Connected but without session (e.g. after an auth mismatch or a write failure):
+      // renegotiate now. Timeouts (nonce / write) are handled by watchdog().
+      if (connected && !sendingNonce && clientState.remote_session_nonce.empty() &&
+          clientState.user_key.length() == 16) {
+        init();
       }
       return false;
     }
@@ -483,17 +505,87 @@ void EqivaKeyBle::retainMessage(eQ3Message::Message *msg) {
 }
 
 void EqivaKeyBle::sendFragment() {
-    unsigned long currentMillis = getTime();
-    ESP_LOGD(TAG, "Check send frag: %s, %s", sendQueue.empty()  ? "empty" : "not-empty", sending > 0 ? "sending" : "not-sending");
-    if (sendQueue.empty() || (sending > 0 && currentMillis - sending <= 3) || this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
+    const uint32_t now = millis();
+    if (sendQueue.empty() || this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
       return;
     }
-
-    sending = currentMillis;
+    if (sending != 0 && now - sending <= SEND_TIMEOUT_MS) {
+      return;  // previous fragment not acknowledged yet
+    }
+    sending = now == 0 ? 1 : now;  // 0 means "nothing in flight"
     std::string data = sendQueue.front().data;
     sendQueue.pop();
     ESP_LOGD(TAG, "Sending fragment: %s", string_to_hex(data).c_str());
-    write->write_value((uint8_t *) (data.c_str()), 16, ESP_GATT_WRITE_TYPE_RSP);
+    esp_err_t err = write->write_value((uint8_t *) (data.c_str()), 16, ESP_GATT_WRITE_TYPE_RSP);
+    if (err != ESP_OK) {
+      sending = 0;
+      handleWriteFailure(err);
+    }
+}
+
+// A fragment write failed: the message in flight is incomplete and the lock discards it.
+// Drop the session; it is renegotiated by the next sendMessage() (retain branch) or by
+// watchdog() if a message is pending. Never renegotiate here: a synchronous failure would
+// recurse (init -> sendNonce -> sendMessage -> sendFragment) and escalate transient
+// congestion to an immediate disconnect. After MAX_WRITE_FAILURES in a row reconnect.
+// The counter is reset only by a successful ack or resetSession(), never here.
+void EqivaKeyBle::handleWriteFailure(int err) {
+    if (++writeFailures >= MAX_WRITE_FAILURES) {
+      ESP_LOGW(TAG, "Write failed %u times in a row (last error %d), reconnecting", (unsigned) writeFailures, err);
+      this->disconnect();
+      return;
+    }
+    ESP_LOGW(TAG, "Write failed (error %d), session dropped; the message in flight is lost", err);
+    while (!sendQueue.empty()) {
+      sendQueue.pop();
+    }
+    sending = 0;
+    sendingNonce = false;
+    clientState.remote_session_nonce.clear();
+}
+
+void EqivaKeyBle::watchdog() {
+  const uint32_t now = millis();
+
+  // (Task 2 inserts the pending-command expiry here, before the connection check.)
+
+  if (this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
+    return;
+  }
+
+  // Nonce answer (0x03) missing: request again via init() (checks the user key),
+  // reconnect after MAX_NONCE_RETRIES resends.
+  if (sendingNonce) {
+    if (now - nonceSentAt > SEND_TIMEOUT_MS) {
+      if (++nonceRetries > MAX_NONCE_RETRIES) {
+        ESP_LOGW(TAG, "No nonce answer after %u resends, reconnecting", (unsigned) MAX_NONCE_RETRIES);
+        this->disconnect();  // resetSession() on CLOSE/DISCONNECT/SEARCH_CMPL resets the counter
+        return;
+      }
+      ESP_LOGI(TAG, "Nonce timeout, sending again (%u/%u)", (unsigned) nonceRetries, (unsigned) MAX_NONCE_RETRIES);
+      init();
+    }
+    return;
+  }
+
+  // Write ack missing: release the send lock (previous behaviour after 3 s, but no longer
+  // dependent on the next BLE event). Then keep the queue moving whenever it is not empty;
+  // sendFragment() gates itself on SEND_TIMEOUT_MS. This also covers notifications that
+  // cleared `sending` but returned early without sending (short/malformed/auth mismatch).
+  if (sending != 0 && now - sending > SEND_TIMEOUT_MS) {
+    ESP_LOGW(TAG, "Write timeout, continuing with the next fragment");
+    sending = 0;
+  }
+  if (!sendQueue.empty()) {
+    sendFragment();
+  }
+
+  // Message waiting but no session (e.g. after an auth mismatch or a write failure): renegotiate.
+  if (currentMsg != nullptr && clientState.remote_session_nonce.empty() &&
+      clientState.user_key.length() == 16) {
+    ESP_LOGI(TAG, "No session, renegotiating nonce");
+    init();
+  }
 }
 
 
