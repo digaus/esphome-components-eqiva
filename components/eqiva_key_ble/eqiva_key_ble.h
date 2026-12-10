@@ -25,6 +25,7 @@ class EqivaKeyBle;
 
 class EqivaKeyBle : public BLEClientBase {
     bool sendMessage(eQ3Message::Message *msg, bool nonce);
+    void retainMessage(eQ3Message::Message *msg);
     void sendFragment();
     void sendNonce();
     void init();
