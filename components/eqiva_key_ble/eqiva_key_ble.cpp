@@ -270,7 +270,8 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
                                 "(hold the open button for 5 s)?");
                 }
                 finishPair();
-              } else if (currentMsg != nullptr) {
+              } else if (currentMsg != nullptr && !dropExpiredPending(millis())) {
+                // Check expiry here too, the watchdog only runs every 500 ms.
                 // Detach before sending: on success sendMessage() deletes the message,
                 // on failure it re-retains it via retainMessage() (no leak, no loss).
                 eQ3Message::Message *pending = currentMsg;
@@ -569,17 +570,24 @@ bool EqivaKeyBle::isExpiringCommand(eQ3Message::Message *msg) {
     return command == (char) UNLOCK || command == (char) OPEN;
 }
 
-void EqivaKeyBle::watchdog() {
-  const uint32_t now = millis();
-
-  // Runs regardless of the connection state: the typical case is an unreachable lock.
-  if (isExpiringCommand(currentMsg) && now - pendingSince > commandTimeout) {
+// Drops a pending open/unlock whose command_timeout has passed. Returns true if dropped.
+bool EqivaKeyBle::dropExpiredPending(uint32_t now) {
+    if (!isExpiringCommand(currentMsg) || now - pendingSince <= commandTimeout) {
+      return false;
+    }
     const bool open = static_cast<eQ3Message::CommandMessage *>(currentMsg)->command == (char) OPEN;
     ESP_LOGW(TAG, "Pending %s dropped: lock not reachable within %u ms", open ? "open" : "unlock",
              (unsigned) commandTimeout);
     delete currentMsg;
     currentMsg = nullptr;
-  }
+    return true;
+}
+
+void EqivaKeyBle::watchdog() {
+  const uint32_t now = millis();
+
+  // Runs regardless of the connection state: the typical case is an unreachable lock.
+  dropExpiredPending(now);
 
   if (this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
     return;
@@ -612,8 +620,9 @@ void EqivaKeyBle::watchdog() {
     sendFragment();
   }
 
-  // Message waiting but no session (e.g. after an auth mismatch or a write failure): renegotiate.
-  if (currentMsg != nullptr && clientState.remote_session_nonce.empty() &&
+  // Message or pairing waiting but no session (e.g. after an auth mismatch or a failed
+  // nonce write): renegotiate. Bounded by nonceRetries / writeFailures.
+  if ((currentMsg != nullptr || requestPair) && clientState.remote_session_nonce.empty() &&
       clientState.user_key.length() == 16) {
     ESP_LOGI(TAG, "No session, renegotiating nonce");
     init();
