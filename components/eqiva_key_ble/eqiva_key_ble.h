@@ -60,6 +60,7 @@ class EqivaKeyBle : public BLEClientBase {
     uint32_t pendingSince{0};       // millis() when currentMsg was retained
     uint32_t commandTimeout{20000}; // pending open/unlock expire after this
     static bool isExpiringCommand(eQ3Message::Message *msg);
+    bool dropExpiredPending(uint32_t now);
     eQ3Message::Message *currentMsg{nullptr};
     bool requestPair{false};
 
@@ -139,6 +140,12 @@ class EqivaKeyBle : public BLEClientBase {
 
         void set_state(esphome::esp32_ble_tracker::ClientState st) {
             BLEClientBase::set_state(st);
+            // The link is gone, also when BLEClientBase tears it down without CLOSE_EVT
+            // (DISCONNECTING timeout, BLE disable): the characteristic pointers are freed and
+            // no session state may survive into the next connection.
+            if (st == espbt::ClientState::IDLE || st == espbt::ClientState::INIT) {
+                resetSession();
+            }
             publishIfChanged(this->lock_ble_state_sensor_, getClientState());
         };
         void setup() override;
