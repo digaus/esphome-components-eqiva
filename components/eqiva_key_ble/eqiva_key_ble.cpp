@@ -57,7 +57,13 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
     }
     case ESP_GATTC_DISCONNECT_EVT: {
       ESP_LOGD(TAG, "ESP_GATTC_DISCONNECT_EVT");
-    
+      while (!this->sendQueue.empty()) {
+        this->sendQueue.pop();
+      }
+      this->sending = 0;
+      this->sendingNonce = false;
+      this->clientState.remote_session_nonce.clear();
+      this->clientState.local_session_nonce.clear();
       break;
     }
     case ESP_GATTC_SEARCH_RES_EVT: {
@@ -80,6 +86,12 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
       ESP_LOGD(TAG, "ESP_GATTC_NOTIFY_EVT");
       sending = 0;
       if (param != NULL) {
+        // A fragment needs at least the status byte and the type byte; shorter
+        // payloads would make MessageFragment::getData() throw (substr out of range).
+        if (param->notify.value_len < 2) {
+          ESP_LOGW(TAG, "Ignoring notification with invalid length %u", (unsigned) param->notify.value_len);
+          break;
+        }
 
         eQ3Message::MessageFragment frag;
 
@@ -98,9 +110,13 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
         ss << frag.getData();
         std::string msgdata = ss.str();
         if (eQ3Message::Message::isTypeSecure(msgtype)) {
-          auto msg_security_counter = static_cast<uint16_t>(msgdata[msgdata.length() - 6]);
+          if (msgdata.length() < 7) {
+            ESP_LOGW(TAG, "Malformed secure message: length %zu < 7", msgdata.length());
+            return true;
+          }
+          auto msg_security_counter = static_cast<uint16_t>(static_cast<uint8_t>(msgdata[msgdata.length() - 6]));
           msg_security_counter <<= 8;
-          msg_security_counter += msgdata[msgdata.length() - 5];
+          msg_security_counter += static_cast<uint8_t>(msgdata[msgdata.length() - 5]);
           if (msg_security_counter <= clientState.remote_security_counter) {
               ESP_LOGD(TAG,"Remote security counter missmatch");
               return true;
@@ -155,6 +171,10 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
           case 0x03: {
               // Nonce success
               ESP_LOGD(TAG, "Case 0x03");
+              if (msgdata.length() < 10) {
+                ESP_LOGW(TAG, "Connection info message too short (len: %zu)", msgdata.length());
+                break;
+              }
               eQ3Message::Connection_Info_Message message;
               message.data = msgdata;
               clientState.user_id = message.getUserId();
@@ -174,9 +194,12 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               this->user_id_sensor_->publish_state(std::to_string(user_id));
   
               sendingNonce = false;
-              if (currentMsg != NULL) {
-                sendMessage(currentMsg, false);
-                currentMsg = NULL;
+              if (currentMsg != nullptr) {
+                // Detach before sending: on success sendMessage() deletes the message,
+                // on failure it re-retains it via retainMessage() (no leak, no loss).
+                eQ3Message::Message *pending = currentMsg;
+                currentMsg = nullptr;
+                sendMessage(pending, false);
               } else if (requestPair) {
                 finishPair();
                 requestPair = false;
@@ -186,6 +209,10 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
 
           case 0x83: {
               ESP_LOGD(TAG, "Case 0x83");
+              if (msgdata.length() < 3) {
+                ESP_LOGW(TAG, "Status info message too short (len: %zu)", msgdata.length());
+                break;
+              }
               // status info
               eQ3Message::Status_Info_Message message;
               message.data = msgdata;
@@ -359,7 +386,7 @@ bool EqivaKeyBle::sendMessage(eQ3Message::Message *msg, bool nonce) {
           sendQueue.push(frag);
           sendFragment();
       }
-      free(msg);
+      delete msg;
       return true;
     } else {
       ESP_LOGI(TAG, "Retaining message...");
@@ -370,13 +397,12 @@ bool EqivaKeyBle::sendMessage(eQ3Message::Message *msg, bool nonce) {
         if (sendingNonce) {
           ESP_LOGI(TAG, "Nonce timeout, sending again...");
           sendNonce();
-          currentMsg = msg;
         } else {
-          ESP_LOGI(TAG, "Message timeout, sending again...");
-          currentMsg = msg;
-          sendMessage(currentMsg, false);
-          currentMsg = NULL;
+          // The send condition above does not depend on `sending`, so an immediate
+          // retry would fail again. Keep the message until the next nonce exchange.
+          ESP_LOGI(TAG, "Message timeout, keeping message for next session");
         }
+        retainMessage(msg);
       } else {
         if (sendingNonce) {
           ESP_LOGI(TAG, "Reason: exchanging nonce");
@@ -387,10 +413,36 @@ bool EqivaKeyBle::sendMessage(eQ3Message::Message *msg, bool nonce) {
         if (this->state() != espbt::ClientState::ESTABLISHED) {
           ESP_LOGI(TAG, "Reason: lock not connected");
         }
-        currentMsg = msg;
+        retainMessage(msg);
       }
       return false;
     }
+}
+
+// Takes ownership of msg. Only one message is kept until the next successful
+// nonce exchange (see case 0x03 in gattc_event_handler).
+void EqivaKeyBle::retainMessage(eQ3Message::Message *msg) {
+    if (msg == nullptr || msg == currentMsg) {
+      return;
+    }
+    // Nonce requests are regenerated by init()/sendNonce() on every (re)connect.
+    // A retained one would later be sent as a regular message with a stale nonce
+    // and could displace a pending user command.
+    if (msg->id == 0x02) {
+      delete msg;
+      return;
+    }
+    if (currentMsg != nullptr) {
+      // A status poll must not displace a pending command (e.g. lock/unlock).
+      if (msg->id == (char) 0x82 && currentMsg->id != (char) 0x82) {
+        ESP_LOGD(TAG, "Dropping status request, keeping pending message 0x%02x", (uint8_t) currentMsg->id);
+        delete msg;
+        return;
+      }
+      ESP_LOGW(TAG, "Replacing pending message 0x%02x with 0x%02x", (uint8_t) currentMsg->id, (uint8_t) msg->id);
+      delete currentMsg;
+    }
+    currentMsg = msg;
 }
 
 void EqivaKeyBle::sendFragment() {
