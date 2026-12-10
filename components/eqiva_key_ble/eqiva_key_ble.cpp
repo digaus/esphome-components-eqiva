@@ -17,21 +17,35 @@ static const char *const TAG = "eqiva_key_ble";
 void EqivaKeyBle::dump_config() {
   ESP_LOGCONFIG(TAG, "Eqiva Key-BLE:");
   ESP_LOGCONFIG(TAG, "  Address: %s", this->address_str());
-  ESP_LOGCONFIG(TAG, "  UserKey: %s", clientState.user_key.length() > 0 ? string_to_hex(clientState.user_key).c_str() : "");
+  // Keys are secrets: only report whether they are set.
+  ESP_LOGCONFIG(TAG, "  UserKey: %s", clientState.user_key.length() == 16 ? "set" : "missing/invalid");
   ESP_LOGCONFIG(TAG, "  UserId: %d", clientState.user_id);
-  ESP_LOGCONFIG(TAG, "  CardKey: %s", clientState.card_key.c_str());
+  ESP_LOGCONFIG(TAG, "  CardKey: %s", clientState.card_key.length() > 0 ? "set" : "not set");
 
+}
+
+void EqivaKeyBle::resetSession() {
+  while (!this->sendQueue.empty()) {
+    this->sendQueue.pop();
+  }
+  this->sending = 0;
+  this->sendingNonce = false;
+  this->clientState.remote_session_nonce.clear();
+  this->clientState.local_session_nonce.clear();
+  // BLEClientBase releases the services on disconnect, the characteristic pointers become invalid.
+  this->write = nullptr;
+  this->read = nullptr;
 }
 
 bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t esp_gattc_if,
                                     esp_ble_gattc_cb_param_t *param) {
-                                      
-  this->mac_address_sensor_->publish_state(this->address_str());
+
+  publishIfChanged(this->mac_address_sensor_, this->address_str());
 
   if (!BLEClientBase::gattc_event_handler(event, esp_gattc_if, param))
     return false;
 
-  this->lock_ble_state_sensor_->publish_state(getClientState());
+  publishIfChanged(this->lock_ble_state_sensor_, getClientState());
 
   switch (event) {
     case ESP_GATTC_SEARCH_CMPL_EVT: {
@@ -40,11 +54,26 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
         clientState.local_session_nonce.clear();
         write = this->get_characteristic(esp32_ble_tracker::ESPBTUUID::from_raw("58e06900-15d8-11e6-b737-0002a5d5c51b"), esp32_ble_tracker::ESPBTUUID::from_raw("3141dd40-15db-11e6-a24b-0002a5d5c51b"));
         read = this->get_characteristic(esp32_ble_tracker::ESPBTUUID::from_raw("58e06900-15d8-11e6-b737-0002a5d5c51b"), esp32_ble_tracker::ESPBTUUID::from_raw("359d4820-15db-11e6-82bd-0002a5d5c51b"));
+        if (write == nullptr || read == nullptr) {
+          ESP_LOGE(TAG, "Eqiva characteristics not found, reconnecting");
+          write = nullptr;
+          read = nullptr;
+          this->disconnect();
+          break;
+        }
         esp_err_t errRc = ::esp_ble_gattc_register_for_notify(
           this->gattc_if_,
           this->remote_bda_,
           read->handle
         );
+        if (errRc != ESP_OK) {
+          // Without the notification registration no answers from the lock arrive.
+          ESP_LOGW(TAG, "register_for_notify failed (%d), reconnecting", errRc);
+          write = nullptr;
+          read = nullptr;
+          this->disconnect();
+          break;
+        }
 
         init();
         if (currentMsg == NULL && requestPair == false && clientState.user_key.length() > 0 && clientState.user_id < 255) {
@@ -57,13 +86,15 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
     }
     case ESP_GATTC_DISCONNECT_EVT: {
       ESP_LOGD(TAG, "ESP_GATTC_DISCONNECT_EVT");
-      while (!this->sendQueue.empty()) {
-        this->sendQueue.pop();
-      }
-      this->sending = 0;
-      this->sendingNonce = false;
-      this->clientState.remote_session_nonce.clear();
-      this->clientState.local_session_nonce.clear();
+      resetSession();
+      break;
+    }
+    case ESP_GATTC_CLOSE_EVT: {
+      // On an active disconnect CLOSE arrives first. If the address was changed meanwhile
+      // (connect/pair with another lock), BLEClientBase drops the later DISCONNECT_EVT
+      // because it no longer matches remote_bda_, so the session must be reset here too.
+      ESP_LOGD(TAG, "ESP_GATTC_CLOSE_EVT");
+      resetSession();
       break;
     }
     case ESP_GATTC_SEARCH_RES_EVT: {
@@ -112,6 +143,7 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
         if (eQ3Message::Message::isTypeSecure(msgtype)) {
           if (msgdata.length() < 7) {
             ESP_LOGW(TAG, "Malformed secure message: length %zu < 7", msgdata.length());
+            sendFragment();  // `sending` was reset above, keep the send queue moving
             return true;
           }
           auto msg_security_counter = static_cast<uint16_t>(static_cast<uint8_t>(msgdata[msgdata.length() - 6]));
@@ -119,6 +151,7 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
           msg_security_counter += static_cast<uint8_t>(msgdata[msgdata.length() - 5]);
           if (msg_security_counter <= clientState.remote_security_counter) {
               ESP_LOGD(TAG,"Remote security counter missmatch");
+              sendFragment();  // `sending` was reset above, keep the send queue moving
               return true;
           }
           clientState.remote_security_counter = msg_security_counter;
@@ -137,7 +170,12 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               return true;
           }
           if(clientState.card_key.length() > 0 && clientState.user_id != 255) {
-            ESP_LOGI(TAG, "Pairing successfull, please copy user_key: %s and user_id: %d into your yaml", string_to_hex(clientState.user_key).c_str(), clientState.user_id);
+            if (this->user_key_sensor_ != nullptr) {
+              ESP_LOGI(TAG, "Pairing successfull, user_id: %d (user_key is shown in the user_key text sensor)", clientState.user_id);
+            } else {
+              // Without the text sensor the log is the only place to get the key from.
+              ESP_LOGI(TAG, "Pairing successfull, please copy user_key: %s and user_id: %d into your yaml", string_to_hex(clientState.user_key).c_str(), clientState.user_id);
+            }
             clientState.card_key.clear();
           }
           msgdata = decrypted;
@@ -190,19 +228,26 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               }
 
               int user_id = message.getUserId();
-              this->user_key_sensor_->publish_state(string_to_hex(clientState.user_key).c_str());
-              this->user_id_sensor_->publish_state(std::to_string(user_id));
-  
+              publish(this->user_key_sensor_, string_to_hex(clientState.user_key));
+              publish(this->user_id_sensor_, std::to_string(user_id));
+
               sendingNonce = false;
-              if (currentMsg != nullptr) {
+              if (requestPair) {
+                // Pairing goes first: a pending message (e.g. a status poll) would otherwise
+                // be sent instead and the pairing request would never go out.
+                requestPair = false;
+                if (currentMsg != nullptr) {
+                  ESP_LOGD(TAG, "Dropping pending message 0x%02x for pairing", (uint8_t) currentMsg->id);
+                  delete currentMsg;
+                  currentMsg = nullptr;
+                }
+                finishPair();
+              } else if (currentMsg != nullptr) {
                 // Detach before sending: on success sendMessage() deletes the message,
                 // on failure it re-retains it via retainMessage() (no leak, no loss).
                 eQ3Message::Message *pending = currentMsg;
                 currentMsg = nullptr;
                 sendMessage(pending, false);
-              } else if (requestPair) {
-                finishPair();
-                requestPair = false;
               }
               break;
           }
@@ -239,8 +284,8 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
                   break;
                 }
               }
-              this->lock_status_sensor_->publish_state(lockStatus);
-              this->low_battery_sensor_->publish_state(message.isBatteryLow() ? "true" : "false");
+              publish(this->lock_status_sensor_, lockStatus);
+              publish(this->low_battery_sensor_, message.isBatteryLow() ? "true" : "false");
 
               ESP_LOGD(TAG, "# Lock state: %d", message.getLockStatus());
               ESP_LOGD(TAG, "# Battery low: %s", message.isBatteryLow() ? "true" : "false");
@@ -267,7 +312,7 @@ void EqivaKeyBle::init() {
     if(clientState.user_key.length() == 16) {
       sendNonce();
     } else {
-      ESP_LOGE(TAG, "User Error: (Key: %s, ID:  %d)", clientState.user_key.c_str(), clientState.user_id);
+      ESP_LOGE(TAG, "User Error: user_key missing or invalid (%u bytes), user_id %d", (unsigned) clientState.user_key.length(), clientState.user_id);
     }
 }
 void EqivaKeyBle::sendCommand(CommandType command) {
@@ -288,19 +333,11 @@ void EqivaKeyBle::startPair() {
       clientState.user_id = 255;
       clientState.user_key.clear();
       clientState.remote_session_nonce.clear();
-        srand((unsigned int)time(NULL));
-      auto randchar = []() -> char
-      {
-          const char charset[] =
-          "0123456789"
-          "abcdefghijklmnopqrstuvwxyz";
-          const size_t max_index = (sizeof(charset) - 1);
-          return charset[ rand() % max_index ];
-      };
-      std::string str(16,0);
-      std::generate_n( str.begin(), 16, randchar );
-      clientState.user_key = str;
-      ESP_LOGI(TAG, "CardKey: %s", clientState.card_key.c_str());
+      // 16 random bytes from the hardware RNG. Previously rand() seeded with time(NULL)
+      // over [0-9a-z] only, which made the key guessable from the pairing time.
+      uint8_t key[16];
+      esp_fill_random(key, sizeof(key));
+      clientState.user_key = std::string((char *) key, sizeof(key));
       ESP_LOGI(TAG, "Please press and hold open button for 5 seconds to enter pairing mode");
       ESP_LOGI(TAG, "Trying to pair...");
       init();
@@ -448,14 +485,14 @@ void EqivaKeyBle::retainMessage(eQ3Message::Message *msg) {
 void EqivaKeyBle::sendFragment() {
     unsigned long currentMillis = getTime();
     ESP_LOGD(TAG, "Check send frag: %s, %s", sendQueue.empty()  ? "empty" : "not-empty", sending > 0 ? "sending" : "not-sending");
-    if (sendQueue.empty() || sending > 0 && currentMillis - sending <= 3 || this->state() != espbt::ClientState::ESTABLISHED) {
+    if (sendQueue.empty() || (sending > 0 && currentMillis - sending <= 3) || this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
       return;
     }
-      
+
     sending = currentMillis;
     std::string data = sendQueue.front().data;
     sendQueue.pop();
-    ESP_LOGI(TAG, "Sending: %d", (uint8_t *) (data.c_str()));
+    ESP_LOGD(TAG, "Sending fragment: %s", string_to_hex(data).c_str());
     write->write_value((uint8_t *) (data.c_str()), 16, ESP_GATT_WRITE_TYPE_RSP);
 }
 

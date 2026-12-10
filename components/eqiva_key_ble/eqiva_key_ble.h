@@ -30,6 +30,17 @@ class EqivaKeyBle : public BLEClientBase {
     void sendNonce();
     void init();
     void finishPair();
+    void resetSession();
+
+    // All text sensors are optional in the YAML schema, so every publish must be null-safe.
+    static void publish(text_sensor::TextSensor *sensor, const std::string &value) {
+        if (sensor != nullptr)
+            sensor->publish_state(value);
+    }
+    static void publishIfChanged(text_sensor::TextSensor *sensor, const std::string &value) {
+        if (sensor != nullptr && sensor->state != value)
+            sensor->publish_state(value);
+    }
 
     std::queue<eQ3Message::MessageFragment> sendQueue;
     BLECharacteristic *write{nullptr};
@@ -90,11 +101,18 @@ class EqivaKeyBle : public BLEClientBase {
             }
         }
         void set_card_key(std::string card_key) {
-            if (card_key.length() > 0) {
-                for(char &c : card_key)
-                    c = tolower(c);
-                clientState.card_key = card_key.substr(14, 32);
+            if (card_key.length() == 0) {
+                return;
             }
+            // The QR code content holds the 32 hex chars of the card key at offset 14.
+            if (card_key.length() < 46) {
+                ESP_LOGE("eqiva_key_ble", "Card key too short (%u chars), enter the complete QR code content", (unsigned) card_key.length());
+                clientState.card_key.clear();
+                return;
+            }
+            for(char &c : card_key)
+                c = tolower(c);
+            clientState.card_key = card_key.substr(14, 32);
         }
         void set_turn_left(bool turn_left) { clientState.turn_left = turn_left; }
         void set_key_horizontal(bool key_horizontal) { clientState.key_horizontal = key_horizontal; }
@@ -110,7 +128,7 @@ class EqivaKeyBle : public BLEClientBase {
 
         void set_state(esphome::esp32_ble_tracker::ClientState st) {
             BLEClientBase::set_state(st);
-            this->lock_ble_state_sensor_->publish_state(getClientState()); 
+            publishIfChanged(this->lock_ble_state_sensor_, getClientState());
         };
         void dump_config() override;
         bool gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
@@ -187,9 +205,17 @@ class EqivaPair : public Action<Ts...>, public Parented<EqivaKeyBle> {
         void play(const Ts &...x) { 
             auto card_key = this->card_key_.value(x...);
             auto mac_address = this->mac_address_.value(x...);
+            // Switch to the new lock before pairing; otherwise the nonce and the pairing
+            // request would go to the lock that is currently connected.
+            const uint64_t new_mac = string_to_mac(mac_address);
+            const uint64_t cur_mac = this->parent_->get_address();
+            if (cur_mac > 1 && new_mac != cur_mac) {
+                ESP_LOGI("eqiva_key_ble", "Pairing with a different lock, disconnecting the current one");
+                this->parent_->disconnect();
+            }
+            this->parent_->set_address(new_mac);
             this->parent_->set_card_key(card_key);
             this->parent_->startPair();
-            this->parent_->set_address(string_to_mac(mac_address));
         }
 };
 
