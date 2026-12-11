@@ -46,8 +46,10 @@ void EqivaKeyBle::dump_config() {
 void EqivaKeyBle::setup() {
   BLEClientBase::setup();
   lastActivity = millis();
-  // Spread the Eco status polls of several locks over a minute.
-  lastStatusAt = millis() - (esp_random() % 60000);
+  // Eco: first status poll within a minute after boot (also without a connect action),
+  // spread over several locks by the random delay.
+  lastStatusAt = millis() - ecoStatusInterval;
+  statusJitter = esp_random() % 60000;
   // Runs via the scheduler, i.e. also while BLEClientBase has disabled its loop() (idle).
   this->set_interval("eqiva_watchdog", WATCHDOG_INTERVAL_MS, [this]() { this->watchdog(); });
 }
@@ -352,9 +354,10 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
                   movingSince = millis();
                 }
                 lockMoving = moving;
-                // Any status answer resets the Eco poll timer; a new random offset keeps
-                // the polls of several locks apart.
-                lastStatusAt = millis() - (esp_random() % 60000);
+                // Any status answer resets the Eco poll timer; a new random delay keeps
+                // the polls of several locks apart (it only delays, never advances a poll).
+                lastStatusAt = millis();
+                statusJitter = esp_random() % 60000;
               }
 
               ESP_LOGD(TAG, "# Lock state: %d", message.getLockStatus());
@@ -693,7 +696,7 @@ void EqivaKeyBle::watchdog() {
 
   if (powerMode == POWER_ECO) {
     // Periodic status poll; the retained request triggers the connect below.
-    if (ecoStatusInterval != 0 && now - lastStatusAt > ecoStatusInterval &&
+    if (ecoStatusInterval != 0 && now - lastStatusAt > ecoStatusInterval + statusJitter &&
         clientState.user_key.length() == 16 && this->get_address() > 1) {
       lastStatusAt = now;
       ESP_LOGD(TAG, "Eco: periodic status request");
