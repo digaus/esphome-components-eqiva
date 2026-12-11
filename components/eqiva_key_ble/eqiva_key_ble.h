@@ -107,6 +107,7 @@ class EqivaKeyBle : public BLEClientBase {
     bool statusDeferred{false};
     bool clockWaitOver{false};
     bool clockWarned{false};
+    bool statusSentWithoutTime{false};  // correct the lock clock once the time becomes valid
     int8_t ownRights{-1};            // own user rights from the last status, -1 = unknown
 #ifdef USE_EQIVA_KEY_BLE_ADMIN
     static constexpr uint8_t REFRESH_USERS = 1;
@@ -119,6 +120,7 @@ class EqivaKeyBle : public BLEClientBase {
     bool adminRefreshDue{true};   // first status answer after boot loads the admin sensors
     bool adminAllowed(const char *what);
     bool checkUser(int user, const char *what);
+    void sendAdmin(eQ3Message::Message *msg);
     void applyUserRecord(uint8_t header, const std::string &raw);
     void publishUserList();
     void scheduleRefresh(uint8_t what);
@@ -286,19 +288,22 @@ class EqivaConnect : public Action<Ts...>, public Parented<EqivaKeyBle> {
             auto mac_address = this->mac_address_.value(x...);
             auto current_mac_address = this->parent_->get_address();
             auto user_id = this->user_id_.value(x...);
-            const bool changed = string_to_mac(mac_address) != current_mac_address ||
-                                 user_id != (uint8_t) this->parent_->clientState.user_id;
+            // Only a switch away from a lock that was already set counts (0 = not set yet at boot,
+            // 1 = parked by the disconnect action): a message pending since boot must survive.
+            const bool changed = current_mac_address > 1 &&
+                                 (string_to_mac(mac_address) != current_mac_address ||
+                                  user_id != (uint8_t) this->parent_->clientState.user_id);
             if (current_mac_address != 0 && (string_to_mac(mac_address) < current_mac_address || string_to_mac(mac_address) > current_mac_address)) {
                 this->parent_->disconnect();
+            }
+            if (changed) {
+                this->parent_->identityChanged();
             }
             auto user_key = this->user_key_.value(x...);
             this->parent_->set_user_id(user_id);
             this->parent_->set_user_key(user_key);
             this->parent_->set_address(string_to_mac(mac_address));
             this->parent_->connect();
-            if (changed) {
-                this->parent_->identityChanged();
-            }
             ESP_LOGD("ESP Eqiva", " Address: %s, %s", this->parent_->address_str(), mac_address.c_str());
 
         }
@@ -331,10 +336,10 @@ class EqivaPair : public Action<Ts...>, public Parented<EqivaKeyBle> {
                 ESP_LOGI("eqiva_key_ble", "Pairing with a different lock, disconnecting the current one");
                 this->parent_->disconnect();
             }
+            this->parent_->identityChanged();  // pairing always yields a new user
             this->parent_->set_address(new_mac);
             this->parent_->set_card_key(card_key);
             this->parent_->startPair();
-            this->parent_->identityChanged();  // pairing always yields a new user
         }
 };
 
