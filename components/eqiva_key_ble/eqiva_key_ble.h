@@ -5,7 +5,9 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/component.h"
 #include "esphome/core/automation.h"
+#include "esphome/core/defines.h"
 
+#include <ctime>
 #include <queue>
 #include "eQ3_constants.h"
 #include "eQ3_message.h"
@@ -35,6 +37,9 @@ class EqivaKeyBle : public BLEClientBase {
     void handleWriteFailure(int err);
     void ecoRequestConnect();
     void applyBalancedParams();
+    void requestStatus();
+    // Read requests (status, user list, auto-relock program) never replace a pending message.
+    static bool isReadRequest(char id) { return id == (char) 0x82 || id == (char) 0x8B || id == (char) 0x95; }
 
     // All text sensors are optional in the YAML schema, so every publish must be null-safe.
     static void publish(text_sensor::TextSensor *sensor, const std::string &value) {
@@ -84,6 +89,24 @@ class EqivaKeyBle : public BLEClientBase {
     uint32_t statusJitter{0};         // Eco: random delay (< 60 s) of the next status poll
     uint32_t connParamsAt{0};
     uint32_t movingSince{0};
+    // Incoming multi-fragment frames (app c1/c.java) and fragment acks in both directions.
+    static constexpr size_t RX_MAX_FRAME = 256;     // type byte + data
+    static constexpr uint32_t RX_TIMEOUT_MS = 5000; // drop an incomplete frame after this
+    std::string rxBuffer;            // frame being reassembled: type byte + data
+    int rxRemaining{-1};             // fragments still expected, -1 = no frame in progress
+    uint32_t rxSince{0};
+    bool ackPending{false};          // FRAGMENT_ACK to send for an incoming fragment
+    char ackStatus{0};
+    bool awaitingAck{false};         // waiting for the lock's ack of our last fragment
+    char awaitingAckStatus{0};       // status byte of that fragment (the ack echoes it)
+    uint32_t awaitingAckSince{0};
+    // Lock clock: the lock sets it from every status request.
+    static constexpr uint32_t CLOCK_WAIT_MS = 30000;      // after boot
+    static constexpr time_t MIN_VALID_TIME = 1704067200;  // 2024-01-01
+    bool statusDeferred{false};
+    bool clockWaitOver{false};
+    bool clockWarned{false};
+    int8_t ownRights{-1};            // own user rights from the last status, -1 = unknown
     eQ3Message::Message *currentMsg{nullptr};
     bool requestPair{false};
 
@@ -126,6 +149,8 @@ class EqivaKeyBle : public BLEClientBase {
         void startPair();
         void applySettings();
         void sendCommand(CommandType command);
+        // Another lock or user (connect/pair): cached lock data no longer applies.
+        void identityChanged();
         void set_user_id(int user_id) {
             clientState.user_id = user_id;
         }
@@ -170,6 +195,8 @@ class EqivaKeyBle : public BLEClientBase {
         void set_user_key_sensor(text_sensor::TextSensor *user_key_sensor) { this->user_key_sensor_ = user_key_sensor; }
         void set_user_id_sensor(text_sensor::TextSensor *user_id_sensor) { this->user_id_sensor_ = user_id_sensor; }
         void set_mac_address_sensor(text_sensor::TextSensor *mac_address_sensor) { this->mac_address_sensor_ = mac_address_sensor; }
+        void set_user_rights_sensor(text_sensor::TextSensor *user_rights_sensor) { this->user_rights_sensor_ = user_rights_sensor; }
+        void set_auto_relock_mode_sensor(text_sensor::TextSensor *auto_relock_mode_sensor) { this->auto_relock_mode_sensor_ = auto_relock_mode_sensor; }
 
         void set_state(esphome::esp32_ble_tracker::ClientState st) {
             BLEClientBase::set_state(st);
@@ -193,6 +220,8 @@ class EqivaKeyBle : public BLEClientBase {
         text_sensor::TextSensor *user_key_sensor_{nullptr};
         text_sensor::TextSensor *user_id_sensor_{nullptr};
         text_sensor::TextSensor *mac_address_sensor_{nullptr};
+        text_sensor::TextSensor *user_rights_sensor_{nullptr};
+        text_sensor::TextSensor *auto_relock_mode_sensor_{nullptr};
 
 };
 
@@ -224,15 +253,20 @@ class EqivaConnect : public Action<Ts...>, public Parented<EqivaKeyBle> {
 
             auto mac_address = this->mac_address_.value(x...);
             auto current_mac_address = this->parent_->get_address();
+            auto user_id = this->user_id_.value(x...);
+            const bool changed = string_to_mac(mac_address) != current_mac_address ||
+                                 user_id != (uint8_t) this->parent_->clientState.user_id;
             if (current_mac_address != 0 && (string_to_mac(mac_address) < current_mac_address || string_to_mac(mac_address) > current_mac_address)) {
                 this->parent_->disconnect();
             }
-            auto user_id = this->user_id_.value(x...);
             auto user_key = this->user_key_.value(x...);
             this->parent_->set_user_id(user_id);
             this->parent_->set_user_key(user_key);
             this->parent_->set_address(string_to_mac(mac_address));
             this->parent_->connect();
+            if (changed) {
+                this->parent_->identityChanged();
+            }
             ESP_LOGD("ESP Eqiva", " Address: %s, %s", this->parent_->address_str(), mac_address.c_str());
 
         }
@@ -268,6 +302,7 @@ class EqivaPair : public Action<Ts...>, public Parented<EqivaKeyBle> {
             this->parent_->set_address(new_mac);
             this->parent_->set_card_key(card_key);
             this->parent_->startPair();
+            this->parent_->identityChanged();  // pairing always yields a new user
         }
 };
 

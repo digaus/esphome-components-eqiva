@@ -101,8 +101,13 @@ std::string compute_nonce(char msg_type_id, std::string session_open_nonce, uint
 // -----------------------------------------------------------------------------
 // --[generic_ceil]-------------------------------------------------------------
 // -----------------------------------------------------------------------------
+// Pads secure plaintexts like the eqiva app: shorter than 8 bytes -> 8, else the next 8 + 15k.
+// type + ciphertext + counter (2) + auth (4) then fills whole 15-byte fragment payloads.
 int generic_ceil(int value, int step, int minimum) {
-    return (int) ((std::ceil((value - minimum) / step) * step) + minimum);
+    if (value <= minimum) {
+        return minimum;
+    }
+    return minimum + ((value - minimum + step - 1) / step) * step;
 }
 
 // -----------------------------------------------------------------------------
