@@ -156,7 +156,20 @@ bool eQ3Message::Status_Info_Message::isBatteryLow() {
 // --[getUserRightType]---------------------------------------------------------
 // -----------------------------------------------------------------------------
 int eQ3Message::Status_Info_Message::getUserRightType() {
-    return data.size() > 1 ? (data[1] & 0x30) >> 4 : 0;
+    return data.empty() ? 0 : (data[0] & 0x30) >> 4;  // P0 bits 5-4 (app f0.java); data has no type byte
+}
+
+// -----------------------------------------------------------------------------
+// --[getAutoRelockMode]--------------------------------------------------------
+// -----------------------------------------------------------------------------
+int eQ3Message::Status_Info_Message::getAutoRelockMode() {
+    if (data.size() <= 2) {
+        return 0;
+    }
+    if (data[2] & 0x20) {
+        return 2;  // by program (the app checks this bit first)
+    }
+    return (data[2] & 0x10) ? 1 : 0;
 }
 
 // -----------------------------------------------------------------------------
@@ -238,20 +251,6 @@ eQ3Message::AnswerWithSecurityMessage::AnswerWithSecurityMessage() {
 }
 
 // -----------------------------------------------------------------------------
-// --[getA]---------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-bool eQ3Message::AnswerWithSecurityMessage::getA() {
-    return data.size() > 1 && (data[1] & 0x80) == 0;
-}
-
-// -----------------------------------------------------------------------------
-// --[getB]---------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-bool eQ3Message::AnswerWithSecurityMessage::getB() {
-    return data.size() > 1 && (data[1] & 0x81) == 0;
-}
-
-// -----------------------------------------------------------------------------
 // --[PairingRequestMessage]----------------------------------------------------
 // -----------------------------------------------------------------------------
 eQ3Message::PairingRequestMessage::PairingRequestMessage() {
@@ -293,15 +292,5 @@ std::string eQ3Message::Mount_Options_Set_Message::encode(ClientState *state) {
     ss.put(state->lock_turns);
 
     return ss.str();
-}
-
-// -----------------------------------------------------------------------------
-// --[FragmentAckMessage]-------------------------------------------------------
-// -----------------------------------------------------------------------------
-eQ3Message::FragmentAckMessage::FragmentAckMessage(char fragment_id) {
-    std::stringstream ss;
-    ss << id;
-    ss << fragment_id;
-    data = ss.str();
 }
 

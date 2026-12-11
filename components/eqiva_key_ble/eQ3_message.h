@@ -54,6 +54,7 @@ public:
         int getLockStatus();
         bool isBatteryLow();
         int getUserRightType();
+        int getAutoRelockMode();   // 0 normal, 1 always, 2 by program
     };
 
     class StatusRequestMessage : public Message {
@@ -88,8 +89,6 @@ public:
     class AnswerWithSecurityMessage : public Message {
     public:
         AnswerWithSecurityMessage();
-        bool getA();
-        bool getB();
     };
 
     class PairingRequestMessage : public Message {
@@ -104,11 +103,11 @@ public:
         std::string encode(ClientState *state) override;
     };
 
-
-    class FragmentAckMessage : public MessageFragment {
+    // Secure message with a ready-made payload (lock administration).
+    class RawMessage : public Message {
     public:
-        char id;
-        FragmentAckMessage(char fragment_id);
+        RawMessage(char id, const std::string &payload) : Message(payload) { this->id = id; }
+        std::string encode(ClientState *state) override { return data; }
     };
 };
 

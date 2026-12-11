@@ -6,6 +6,7 @@
 #include <sstream>
 #include "esp_random.h"
 #include <cstring>
+#include <ctime>
 #include <esp_gap_ble_api.h>
 
 #ifdef USE_ESP32
@@ -15,6 +16,8 @@ namespace eqiva_key_ble {
 
 
 static const char *const TAG = "eqiva_key_ble";
+static const char *const RIGHTS_NAMES[] = {"BLOCKED", "TIMED", "PERMANENT", "ADMIN"};
+static const char *const RELOCK_MODE_NAMES[] = {"NORMAL", "ALWAYS", "PROGRAM"};
 
 void EqivaKeyBle::dump_config() {
   ESP_LOGCONFIG(TAG, "Eqiva Key-BLE:");
@@ -66,6 +69,10 @@ void EqivaKeyBle::resetSession() {
   this->reconnectForDefaults = false;  // a new link starts with the stack defaults anyway
   this->lockMoving = false;
   this->sendingNonce = false;
+  this->rxBuffer.clear();
+  this->rxRemaining = -1;
+  this->ackPending = false;
+  this->awaitingAck = false;
   this->clientState.remote_session_nonce.clear();
   this->clientState.local_session_nonce.clear();
   // BLEClientBase releases the services on disconnect, the characteristic pointers become invalid.
@@ -115,8 +122,7 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
 
         init();
         if (currentMsg == NULL && requestPair == false && clientState.user_key.length() > 0 && clientState.user_id < 255) {
-          auto * msg = new eQ3Message::StatusRequestMessage;
-          sendMessage(msg, false);
+          requestStatus();
         }
   
       }
@@ -171,21 +177,41 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
         }
 
         eQ3Message::MessageFragment frag;
-
         frag.data = std::string((char *) param->notify.value, param->notify.value_len);
-        auto msgtype = frag.getType();
-        if (frag.isLast()) {
-          ESP_LOGD(TAG, "LAST");
+        const int remaining = frag.getRemainingFragmentCount();
+        // Reassemble frames like the eqiva app: a first fragment (bit 7) starts a new frame,
+        // every further fragment must count down by exactly one.
+        if (frag.isFirst()) {
+          rxBuffer = frag.getData();  // type byte + data
+        } else if (rxRemaining <= 0 || remaining != rxRemaining - 1) {
+          // Dropped without ack; the frame in progress is kept (app behaviour).
+          ESP_LOGW(TAG, "Unexpected fragment (remaining %d, expected %d), dropped", remaining, rxRemaining - 1);
+          sendFragment();
+          break;
         } else {
-          ESP_LOGD(TAG, "NOT_LAST, TODO");
-          /*eQ3Message::FragmentAckMessage ack(frag.getStatusByte());
-          ESP_LOGD(TAG, "Send message: %s ", string_to_hex(ack.data).c_str());
-          auto *write = this->get_characteristic(esp32_ble_tracker::ESPBTUUID::from_raw("58e06900-15d8-11e6-b737-0002a5d5c51b"), esp32_ble_tracker::ESPBTUUID::from_raw("3141dd40-15db-11e6-a24b-0002a5d5c51b"));
-          write->write_value((uint8_t *) (ack.data.c_str()), 16, ESP_GATT_WRITE_TYPE_RSP);*/
+          rxBuffer.append(frag.getData());  // further fragments carry data only
         }
-        std::stringstream ss;
-        ss << frag.getData();
-        std::string msgdata = ss.str();
+        rxRemaining = remaining;
+        rxSince = millis();
+        if (rxBuffer.size() > RX_MAX_FRAME) {
+          ESP_LOGW(TAG, "Incoming frame too long (%u bytes), dropped", (unsigned) rxBuffer.size());
+          rxBuffer.clear();
+          rxRemaining = -1;
+          sendFragment();
+          break;
+        }
+        if (remaining != 0) {
+          // Every accepted fragment except the last one is acknowledged with its status byte.
+          ESP_LOGD(TAG, "Fragment received, %d more expected", remaining);
+          ackStatus = frag.getStatusByte();
+          ackPending = true;
+          sendFragment();
+          break;
+        }
+        std::string msgdata = rxBuffer;
+        rxBuffer.clear();
+        rxRemaining = -1;
+        const char msgtype = msgdata[0];
         if (eQ3Message::Message::isTypeSecure(msgtype)) {
           if (msgdata.length() < 7) {
             ESP_LOGW(TAG, "Malformed secure message: length %zu < 7", msgdata.length());
@@ -233,24 +259,38 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
         }
         switch (msgtype) {
           case 0: {
-              ESP_LOGD(TAG, "Case 0");
+              // FRAGMENT_ACK from the lock (msgdata = [0x00][acked status byte]): our next
+              // fragment may follow (sendFragment() below). Only the ack of our last fragment counts.
+              if (awaitingAck && msgdata.size() > 1 && (msgdata[1] & 0x7F) == (awaitingAckStatus & 0x7F)) {
+                ESP_LOGD(TAG, "Fragment ack from the lock");
+                awaitingAck = false;
+              } else {
+                ESP_LOGD(TAG, "Unexpected fragment ack from the lock, ignored");
+              }
               break;
           }
 
-          case 0x81: // answer with security
-              // TODO call callback to user that pairing succeeded
-              ESP_LOGD(TAG, "Case 0x81");
+          case 0x81: {  // answer with security: P0 = msgdata[0] (decrypted payload)
+              if (!msgdata.empty() && (msgdata[0] & 0x80)) {
+                ESP_LOGW(TAG, "Lock answered NOT OK (0x%02x): the last request was refused", (uint8_t) msgdata[0]);
+              } else {
+                ESP_LOGD(TAG, "Lock answered OK");
+              }
               break;
+          }
 
-          case 0x01: // answer without security
-              // TODO report error
-              ESP_LOGD(TAG, "Case 0x01");
+          case 0x01: {  // answer without security: P0 = msgdata[1] (msgdata[0] is the type)
+              if (msgdata.size() > 1 && (msgdata[1] & 0x80)) {
+                ESP_LOGW(TAG, "Lock answered NOT OK without session (0x%02x)", (uint8_t) msgdata[1]);
+              } else {
+                ESP_LOGD(TAG, "Lock answered OK without session");
+              }
               break;
-  
+          }
+
           case 0x05: {
               ESP_LOGD(TAG, "Case 0x05");
-              auto * message = new eQ3Message::StatusRequestMessage;
-              sendMessage(message, false);
+              requestStatus();
               break;
           }
 
@@ -347,6 +387,9 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               }
               publish(this->lock_status_sensor_, lockStatus);
               publish(this->low_battery_sensor_, message.isBatteryLow() ? "true" : "false");
+              ownRights = (int8_t) message.getUserRightType();
+              publishIfChanged(this->user_rights_sensor_, RIGHTS_NAMES[ownRights]);
+              publishIfChanged(this->auto_relock_mode_sensor_, RELOCK_MODE_NAMES[message.getAutoRelockMode()]);
               {
                 // MOVING: the final state follows via 0x05 -> status; keep the link meanwhile (Eco).
                 const bool moving = message.getLockStatus() == 1;
@@ -390,13 +433,41 @@ void EqivaKeyBle::init() {
 }
 void EqivaKeyBle::sendCommand(CommandType command) {
   if (command == REQUEST_STATUS) {
-      auto * msg = new eQ3Message::StatusRequestMessage;
-      sendMessage(msg, false);
+      requestStatus();
   } else {
       auto msg = new eQ3Message::CommandMessage((char) command);
       sendMessage(msg, false);
   }
 }
+// The lock sets its clock from every status request (the eqiva app sends the phone's local
+// time with each one). Right after boot the ESP may not have a valid time yet: wait up to
+// CLOCK_WAIT_MS after boot, then send anyway (YAMLs without a time source).
+void EqivaKeyBle::requestStatus() {
+  const bool timeValid = time(nullptr) >= MIN_VALID_TIME;
+  if (!timeValid && !clockWaitOver) {
+    if (millis() < CLOCK_WAIT_MS) {
+      if (!statusDeferred) {
+        ESP_LOGD(TAG, "Status request deferred until the time is valid (at most %u s after boot)",
+                 (unsigned) (CLOCK_WAIT_MS / 1000));
+      }
+      statusDeferred = true;
+      return;
+    }
+    clockWaitOver = true;
+  }
+  statusDeferred = false;
+  if (!timeValid && !clockWarned) {
+    clockWarned = true;
+    ESP_LOGW(TAG, "No valid time: status requests set the lock's clock to a wrong date. "
+                  "Add a time source (e.g. time: - platform: sntp)");
+  }
+  sendMessage(new eQ3Message::StatusRequestMessage, false);
+}
+
+void EqivaKeyBle::identityChanged() {
+  ownRights = -1;
+}
+
 void EqivaKeyBle::applySettings() {
     auto * msg = new eQ3Message::Mount_Options_Set_Message;
     sendMessage(msg, false);
@@ -460,6 +531,7 @@ void EqivaKeyBle::sendNonce() {
       sendQueue.pop();
     }
     sending = 0;
+    awaitingAck = false;
     sendingNonce = true;
     nonceSentAt = millis();
     clientState.local_session_nonce.clear();
@@ -551,9 +623,16 @@ void EqivaKeyBle::retainMessage(eQ3Message::Message *msg) {
       return;
     }
     if (currentMsg != nullptr) {
-      // A status poll must not displace a pending command (e.g. lock/unlock).
-      if (msg->id == (char) 0x82 && currentMsg->id != (char) 0x82) {
-        ESP_LOGD(TAG, "Dropping status request, keeping pending message 0x%02x", (uint8_t) currentMsg->id);
+      // A pending lock command is only replaced by another lock command; read requests
+      // (status, user list, auto-relock program) never replace a pending message.
+      const bool commandPending = currentMsg->id == (char) 0x87;
+      if ((commandPending && msg->id != (char) 0x87) || isReadRequest(msg->id)) {
+        if (msg->id == (char) 0x82) {
+          ESP_LOGD(TAG, "Dropping status request, keeping pending message 0x%02x", (uint8_t) currentMsg->id);
+        } else {
+          ESP_LOGW(TAG, "Dropping message 0x%02x, keeping pending message 0x%02x", (uint8_t) msg->id,
+                   (uint8_t) currentMsg->id);
+        }
         delete msg;
         return;
       }
@@ -566,15 +645,40 @@ void EqivaKeyBle::retainMessage(eQ3Message::Message *msg) {
 
 void EqivaKeyBle::sendFragment() {
     const uint32_t now = millis();
-    if (sendQueue.empty() || this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
+    if (this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
       return;
     }
     if (sending != 0 && now - sending <= SEND_TIMEOUT_MS) {
-      return;  // previous fragment not acknowledged yet
+      return;  // previous write not confirmed yet
+    }
+    std::string data;
+    if (ackPending) {
+      // FRAGMENT_ACK for an incoming fragment: plain frame [0x80][0x00][status], zero-padded.
+      ackPending = false;
+      data.assign(16, '\0');
+      data[0] = (char) 0x80;
+      data[2] = ackStatus;
+    } else {
+      if (sendQueue.empty()) {
+        return;
+      }
+      if (awaitingAck) {
+        if (now - awaitingAckSince <= SEND_TIMEOUT_MS) {
+          return;  // the lock has not acknowledged our previous fragment yet
+        }
+        ESP_LOGW(TAG, "No fragment ack from the lock, sending the next fragment anyway");
+        awaitingAck = false;
+      }
+      data = sendQueue.front().data;
+      sendQueue.pop();
+      // The lock acknowledges every fragment except the last one (remaining count != 0).
+      if ((data[0] & 0x7F) != 0) {
+        awaitingAck = true;
+        awaitingAckStatus = data[0];
+        awaitingAckSince = now;
+      }
     }
     sending = now == 0 ? 1 : now;  // 0 means "nothing in flight"
-    std::string data = sendQueue.front().data;
-    sendQueue.pop();
     ESP_LOGD(TAG, "Sending fragment: %s", string_to_hex(data).c_str());
     esp_err_t err = write->write_value((uint8_t *) (data.c_str()), 16, ESP_GATT_WRITE_TYPE_RSP);
     if (err != ESP_OK) {
@@ -600,6 +704,10 @@ void EqivaKeyBle::handleWriteFailure(int err) {
       sendQueue.pop();
     }
     sending = 0;
+    ackPending = false;
+    awaitingAck = false;
+    rxBuffer.clear();
+    rxRemaining = -1;
     sendingNonce = false;
     clientState.remote_session_nonce.clear();
 }
@@ -694,6 +802,11 @@ void EqivaKeyBle::watchdog() {
   // Runs regardless of the connection state: the typical case is an unreachable lock.
   dropExpiredPending(now);
 
+  // Status request deferred after boot until the time is valid (see requestStatus()).
+  if (statusDeferred && (time(nullptr) >= MIN_VALID_TIME || now >= CLOCK_WAIT_MS)) {
+    requestStatus();
+  }
+
   if (powerMode == POWER_ECO) {
     // Periodic status poll; the retained request triggers the connect below.
     if (ecoStatusInterval != 0 && now - lastStatusAt > ecoStatusInterval + statusJitter &&
@@ -707,6 +820,12 @@ void EqivaKeyBle::watchdog() {
 
   if (this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
     return;
+  }
+
+  if (rxRemaining > 0 && now - rxSince > RX_TIMEOUT_MS) {
+    ESP_LOGW(TAG, "Incomplete frame from the lock (%d fragments missing), dropped", rxRemaining);
+    rxBuffer.clear();
+    rxRemaining = -1;
   }
 
   // Nonce answer (0x03) missing: request again via init() (checks the user key),
@@ -732,7 +851,7 @@ void EqivaKeyBle::watchdog() {
     ESP_LOGW(TAG, "Write timeout, continuing with the next fragment");
     sending = 0;
   }
-  if (!sendQueue.empty()) {
+  if (!sendQueue.empty() || ackPending) {
     sendFragment();
   }
 
@@ -747,7 +866,8 @@ void EqivaKeyBle::watchdog() {
   // Idle handling (Eco disconnect, Balanced parameter update, reconnect for Fast defaults).
   // In plain Fast none of the branches below does anything.
   const bool busy = (currentMsg != nullptr && clientState.user_key.length() == 16) || requestPair ||
-                    sending != 0 || !sendQueue.empty() || (lockMoving && now - movingSince < MOVING_HOLD_MS);
+                    sending != 0 || !sendQueue.empty() || (lockMoving && now - movingSince < MOVING_HOLD_MS) ||
+                    ackPending || awaitingAck || rxRemaining > 0;
   if (busy) {
     lastActivity = now;
     return;

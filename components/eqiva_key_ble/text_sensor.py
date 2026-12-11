@@ -17,6 +17,8 @@ CONF_LOCK_STATUS = "lock_status"
 CONF_USER_KEY = "user_key"
 CONF_USER_ID = "user_id"
 CONF_MAC_ADDRESS = "mac_address"
+CONF_USER_RIGHTS = "user_rights"
+CONF_AUTO_RELOCK_MODE = "auto_relock_mode"
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -40,6 +42,12 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_MAC_ADDRESS): text_sensor.text_sensor_schema(
             entity_category=ENTITY_CATEGORY_NONE,
         ),
+        cv.Optional(CONF_USER_RIGHTS): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_NONE,
+        ),
+        cv.Optional(CONF_AUTO_RELOCK_MODE): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_NONE,
+        ),
     }
 )
 
@@ -53,7 +61,9 @@ async def to_code(config):
         CONF_LOCK_STATUS,
         CONF_USER_KEY,
         CONF_USER_ID,
-        CONF_MAC_ADDRESS
+        CONF_MAC_ADDRESS,
+        CONF_USER_RIGHTS,
+        CONF_AUTO_RELOCK_MODE,
     ]:
         if key not in config:
             continue
