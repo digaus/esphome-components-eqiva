@@ -1,0 +1,317 @@
+# Power mode switchable at runtime via the "Power Mode" select (restored after reboot).
+# The select calls set_power_mode(index): 0 = fast, 1 = balanced, 2 = eco.
+# eqiva_key_ble keys balanced_interval / idle_timeout / eco_status_interval apply to the
+# respective mode (defaults: 100ms / 10s / 1h).
+esphome:
+  name: esphome-eqiva-lock-select
+  friendly_name: esphome-eqiva-lock-select
+
+esp32:
+  variant: ESP32S3
+  board: seeed_xiao_esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_BOOTLOADER_WDT_TIME_MS: "60000"
+
+# Enable logging
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+# Enable Home Assistant API
+api:
+  encryption:
+    # generate with: python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"
+    key: !secret api_encryption_key
+        
+web_server:
+  port: 80
+  version: 3
+  local: true
+  sorting_groups:
+    - id: sorting_group_lock_mac
+      name: "Lock Mac Address"
+      sorting_weight: -10
+    - id: sorting_group_lock_pair
+      name: "Lock Pair"
+      sorting_weight: -9
+    - id: sorting_group_lock_connect
+      name: "Lock Connect"
+      sorting_weight: -8
+    - id: sorting_group_lock_state
+      name: "Lock State"
+      sorting_weight: -7
+    - id: sorting_group_lock_settings
+      name: "Lock Settings"
+      sorting_weight: -6
+
+ota:
+  - platform: esphome
+    password: "7ff7838674a21d7be6b41f404c399bd7"
+    
+safe_mode:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # output_power: 8.5
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Esphome-Eqiva-Lock"
+    password: "12345678"
+  # Activate scan only after wifi connect, see https://github.com/esphome/issues/issues/2941#issuecomment-1842369092
+  on_connect:
+    - esp32_ble_tracker.start_scan:
+        continuous: true
+    - eqiva_key_ble.connect:
+        mac_address: !lambda 'return id(mac_address).state;' 
+        user_id: !lambda 'return id(user_id).state;'
+        user_key: !lambda 'return id(user_key).state;'
+
+  on_disconnect:
+    - esp32_ble_tracker.stop_scan:
+
+
+captive_portal:
+
+external_components:
+  - source: github://digaus/esphome-components-eqiva
+
+esp32_ble_tracker:
+  id: ble_tracker
+  scan_parameters:
+    window: 300ms
+    continuous: false
+
+# used for discovering the lock and get the mac_address, check logger for it
+eqiva_ble:
+
+eqiva_key_ble:
+  id: key_ble
+  # Optional (defaults shown):
+  # command_timeout: 20s        # pending open/unlock are dropped after this, 0s = never
+  # power_mode: fast            # fast | balanced | eco, see example_*.yaml
+
+time:
+  - platform: sntp
+    id: sntptime
+    # ...
+    on_time:
+      # Every 4 minutes
+      - seconds: 0
+        minutes: /4
+        then:
+          # In Eco every status request opens a connection: skip the cron there.
+          - if:
+              condition:
+                lambda: 'return !(id(power_mode_select).current_option() == "Eco");'
+              then:
+                - eqiva_key_ble.status:
+
+
+button:
+  - platform: template
+    id: ble_settings
+    name: Connect
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_lock_connect
+    icon: "mdi:access-point-check"
+    on_press:
+      - eqiva_key_ble.connect:
+          mac_address: !lambda 'return id(mac_address).state;' 
+          user_id: !lambda 'return id(user_id).state;'
+          user_key: !lambda 'return id(user_key).state;'
+  - platform: template
+    id: ble_disconnect
+    name: Disconnect
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_lock_connect
+    icon: "mdi:access-point-off"
+    on_press:
+      - eqiva_key_ble.disconnect:
+  - platform: template
+    id: ble_pair
+    name: Pair
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_lock_pair
+    icon: "mdi:access-point-plus"
+    on_press:
+      - eqiva_key_ble.pair:
+          card_key: !lambda 'return id(card_key).state;'
+          mac_address: !lambda 'return id(mac_address).state;' 
+
+
+  - platform: template
+    id: lock_settings
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_lock_settings
+    name: Save
+    icon: "mdi:check-underline"
+    on_press:
+      - eqiva_key_ble.settings:
+          turn_left: !lambda 'return id(direction).current_option() == "Left";' 
+          key_horizontal: !lambda 'return id(position).current_option() == "Horizontal";'
+          lock_turns: !lambda 'return atoi(id(turns).current_option().c_str());'
+
+
+text:
+  - platform: template
+    icon: "mdi:info"
+    mode: text
+    name: User Key
+    web_server:
+      sorting_group_id: sorting_group_lock_connect
+    id: user_key
+    optimistic: true
+    restore_value: true
+  - platform: template
+    icon: "mdi:info"
+    mode: text
+    name: Mac Address
+    web_server:
+      sorting_group_id: sorting_group_lock_mac
+    id: mac_address
+    optimistic: true
+    restore_value: true
+  - platform: template
+    icon: "mdi:info"
+    mode: text
+    name: Pairing Card Key
+    web_server:
+      sorting_group_id: sorting_group_lock_pair
+    id: card_key
+    optimistic: true
+                  
+number:
+  - platform: template
+    icon: "mdi:info"
+    mode: box
+    name: User ID
+    web_server:
+      sorting_group_id: sorting_group_lock_connect
+    id: user_id
+    max_value: 7
+    min_value: 0
+    step: 1
+    optimistic: true
+    restore_value: true
+  
+select:
+  - platform: template
+    name: "Power Mode"
+    id: power_mode_select
+    icon: "mdi:battery-heart-variant"
+    web_server:
+      sorting_group_id: sorting_group_lock_settings
+    options:
+      - "Fast"
+      - "Balanced"
+      - "Eco"
+    initial_option: "Fast"
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: 'id(key_ble).set_power_mode(i);'
+  - platform: template
+    icon: "mdi:info"
+    name: Close Direction
+    web_server:
+      sorting_group_id: sorting_group_lock_settings
+    id: direction
+    options:
+     - "Left"
+     - "Right"
+    optimistic: true
+  - platform: template
+    icon: "mdi:info"
+    name: Key Position
+    web_server:
+      sorting_group_id: sorting_group_lock_settings
+    id: position
+    options:
+     - "Vertical"
+     - "Horizontal"
+    optimistic: true
+  - platform: template
+    icon: "mdi:info"
+    name: Turns
+    web_server:
+      sorting_group_id: sorting_group_lock_settings
+    id: turns
+    options:
+     - "1"
+     - "2"
+     - "3"
+     - "4"
+    optimistic: true
+
+
+text_sensor:
+  - platform: eqiva_key_ble
+    mac_address:
+      icon: "mdi:info"
+      name: "Mac Address"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    lock_status:
+      icon: "mdi:info"
+      id: lock_state
+      name: "Lock State"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    low_battery:
+      name: "Low Battery"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    lock_ble_state:
+      name: "Lock BLE State"
+      icon: mdi:bluetooth-settings
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    user_id:
+      icon: "mdi:info"
+      name: "Current User ID"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    user_key:
+      icon: "mdi:info"
+      name: "Current User Key"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+  
+lock:
+  - platform: template
+    icon: "mdi:lock"
+    web_server:
+          sorting_group_id: sorting_group_lock_state
+    name: "Lock"
+    lambda: |-
+      if (id(lock_state).state == "LOCKED") {
+        return LOCK_STATE_LOCKED;
+      } else if (id(lock_state).state == "UNLOCKED" || id(lock_state).state == "OPENED") {
+        return LOCK_STATE_UNLOCKED;
+      } else if(id(lock_state).state == "MOVING") {
+        return {};
+      } else if (id(lock_state).state == "UNKNOWN") {
+        return LOCK_STATE_JAMMED;
+      } 
+      return LOCK_STATE_LOCKED;
+    lock_action:
+      - eqiva_key_ble.lock:
+    unlock_action:
+      - eqiva_key_ble.unlock:
+    open_action:
+      - eqiva_key_ble.open:
+ 
+
+sensor:
+  - platform: internal_temperature
+    name: "Internal Temperature"
+    icon: mdi:thermometer
+  - platform: uptime
+    name: Uptime Sensor
