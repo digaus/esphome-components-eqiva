@@ -1,10 +1,15 @@
+import re
+
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import automation
 from esphome.components import esp32_ble, esp32_ble_tracker, esp32_ble_client
 from esphome.const import (
+    CONF_FROM,
     CONF_ID,
     CONF_MAC_ADDRESS,
+    CONF_MODE,
+    CONF_NAME,
 )
 
 CONF_EQIVA_KEY_BLE_ID = "eqiva_key_ble_id"
@@ -22,6 +27,27 @@ CONF_IDLE_TIMEOUT = "idle_timeout"
 CONF_ECO_STATUS_INTERVAL = "eco_status_interval"
 
 POWER_MODES = {"fast": 0, "balanced": 1, "eco": 2}
+
+CONF_RIGHTS = "rights"
+CONF_UNTIL = "until"
+ADMIN_DEFINE = "USE_EQIVA_KEY_BLE_ADMIN"
+USER_RIGHTS = ["blocked", "timed", "permanent", "admin"]
+RELOCK_MODES = ["normal", "always", "program"]
+
+
+def validate_quarter_hour(value):
+    value = cv.string_strict(value)
+    match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", value)
+    if match is None or int(match.group(2)) % 15 != 0:
+        raise cv.Invalid("Time must be HH:MM in 15-minute steps (00:00-23:45), e.g. 22:00")
+    return value
+
+
+def validate_user_name(value):
+    value = cv.string_strict(value)
+    if len(value.encode("utf-8")) > 20:
+        raise cv.Invalid("User names are limited to 20 bytes (UTF-8)")
+    return value
 
 
 def validate_eco_status_interval(value):
@@ -46,6 +72,13 @@ EqivaPair = eqiva_key_ble_ns.class_("EqivaPair", automation.Action)
 EqivaConnect = eqiva_key_ble_ns.class_("EqivaConnect", automation.Action)
 EqivaDisconnect = eqiva_key_ble_ns.class_("EqivaDisconnect", automation.Action)
 EqivaSettings = eqiva_key_ble_ns.class_("EqivaSettings", automation.Action)
+EqivaRequestUserList = eqiva_key_ble_ns.class_("EqivaRequestUserList", automation.Action)
+EqivaSetUserName = eqiva_key_ble_ns.class_("EqivaSetUserName", automation.Action)
+EqivaSetUserRights = eqiva_key_ble_ns.class_("EqivaSetUserRights", automation.Action)
+EqivaRemoveUser = eqiva_key_ble_ns.class_("EqivaRemoveUser", automation.Action)
+EqivaSetAutoRelockMode = eqiva_key_ble_ns.class_("EqivaSetAutoRelockMode", automation.Action)
+EqivaRequestAutoRelockProgram = eqiva_key_ble_ns.class_("EqivaRequestAutoRelockProgram", automation.Action)
+EqivaSetAutoRelockProgram = eqiva_key_ble_ns.class_("EqivaSetAutoRelockProgram", automation.Action)
 
 CONFIG_SCHEMA = cv.ensure_list(
     cv.All(
@@ -236,4 +269,106 @@ async def eqiva_key_ble_open_to_code(config, action_id, template_arg, args):
 async def eqiva_key_ble_status_to_code(config, action_id, template_arg, args):
     var = cg.new_Pvariable(action_id, template_arg)
     await cg.register_parented(var, config[CONF_ID])
+    return var
+
+
+ADMIN_ID_SCHEMA = cv.Schema({cv.GenerateID(): cv.use_id(EqivaKeyBle)})
+USER_ID_VALUE = cv.templatable(cv.int_range(min=0, max=7))
+
+
+async def _admin_action(config, action_id, template_arg):
+    # Administration code is compiled only when the YAML uses it.
+    cg.add_define(ADMIN_DEFINE)
+    var = cg.new_Pvariable(action_id, template_arg)
+    await cg.register_parented(var, config[CONF_ID])
+    return var
+
+
+@automation.register_action("eqiva_key_ble.request_user_list", EqivaRequestUserList, ADMIN_ID_SCHEMA, synchronous=False)
+async def eqiva_key_ble_request_user_list_to_code(config, action_id, template_arg, args):
+    return await _admin_action(config, action_id, template_arg)
+
+
+@automation.register_action(
+    "eqiva_key_ble.set_user_name",
+    EqivaSetUserName,
+    ADMIN_ID_SCHEMA.extend(
+        {
+            cv.Required(CONF_USER_ID): USER_ID_VALUE,
+            cv.Required(CONF_NAME): cv.templatable(validate_user_name),
+        }
+    ),
+    synchronous=False,
+)
+async def eqiva_key_ble_set_user_name_to_code(config, action_id, template_arg, args):
+    var = await _admin_action(config, action_id, template_arg)
+    cg.add(var.set_user_id(await cg.templatable(config[CONF_USER_ID], args, cg.int_)))
+    cg.add(var.set_name(await cg.templatable(config[CONF_NAME], args, cg.std_string)))
+    return var
+
+
+@automation.register_action(
+    "eqiva_key_ble.set_user_rights",
+    EqivaSetUserRights,
+    ADMIN_ID_SCHEMA.extend(
+        {
+            cv.Required(CONF_USER_ID): USER_ID_VALUE,
+            cv.Required(CONF_RIGHTS): cv.templatable(cv.one_of(*USER_RIGHTS, lower=True)),
+        }
+    ),
+    synchronous=False,
+)
+async def eqiva_key_ble_set_user_rights_to_code(config, action_id, template_arg, args):
+    var = await _admin_action(config, action_id, template_arg)
+    cg.add(var.set_user_id(await cg.templatable(config[CONF_USER_ID], args, cg.int_)))
+    cg.add(var.set_rights(await cg.templatable(config[CONF_RIGHTS], args, cg.std_string)))
+    return var
+
+
+@automation.register_action(
+    "eqiva_key_ble.remove_user",
+    EqivaRemoveUser,
+    ADMIN_ID_SCHEMA.extend({cv.Required(CONF_USER_ID): USER_ID_VALUE}),
+    synchronous=False,
+)
+async def eqiva_key_ble_remove_user_to_code(config, action_id, template_arg, args):
+    var = await _admin_action(config, action_id, template_arg)
+    cg.add(var.set_user_id(await cg.templatable(config[CONF_USER_ID], args, cg.int_)))
+    return var
+
+
+@automation.register_action(
+    "eqiva_key_ble.set_auto_relock_mode",
+    EqivaSetAutoRelockMode,
+    ADMIN_ID_SCHEMA.extend({cv.Required(CONF_MODE): cv.templatable(cv.one_of(*RELOCK_MODES, lower=True))}),
+    synchronous=False,
+)
+async def eqiva_key_ble_set_auto_relock_mode_to_code(config, action_id, template_arg, args):
+    var = await _admin_action(config, action_id, template_arg)
+    cg.add(var.set_mode(await cg.templatable(config[CONF_MODE], args, cg.std_string)))
+    return var
+
+
+@automation.register_action(
+    "eqiva_key_ble.request_auto_relock_program", EqivaRequestAutoRelockProgram, ADMIN_ID_SCHEMA, synchronous=False
+)
+async def eqiva_key_ble_request_auto_relock_program_to_code(config, action_id, template_arg, args):
+    return await _admin_action(config, action_id, template_arg)
+
+
+@automation.register_action(
+    "eqiva_key_ble.set_auto_relock_program",
+    EqivaSetAutoRelockProgram,
+    ADMIN_ID_SCHEMA.extend(
+        {
+            cv.Required(CONF_FROM): cv.templatable(validate_quarter_hour),
+            cv.Required(CONF_UNTIL): cv.templatable(validate_quarter_hour),
+        }
+    ),
+    synchronous=False,
+)
+async def eqiva_key_ble_set_auto_relock_program_to_code(config, action_id, template_arg, args):
+    var = await _admin_action(config, action_id, template_arg)
+    cg.add(var.set_from(await cg.templatable(config[CONF_FROM], args, cg.std_string)))
+    cg.add(var.set_until(await cg.templatable(config[CONF_UNTIL], args, cg.std_string)))
     return var
