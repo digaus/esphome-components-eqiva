@@ -81,6 +81,7 @@ class EqivaKeyBle : public BLEClientBase {
     uint32_t ecoStatusInterval{3600000};
     uint32_t lastActivity{0};
     uint32_t lastStatusAt{0};
+    uint32_t statusJitter{0};         // Eco: random delay (< 60 s) of the next status poll
     uint32_t connParamsAt{0};
     uint32_t movingSince{0};
     eQ3Message::Message *currentMsg{nullptr};

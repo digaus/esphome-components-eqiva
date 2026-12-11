@@ -2,6 +2,10 @@
 # - Each lock is connected only on demand and disconnected after idle_timeout.
 # - The BLE tracker connects one lock at a time: if both locks get a command at the same
 #   moment, the second one waits until the first one is connected (a few seconds more).
+#   If one lock is unreachable, each connect attempt to it blocks the other lock for up to
+#   esp32_ble connection_timeout (default 20s). A pending open/unlock is dropped after
+#   command_timeout (default 20s): if that happens, raise command_timeout (e.g. 30s) -
+#   a longer value also means an open may run later than you expect.
 # - The periodic status polls (eco_status_interval) start with a random offset per lock,
 #   so the locks do not connect at the same time.
 # - Every lock needs one BLE connection slot while connected (see esp32_ble below).
