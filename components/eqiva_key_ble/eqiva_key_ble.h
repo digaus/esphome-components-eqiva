@@ -33,6 +33,8 @@ class EqivaKeyBle : public BLEClientBase {
     void resetSession();
     void watchdog();
     void handleWriteFailure(int err);
+    void ecoRequestConnect();
+    void applyBalancedParams();
 
     // All text sensors are optional in the YAML schema, so every publish must be null-safe.
     static void publish(text_sensor::TextSensor *sensor, const std::string &value) {
@@ -61,6 +63,26 @@ class EqivaKeyBle : public BLEClientBase {
     uint32_t commandTimeout{20000}; // pending open/unlock expire after this
     static bool isExpiringCommand(eQ3Message::Message *msg);
     bool dropExpiredPending(uint32_t now);
+    // Power modes. All state is per instance: several locks may use different modes.
+    static constexpr uint8_t POWER_FAST = 0;
+    static constexpr uint8_t POWER_BALANCED = 1;
+    static constexpr uint8_t POWER_ECO = 2;
+    static constexpr uint32_t BALANCED_SETTLE_MS = 1000;  // idle session before the param update
+    static constexpr uint32_t BALANCED_CHECK_MS = 2000;   // read back the params this long after the request
+    static constexpr uint32_t MOVING_HOLD_MS = 30000;     // keep the link while the lock reports MOVING
+    uint8_t powerMode{POWER_FAST};
+    bool ecoConnectRequested{false};  // one promotion per pending need; auto_connect is the fallback
+    bool connParamsApplied{false};    // Balanced: update sent on this link
+    bool connParamsChecked{false};    // Balanced: read-back logged on this link
+    bool reconnectForDefaults{false}; // Fast after Balanced: reconnect once idle (stack defaults)
+    bool lockMoving{false};           // last status answer was MOVING
+    uint16_t balancedInterval{80};    // 1.25 ms units (80 = 100 ms)
+    uint32_t idleTimeout{10000};
+    uint32_t ecoStatusInterval{3600000};
+    uint32_t lastActivity{0};
+    uint32_t lastStatusAt{0};
+    uint32_t connParamsAt{0};
+    uint32_t movingSince{0};
     eQ3Message::Message *currentMsg{nullptr};
     bool requestPair{false};
 
@@ -107,6 +129,16 @@ class EqivaKeyBle : public BLEClientBase {
             clientState.user_id = user_id;
         }
         void set_command_timeout(uint32_t command_timeout) { commandTimeout = command_timeout; }
+        // Power mode: 0 = fast (default, unchanged behaviour), 1 = balanced, 2 = eco.
+        // Safe to call before setup() and at runtime, e.g. from a template select:
+        //   on_value: - lambda: 'id(key_ble).set_power_mode(i);'
+        void set_power_mode(uint8_t mode);
+        void set_balanced_interval(uint32_t ms) {
+            uint32_t units = ms * 4 / 5;  // 1.25 ms units
+            balancedInterval = (uint16_t) (units < 8 ? 8 : (units > 400 ? 400 : units));  // 10-500 ms
+        }
+        void set_idle_timeout(uint32_t ms) { idleTimeout = ms < 5000 ? 5000 : ms; }
+        void set_eco_status_interval(uint32_t ms) { ecoStatusInterval = (ms != 0 && ms < 60000) ? 60000 : ms; }
         void set_user_key(std::string user_key) {
             if (user_key.length() > 0) {
                 clientState.user_key = hexstring_to_string(user_key);
