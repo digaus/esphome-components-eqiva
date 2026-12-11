@@ -1,0 +1,206 @@
+# Lock administration from Home Assistant: user list, rename / rights / remove users,
+# auto-relock mode and the daily auto-relock program.
+# - The ESP's own user on the lock must have admin rights ("Lock User Rights" = ADMIN).
+# - Changes are made on the lock itself: note the current settings in the eqiva app first.
+#   Removing a user cannot be undone (that phone must be paired again).
+# - The ESP refuses to remove its own user or to change its own rights (as the app does).
+# - Run one administration action at a time and wait until the sensors are updated.
+# - The lock sets its clock from the ESP with every status request: keep a time source (sntp).
+# - The program only applies in auto-relock mode "program"; setting it does not change the mode.
+# - Call the actions in Home Assistant under Developer tools -> Actions ("ESPHome: ...").
+
+esphome:
+  name: esphome-eqiva-admin
+  friendly_name: esphome-eqiva-admin
+
+esp32:
+  variant: ESP32S3
+  board: seeed_xiao_esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_BOOTLOADER_WDT_TIME_MS: "60000"
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  encryption:
+    # generate with: python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"
+    key: !secret api_encryption_key
+  actions:
+    - action: lock_refresh_users
+      then:
+        - eqiva_key_ble.request_user_list:
+            id: key_ble
+    - action: lock_rename_user
+      variables:
+        user_id: int
+        user_name: string   # at most 20 bytes
+      then:
+        - eqiva_key_ble.set_user_name:
+            id: key_ble
+            user_id: !lambda 'return user_id;'
+            name: !lambda 'return user_name;'
+    - action: lock_set_user_rights
+      variables:
+        user_id: int
+        rights: string      # blocked | timed | permanent | admin
+      then:
+        - eqiva_key_ble.set_user_rights:
+            id: key_ble
+            user_id: !lambda 'return user_id;'
+            rights: !lambda 'return rights;'
+    - action: lock_remove_user
+      variables:
+        user_id: int
+      then:
+        - eqiva_key_ble.remove_user:
+            id: key_ble
+            user_id: !lambda 'return user_id;'
+    - action: lock_set_auto_relock_mode
+      variables:
+        mode: string        # normal | always | program
+      then:
+        - eqiva_key_ble.set_auto_relock_mode:
+            id: key_ble
+            mode: !lambda 'return mode;'
+    - action: lock_refresh_auto_relock_program
+      then:
+        - eqiva_key_ble.request_auto_relock_program:
+            id: key_ble
+    - action: lock_set_auto_relock_program
+      variables:
+        from_time: string   # HH:MM in 15-minute steps, e.g. 22:00
+        until_time: string  # e.g. 06:00 (a window across midnight is allowed)
+      then:
+        - eqiva_key_ble.set_auto_relock_program:
+            id: key_ble
+            from: !lambda 'return from_time;'
+            until: !lambda 'return until_time;'
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Activate scan only after wifi connect, see https://github.com/esphome/issues/issues/2941#issuecomment-1842369092
+  on_connect:
+    - esp32_ble_tracker.start_scan:
+        continuous: true
+    - eqiva_key_ble.connect:
+        id: key_ble
+        mac_address: !lambda 'return id(mac_address).state;'
+        user_id: !lambda 'return id(lock_user_id).state;'
+        user_key: !lambda 'return id(user_key).state;'
+  on_disconnect:
+    - esp32_ble_tracker.stop_scan:
+
+external_components:
+  - source: github://digaus/esphome-components-eqiva
+
+esp32_ble_tracker:
+  id: ble_tracker
+  scan_parameters:
+    window: 300ms
+    continuous: false
+
+# used for discovering the lock and get the mac_address, check logger for it
+eqiva_ble:
+
+eqiva_key_ble:
+  id: key_ble
+
+time:
+  - platform: sntp
+    id: sntp_time
+
+button:
+  - platform: template
+    name: "Lock Connect"
+    on_press:
+      - eqiva_key_ble.connect:
+          id: key_ble
+          mac_address: !lambda 'return id(mac_address).state;'
+          user_id: !lambda 'return id(lock_user_id).state;'
+          user_key: !lambda 'return id(user_key).state;'
+  - platform: template
+    name: "Lock Pair"
+    on_press:
+      - eqiva_key_ble.pair:
+          id: key_ble
+          card_key: !lambda 'return id(card_key).state;'
+          mac_address: !lambda 'return id(mac_address).state;'
+  - platform: template
+    name: "Lock Refresh Users"
+    on_press:
+      - eqiva_key_ble.request_user_list:
+          id: key_ble
+
+text:
+  - platform: template
+    mode: text
+    name: "Lock Mac Address"
+    id: mac_address
+    optimistic: true
+    restore_value: true
+  - platform: template
+    mode: text
+    name: "Lock User Key"
+    id: user_key
+    optimistic: true
+    restore_value: true
+  - platform: template
+    mode: text
+    name: "Lock Pairing Card Key"
+    id: card_key
+    optimistic: true
+
+number:
+  - platform: template
+    mode: box
+    name: "Lock User ID"
+    id: lock_user_id
+    max_value: 7
+    min_value: 0
+    step: 1
+    optimistic: true
+    restore_value: true
+
+text_sensor:
+  - platform: eqiva_key_ble
+    lock_status:
+      id: lock_state
+      name: "Lock State"
+    lock_ble_state:
+      name: "Lock BLE State"
+    user_rights:
+      name: "Lock User Rights"        # rights of this ESP on the lock
+    user_list:
+      name: "Lock Users"              # e.g. 0:Dirk(A), 2:Cleaner(T) - A admin, P permanent, T timed, B blocked
+    auto_relock_mode:
+      name: "Lock Auto-Relock Mode"   # NORMAL | ALWAYS | PROGRAM
+    auto_relock_program:
+      name: "Lock Auto-Relock Program"  # e.g. 22:00-06:00
+
+lock:
+  - platform: template
+    name: "Lock"
+    lambda: |-
+      if (id(lock_state).state == "LOCKED") {
+        return LOCK_STATE_LOCKED;
+      } else if (id(lock_state).state == "UNLOCKED" || id(lock_state).state == "OPENED") {
+        return LOCK_STATE_UNLOCKED;
+      }
+      return {};
+    lock_action:
+      - eqiva_key_ble.lock:
+          id: key_ble
+    unlock_action:
+      - eqiva_key_ble.unlock:
+          id: key_ble
+    open_action:
+      - eqiva_key_ble.open:
+          id: key_ble
