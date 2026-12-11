@@ -12,6 +12,7 @@
 #include "eQ3_constants.h"
 #include "eQ3_message.h"
 #include "eQ3_util.h"
+#include "eQ3_admin.h"
 #include <esp_log.h>
 
 #ifdef USE_ESP32
@@ -107,6 +108,22 @@ class EqivaKeyBle : public BLEClientBase {
     bool clockWaitOver{false};
     bool clockWarned{false};
     int8_t ownRights{-1};            // own user rights from the last status, -1 = unknown
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+    static constexpr uint8_t REFRESH_USERS = 1;
+    static constexpr uint8_t REFRESH_PROGRAM = 2;
+    static constexpr uint8_t REFRESH_STATUS = 4;
+    static constexpr uint32_t ADMIN_REFRESH_DELAY_MS = 2000;
+    eq3admin::UserEntry users[eq3admin::MAX_USERS];
+    uint8_t refreshDue{0};        // REFRESH_* bits, handled one at a time by watchdog()
+    uint32_t refreshSince{0};
+    bool adminRefreshDue{true};   // first status answer after boot loads the admin sensors
+    bool adminAllowed(const char *what);
+    bool checkUser(int user, const char *what);
+    void applyUserRecord(uint8_t header, const std::string &raw);
+    void publishUserList();
+    void scheduleRefresh(uint8_t what);
+    void runRefresh();
+#endif
     eQ3Message::Message *currentMsg{nullptr};
     bool requestPair{false};
 
@@ -197,6 +214,17 @@ class EqivaKeyBle : public BLEClientBase {
         void set_mac_address_sensor(text_sensor::TextSensor *mac_address_sensor) { this->mac_address_sensor_ = mac_address_sensor; }
         void set_user_rights_sensor(text_sensor::TextSensor *user_rights_sensor) { this->user_rights_sensor_ = user_rights_sensor; }
         void set_auto_relock_mode_sensor(text_sensor::TextSensor *auto_relock_mode_sensor) { this->auto_relock_mode_sensor_ = auto_relock_mode_sensor; }
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+        void requestUserList();
+        void setUserName(int user, const std::string &name);
+        void setUserRights(int user, const std::string &rights);
+        void removeUser(int user);
+        void setAutoRelockMode(const std::string &mode);
+        void requestAutoRelockProgram();
+        void setAutoRelockProgram(const std::string &from, const std::string &until);
+        void set_user_list_sensor(text_sensor::TextSensor *user_list_sensor) { this->user_list_sensor_ = user_list_sensor; }
+        void set_auto_relock_program_sensor(text_sensor::TextSensor *auto_relock_program_sensor) { this->auto_relock_program_sensor_ = auto_relock_program_sensor; }
+#endif
 
         void set_state(esphome::esp32_ble_tracker::ClientState st) {
             BLEClientBase::set_state(st);
@@ -222,6 +250,10 @@ class EqivaKeyBle : public BLEClientBase {
         text_sensor::TextSensor *mac_address_sensor_{nullptr};
         text_sensor::TextSensor *user_rights_sensor_{nullptr};
         text_sensor::TextSensor *auto_relock_mode_sensor_{nullptr};
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+        text_sensor::TextSensor *user_list_sensor_{nullptr};
+        text_sensor::TextSensor *auto_relock_program_sensor_{nullptr};
+#endif
 
 };
 
@@ -329,6 +361,58 @@ class EqivaStatus : public Action<Ts...>, public Parented<EqivaKeyBle> {
  public:
   void play(const Ts &...x) { this->parent_->sendCommand(REQUEST_STATUS); }
 };
+
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+template<typename... Ts>
+class EqivaRequestUserList : public Action<Ts...>, public Parented<EqivaKeyBle> {
+ public:
+  void play(const Ts &...x) override { this->parent_->requestUserList(); }
+};
+
+template<typename... Ts>
+class EqivaSetUserName : public Action<Ts...>, public Parented<EqivaKeyBle> {
+  TEMPLATABLE_VALUE(int, user_id)
+  TEMPLATABLE_VALUE(std::string, name)
+ public:
+  void play(const Ts &...x) override { this->parent_->setUserName(this->user_id_.value(x...), this->name_.value(x...)); }
+};
+
+template<typename... Ts>
+class EqivaSetUserRights : public Action<Ts...>, public Parented<EqivaKeyBle> {
+  TEMPLATABLE_VALUE(int, user_id)
+  TEMPLATABLE_VALUE(std::string, rights)
+ public:
+  void play(const Ts &...x) override { this->parent_->setUserRights(this->user_id_.value(x...), this->rights_.value(x...)); }
+};
+
+template<typename... Ts>
+class EqivaRemoveUser : public Action<Ts...>, public Parented<EqivaKeyBle> {
+  TEMPLATABLE_VALUE(int, user_id)
+ public:
+  void play(const Ts &...x) override { this->parent_->removeUser(this->user_id_.value(x...)); }
+};
+
+template<typename... Ts>
+class EqivaSetAutoRelockMode : public Action<Ts...>, public Parented<EqivaKeyBle> {
+  TEMPLATABLE_VALUE(std::string, mode)
+ public:
+  void play(const Ts &...x) override { this->parent_->setAutoRelockMode(this->mode_.value(x...)); }
+};
+
+template<typename... Ts>
+class EqivaRequestAutoRelockProgram : public Action<Ts...>, public Parented<EqivaKeyBle> {
+ public:
+  void play(const Ts &...x) override { this->parent_->requestAutoRelockProgram(); }
+};
+
+template<typename... Ts>
+class EqivaSetAutoRelockProgram : public Action<Ts...>, public Parented<EqivaKeyBle> {
+  TEMPLATABLE_VALUE(std::string, from)
+  TEMPLATABLE_VALUE(std::string, until)
+ public:
+  void play(const Ts &...x) override { this->parent_->setAutoRelockProgram(this->from_.value(x...), this->until_.value(x...)); }
+};
+#endif
 
 
 

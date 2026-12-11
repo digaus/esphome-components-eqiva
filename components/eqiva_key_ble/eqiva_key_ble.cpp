@@ -43,6 +43,9 @@ void EqivaKeyBle::dump_config() {
     }
   }
   ESP_LOGCONFIG(TAG, "  CardKey: %s", clientState.card_key.length() > 0 ? "set" : "not set");
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+  ESP_LOGCONFIG(TAG, "  Administration: enabled");
+#endif
 
 }
 
@@ -390,6 +393,15 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               ownRights = (int8_t) message.getUserRightType();
               publishIfChanged(this->user_rights_sensor_, RIGHTS_NAMES[ownRights]);
               publishIfChanged(this->auto_relock_mode_sensor_, RELOCK_MODE_NAMES[message.getAutoRelockMode()]);
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+              if (adminRefreshDue) {
+                adminRefreshDue = false;
+                uint8_t what = 0;
+                if (this->user_list_sensor_ != nullptr) what |= REFRESH_USERS;
+                if (this->auto_relock_program_sensor_ != nullptr) what |= REFRESH_PROGRAM;
+                if (what != 0) scheduleRefresh(what);
+              }
+#endif
               {
                 // MOVING: the final state follows via 0x05 -> status; keep the link meanwhile (Eco).
                 const bool moving = message.getLockStatus() == 1;
@@ -407,6 +419,31 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               ESP_LOGD(TAG, "# Battery low: %s", message.isBatteryLow() ? "true" : "false");
               break;
           }
+
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+          case 0x8C: {  // USER_LIST_INFO: 21-byte records (header + 20-byte name)
+              for (size_t i = 0; i + 21 <= msgdata.size(); i += 21) {
+                applyUserRecord((uint8_t) msgdata[i], msgdata.substr(i + 1, 20));
+              }
+              publishUserList();
+              break;
+          }
+          case 0x8F: {  // USER_INFO: one record with a variable-length name
+              applyUserRecord((uint8_t) msgdata[0], msgdata.substr(1));
+              publishUserList();
+              break;
+          }
+          case 0x96: {  // AUTO_RELOCK_PROG_INFO
+              if (msgdata.size() < 7) {
+                ESP_LOGW(TAG, "Auto-relock program message too short (len: %zu)", msgdata.size());
+                break;
+              }
+              const std::string program = eq3admin::formatRelockProgram(msgdata.substr(0, 7));
+              ESP_LOGI(TAG, "Auto-relock program: %s", program.c_str());
+              publishIfChanged(this->auto_relock_program_sensor_, program);
+              break;
+          }
+#endif
 
           default: { // user info
               ESP_LOGD(TAG, "Case default");
@@ -466,6 +503,11 @@ void EqivaKeyBle::requestStatus() {
 
 void EqivaKeyBle::identityChanged() {
   ownRights = -1;
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+  for (auto &u : users) u = eq3admin::UserEntry();
+  refreshDue = 0;
+  adminRefreshDue = true;  // load the admin sensors again after the new lock's first status
+#endif
 }
 
 void EqivaKeyBle::applySettings() {
@@ -637,6 +679,11 @@ void EqivaKeyBle::retainMessage(eQ3Message::Message *msg) {
         return;
       }
       ESP_LOGW(TAG, "Replacing pending message 0x%02x with 0x%02x", (uint8_t) currentMsg->id, (uint8_t) msg->id);
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+      if (currentMsg->id == (char) 0x82) {
+        scheduleRefresh(REFRESH_STATUS);  // an admin write replaced the status request: read it afterwards
+      }
+#endif
       delete currentMsg;
     }
     currentMsg = msg;
@@ -818,6 +865,15 @@ void EqivaKeyBle::watchdog() {
     ecoRequestConnect();
   }
 
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+  // Re-read admin data after a change or after boot: one request at a time and only while
+  // nothing else is pending, queued or being received.
+  if (refreshDue != 0 && now - refreshSince >= ADMIN_REFRESH_DELAY_MS && currentMsg == nullptr &&
+      sendQueue.empty() && !sendingNonce && rxRemaining < 0) {
+    runRefresh();
+  }
+#endif
+
   if (this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
     return;
   }
@@ -899,6 +955,176 @@ void EqivaKeyBle::watchdog() {
     }
   }
 }
+
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+static std::string lowerCase(std::string text) {
+  for (char &c : text) c = (char) tolower((unsigned char) c);
+  return text;
+}
+
+// Refuse locally if the last status answer said this ESP is not an admin on the lock.
+bool EqivaKeyBle::adminAllowed(const char *what) {
+  if (ownRights >= 0 && ownRights != 3) {
+    ESP_LOGW(TAG, "%s refused: this ESP is not an admin on the lock (rights %s)", what, RIGHTS_NAMES[ownRights]);
+    return false;
+  }
+  return true;
+}
+
+bool EqivaKeyBle::checkUser(int user, const char *what) {
+  if (user < 0 || user >= eq3admin::MAX_USERS) {
+    ESP_LOGE(TAG, "%s: user_id %d out of range (0-7)", what, user);
+    return false;
+  }
+  return true;
+}
+
+void EqivaKeyBle::applyUserRecord(uint8_t header, const std::string &raw) {
+  const uint8_t n = header & 0x0F;
+  if (n >= eq3admin::MAX_USERS) {
+    return;
+  }
+  eq3admin::UserEntry &u = users[n];
+  u.known = true;
+  u.deleted = (header & 0x40) != 0;
+  u.rights = (header >> 4) & 0x03;
+  u.name = eq3admin::userName(raw);
+  if (u.deleted) {
+    ESP_LOGD(TAG, "User %u: free slot", n);
+  } else {
+    ESP_LOGI(TAG, "User %u: %s (%s)", n, u.name.c_str(), RIGHTS_NAMES[u.rights]);
+  }
+}
+
+void EqivaKeyBle::publishUserList() {
+  publishIfChanged(this->user_list_sensor_, eq3admin::formatUserList(users, eq3admin::MAX_USERS));
+}
+
+void EqivaKeyBle::scheduleRefresh(uint8_t what) {
+  refreshDue |= what;
+  refreshSince = millis();
+}
+
+void EqivaKeyBle::runRefresh() {
+  refreshSince = millis();  // the next refresh request follows at least ADMIN_REFRESH_DELAY_MS later
+  if (refreshDue & REFRESH_USERS) {
+    refreshDue &= ~REFRESH_USERS;
+    requestUserList();
+  } else if (refreshDue & REFRESH_PROGRAM) {
+    refreshDue &= ~REFRESH_PROGRAM;
+    requestAutoRelockProgram();
+  } else if (refreshDue & REFRESH_STATUS) {
+    refreshDue &= ~REFRESH_STATUS;
+    requestStatus();
+  }
+}
+
+void EqivaKeyBle::requestUserList() {
+  if (!adminAllowed("User list request")) return;
+  if (currentMsg != nullptr) {
+    // e.g. the status request retained at connect: read the list right after it instead of
+    // being dropped by retainMessage() (read requests never replace a pending message).
+    ESP_LOGD(TAG, "User list request queued behind pending message 0x%02x", (uint8_t) currentMsg->id);
+    scheduleRefresh(REFRESH_USERS);
+    return;
+  }
+  // Removed users must disappear even if the lock does not send free slots.
+  for (auto &u : users) u = eq3admin::UserEntry();
+  ESP_LOGD(TAG, "Requesting the user list");
+  sendMessage(new eQ3Message::RawMessage((char) 0x8B, ""), false);
+}
+
+void EqivaKeyBle::setUserName(int user, const std::string &name) {
+  if (!checkUser(user, "Rename") || !adminAllowed("Rename")) return;
+  const std::string cut = eq3admin::truncateUtf8(name, 20);
+  if (cut.size() < name.size()) {
+    ESP_LOGW(TAG, "User name cut to 20 bytes: %s", cut.c_str());
+  }
+  std::string payload(1, (char) user);
+  payload.append(cut);
+  payload.append(21 - payload.size(), '\0');
+  ESP_LOGI(TAG, "Renaming user %d to '%s'", user, cut.c_str());
+  sendMessage(new eQ3Message::RawMessage((char) 0x90, payload), false);
+  if (this->user_list_sensor_ != nullptr) scheduleRefresh(REFRESH_USERS);
+}
+
+void EqivaKeyBle::setUserRights(int user, const std::string &rights) {
+  // Not "INPUT": that is a macro in the Arduino core.
+  static const char *const RIGHTS_INPUT[] = {"blocked", "timed", "permanent", "admin"};
+  if (!checkUser(user, "Set rights")) return;
+  const std::string value = lowerCase(rights);
+  int r = -1;
+  for (int i = 0; i < 4; i++) {
+    if (value == RIGHTS_INPUT[i]) r = i;
+  }
+  if (r < 0) {
+    ESP_LOGE(TAG, "Set rights: unknown rights '%s' (blocked, timed, permanent, admin)", rights.c_str());
+    return;
+  }
+  if (user == (uint8_t) clientState.user_id) {
+    ESP_LOGE(TAG, "Set rights: user %d is this ESP itself, refused (as in the eqiva app)", user);
+    return;
+  }
+  if (!adminAllowed("Set rights")) return;
+  ESP_LOGI(TAG, "Setting rights of user %d to %s", user, RIGHTS_NAMES[r]);
+  sendMessage(new eQ3Message::RawMessage((char) 0x91, std::string(1, (char) ((r << 4) | (user & 0x0F)))), false);
+  if (this->user_list_sensor_ != nullptr) scheduleRefresh(REFRESH_USERS);
+}
+
+void EqivaKeyBle::removeUser(int user) {
+  if (!checkUser(user, "Remove user")) return;
+  if (user == (uint8_t) clientState.user_id) {
+    ESP_LOGE(TAG, "Remove user: user %d is this ESP itself, refused (as in the eqiva app)", user);
+    return;
+  }
+  if (!adminAllowed("Remove user")) return;
+  ESP_LOGI(TAG, "Removing user %d", user);
+  sendMessage(new eQ3Message::RawMessage((char) 0x8D, std::string(1, (char) (user & 0x0F))), false);
+  if (this->user_list_sensor_ != nullptr) scheduleRefresh(REFRESH_USERS);
+}
+
+void EqivaKeyBle::setAutoRelockMode(const std::string &mode) {
+  static const char *const MODE_INPUT[] = {"normal", "always", "program"};
+  const std::string value = lowerCase(mode);
+  int m = -1;
+  for (int i = 0; i < 3; i++) {
+    if (value == MODE_INPUT[i]) m = i;
+  }
+  if (m < 0) {
+    ESP_LOGE(TAG, "Auto-relock mode: unknown mode '%s' (normal, always, program)", mode.c_str());
+    return;
+  }
+  if (!adminAllowed("Auto-relock mode")) return;
+  ESP_LOGI(TAG, "Setting auto-relock mode %s", RELOCK_MODE_NAMES[m]);
+  sendMessage(new eQ3Message::RawMessage((char) 0x88, std::string(1, (char) m)), false);
+  scheduleRefresh(REFRESH_STATUS);  // the mode is part of the status answer
+}
+
+void EqivaKeyBle::requestAutoRelockProgram() {
+  if (!adminAllowed("Auto-relock program request")) return;
+  if (currentMsg != nullptr) {  // same as requestUserList(): run after the pending message
+    ESP_LOGD(TAG, "Auto-relock program request queued behind pending message 0x%02x", (uint8_t) currentMsg->id);
+    scheduleRefresh(REFRESH_PROGRAM);
+    return;
+  }
+  ESP_LOGD(TAG, "Requesting the auto-relock program");
+  sendMessage(new eQ3Message::RawMessage((char) 0x95, ""), false);
+}
+
+void EqivaKeyBle::setAutoRelockProgram(const std::string &from, const std::string &until) {
+  int fromMinutes = 0;
+  int untilMinutes = 0;
+  if (!eq3admin::parseQuarterHour(from, fromMinutes) || !eq3admin::parseQuarterHour(until, untilMinutes)) {
+    ESP_LOGE(TAG, "Auto-relock program: times must be HH:MM in 15-minute steps (got '%s' - '%s')", from.c_str(),
+             until.c_str());
+    return;
+  }
+  if (!adminAllowed("Auto-relock program")) return;
+  ESP_LOGI(TAG, "Setting auto-relock program %s-%s", from.c_str(), until.c_str());
+  sendMessage(new eQ3Message::RawMessage((char) 0x97, eq3admin::encodeRelockProgram(fromMinutes, untilMinutes)), false);
+  if (this->auto_relock_program_sensor_ != nullptr) scheduleRefresh(REFRESH_PROGRAM);
+}
+#endif
 
 
 }  // namespace eqiva_key_ble
