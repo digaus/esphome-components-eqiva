@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import automation
-from esphome.components import esp32_ble_tracker, esp32_ble_client
+from esphome.components import esp32_ble, esp32_ble_tracker, esp32_ble_client
 from esphome.const import (
     CONF_ID,
     CONF_MAC_ADDRESS,
@@ -16,6 +16,20 @@ CONF_TURN_LEFT = "turn_left"
 CONF_KEY_HORIZONTAL = "key_horizontal"
 CONF_LOCK_TURNS = "lock_turns"
 CONF_COMMAND_TIMEOUT = "command_timeout"
+CONF_POWER_MODE = "power_mode"
+CONF_BALANCED_INTERVAL = "balanced_interval"
+CONF_IDLE_TIMEOUT = "idle_timeout"
+CONF_ECO_STATUS_INTERVAL = "eco_status_interval"
+
+POWER_MODES = {"fast": 0, "balanced": 1, "eco": 2}
+
+
+def validate_eco_status_interval(value):
+    value = cv.positive_time_period_milliseconds(value)
+    if 0 < value.total_milliseconds < 60000:
+        raise cv.Invalid("eco_status_interval must be 0s (off) or at least 60s")
+    return value
+
 
 AUTO_LOAD = ["esp32_ble_client", "text_sensor"]
 DEPENDENCIES = ["esp32_ble_tracker"]
@@ -34,17 +48,30 @@ EqivaDisconnect = eqiva_key_ble_ns.class_("EqivaDisconnect", automation.Action)
 EqivaSettings = eqiva_key_ble_ns.class_("EqivaSettings", automation.Action)
 
 CONFIG_SCHEMA = cv.ensure_list(
-    cv.Schema(
-        {
-            cv.GenerateID(): cv.declare_id(EqivaKeyBle),
-            cv.Optional(CONF_MAC_ADDRESS): cv.templatable(cv.mac_address),
-            cv.Optional(CONF_USER_ID, default=255): cv.one_of(0, 1, 2, 3, 4, 5, 6, 7, 255),
-            cv.Optional(CONF_USER_KEY, default=""): cv.string,
-            cv.Optional(CONF_COMMAND_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
-        }
+    cv.All(
+        cv.Schema(
+            {
+                cv.GenerateID(): cv.declare_id(EqivaKeyBle),
+                cv.Optional(CONF_MAC_ADDRESS): cv.templatable(cv.mac_address),
+                cv.Optional(CONF_USER_ID, default=255): cv.one_of(0, 1, 2, 3, 4, 5, 6, 7, 255),
+                cv.Optional(CONF_USER_KEY, default=""): cv.string,
+                cv.Optional(CONF_COMMAND_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
+                cv.Optional(CONF_POWER_MODE, default="fast"): cv.enum(POWER_MODES, lower=True),
+                cv.Optional(CONF_BALANCED_INTERVAL, default="100ms"): cv.All(
+                    cv.positive_time_period_milliseconds,
+                    cv.Range(min=cv.TimePeriod(milliseconds=10), max=cv.TimePeriod(milliseconds=500)),
+                ),
+                cv.Optional(CONF_IDLE_TIMEOUT, default="10s"): cv.All(
+                    cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(seconds=5))
+                ),
+                cv.Optional(CONF_ECO_STATUS_INTERVAL, default="1h"): validate_eco_status_interval,
+            }
+        )
+        .extend(cv.COMPONENT_SCHEMA)
+        .extend(esp32_ble_tracker.ESP_BLE_DEVICE_SCHEMA),
+        # Every lock holds one BLE connection; ESPHome validates the sum against max_connections.
+        esp32_ble.consume_connection_slots(1, "eqiva_key_ble"),
     )
-    .extend(cv.COMPONENT_SCHEMA)
-    .extend(esp32_ble_tracker.ESP_BLE_DEVICE_SCHEMA)
 )
 
 
@@ -59,6 +86,11 @@ async def to_code(configs):
         cg.add(var.set_user_key(config[CONF_USER_KEY]))
         cg.add(var.set_command_timeout(config[CONF_COMMAND_TIMEOUT]))
         cg.add(var.set_auto_connect(True))
+        # After set_auto_connect: set_power_mode(eco) turns auto_connect off again.
+        cg.add(var.set_balanced_interval(config[CONF_BALANCED_INTERVAL]))
+        cg.add(var.set_idle_timeout(config[CONF_IDLE_TIMEOUT]))
+        cg.add(var.set_eco_status_interval(config[CONF_ECO_STATUS_INTERVAL]))
+        cg.add(var.set_power_mode(config[CONF_POWER_MODE]))
 
 
 @automation.register_action(

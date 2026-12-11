@@ -5,6 +5,8 @@
 #include "eQ3_message.h"
 #include <sstream>
 #include "esp_random.h"
+#include <cstring>
+#include <esp_gap_ble_api.h>
 
 #ifdef USE_ESP32
 
@@ -25,12 +27,29 @@ void EqivaKeyBle::dump_config() {
   } else {
     ESP_LOGCONFIG(TAG, "  Command timeout (open/unlock): %u ms", (unsigned) commandTimeout);
   }
+  static const char *const MODES[] = {"fast", "balanced", "eco"};
+  ESP_LOGCONFIG(TAG, "  Power mode: %s", MODES[powerMode]);
+  if (powerMode == POWER_BALANCED) {
+    ESP_LOGCONFIG(TAG, "  Balanced interval: %u ms", (unsigned) (balancedInterval * 5 / 4));
+  }
+  if (powerMode == POWER_ECO) {
+    ESP_LOGCONFIG(TAG, "  Idle timeout: %u ms, status interval: %u ms", (unsigned) idleTimeout,
+                  (unsigned) ecoStatusInterval);
+    if (commandTimeout != 0 && commandTimeout < 10000) {
+      ESP_LOGW(TAG, "  command_timeout < 10 s with power_mode eco: open/unlock may expire while connecting");
+    }
+  }
   ESP_LOGCONFIG(TAG, "  CardKey: %s", clientState.card_key.length() > 0 ? "set" : "not set");
 
 }
 
 void EqivaKeyBle::setup() {
   BLEClientBase::setup();
+  lastActivity = millis();
+  // Eco: first status poll within a minute after boot (also without a connect action),
+  // spread over several locks by the random delay.
+  lastStatusAt = millis() - ecoStatusInterval;
+  statusJitter = esp_random() % 60000;
   // Runs via the scheduler, i.e. also while BLEClientBase has disabled its loop() (idle).
   this->set_interval("eqiva_watchdog", WATCHDOG_INTERVAL_MS, [this]() { this->watchdog(); });
 }
@@ -42,6 +61,10 @@ void EqivaKeyBle::resetSession() {
   this->sending = 0;
   this->nonceRetries = 0;
   this->writeFailures = 0;
+  this->connParamsApplied = false;
+  this->connParamsChecked = false;
+  this->reconnectForDefaults = false;  // a new link starts with the stack defaults anyway
+  this->lockMoving = false;
   this->sendingNonce = false;
   this->clientState.remote_session_nonce.clear();
   this->clientState.local_session_nonce.clear();
@@ -66,6 +89,7 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
         // New connection: start from a clean session even if the previous link was torn
         // down without CLOSE/DISCONNECT event (BLEClientBase safety timeout, BLE disable).
         resetSession();
+        lastActivity = millis();
         write = this->get_characteristic(esp32_ble_tracker::ESPBTUUID::from_raw("58e06900-15d8-11e6-b737-0002a5d5c51b"), esp32_ble_tracker::ESPBTUUID::from_raw("3141dd40-15db-11e6-a24b-0002a5d5c51b"));
         read = this->get_characteristic(esp32_ble_tracker::ESPBTUUID::from_raw("58e06900-15d8-11e6-b737-0002a5d5c51b"), esp32_ble_tracker::ESPBTUUID::from_raw("359d4820-15db-11e6-82bd-0002a5d5c51b"));
         if (write == nullptr || read == nullptr) {
@@ -137,6 +161,7 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
     case ESP_GATTC_NOTIFY_EVT: {
       ESP_LOGD(TAG, "ESP_GATTC_NOTIFY_EVT");
       sending = 0;
+      lastActivity = millis();
       if (param != NULL) {
         // A fragment needs at least the status byte and the type byte; shorter
         // payloads would make MessageFragment::getData() throw (substr out of range).
@@ -322,6 +347,18 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               }
               publish(this->lock_status_sensor_, lockStatus);
               publish(this->low_battery_sensor_, message.isBatteryLow() ? "true" : "false");
+              {
+                // MOVING: the final state follows via 0x05 -> status; keep the link meanwhile (Eco).
+                const bool moving = message.getLockStatus() == 1;
+                if (moving && !lockMoving) {
+                  movingSince = millis();
+                }
+                lockMoving = moving;
+                // Any status answer resets the Eco poll timer; a new random delay keeps
+                // the polls of several locks apart (it only delays, never advances a poll).
+                lastStatusAt = millis();
+                statusJitter = esp_random() % 60000;
+              }
 
               ESP_LOGD(TAG, "# Lock state: %d", message.getLockStatus());
               ESP_LOGD(TAG, "# Battery low: %s", message.isBatteryLow() ? "true" : "false");
@@ -487,6 +524,9 @@ bool EqivaKeyBle::sendMessage(eQ3Message::Message *msg, bool nonce) {
         ESP_LOGI(TAG, "Reason: lock not connected");
       }
       retainMessage(msg);
+      if (!connected && powerMode == POWER_ECO) {
+        ecoRequestConnect();  // connect now instead of waiting for the next watchdog tick
+      }
       // Connected but without session (e.g. after an auth mismatch or a write failure):
       // renegotiate now. Timeouts (nonce / write) are handled by watchdog().
       if (connected && !sendingNonce && clientState.remote_session_nonce.empty() &&
@@ -588,11 +628,82 @@ bool EqivaKeyBle::dropExpiredPending(uint32_t now) {
     return true;
 }
 
+void EqivaKeyBle::set_power_mode(uint8_t mode) {
+  if (mode > POWER_ECO || mode == powerMode) {
+    return;
+  }
+  static const char *const MODES[] = {"fast", "balanced", "eco"};
+  powerMode = mode;
+  lastActivity = millis();
+  ecoConnectRequested = false;
+  // A link that got the Balanced parameters keeps them until it is re-established. For Fast,
+  // reconnect once the link is idle (watchdog); Eco disconnects when idle anyway.
+  reconnectForDefaults = mode == POWER_FAST && connParamsApplied;
+  ESP_LOGI(TAG, "Power mode: %s", MODES[mode]);
+  // Fast/Balanced keep the lock connected like before; Eco connects on demand.
+  this->set_auto_connect(mode != POWER_ECO);
+}
+
+// Eco: keep the lock disconnected unless a message or a pairing waits.
+void EqivaKeyBle::ecoRequestConnect() {
+  const bool wanted = this->get_address() > 1 &&
+                      (requestPair || (currentMsg != nullptr && clientState.user_key.length() == 16));
+  // Fallback: connect as soon as the lock advertises (e.g. it was out of range).
+  this->set_auto_connect(wanted);
+  if (!wanted) {
+    ecoConnectRequested = false;
+    return;
+  }
+  if (!ecoConnectRequested && this->state() == espbt::ClientState::IDLE) {
+    ecoConnectRequested = true;
+    ESP_LOGD(TAG, "Eco: connecting for a pending message");
+    // Same path as a discovered device: the tracker stops the scan, prefers BT in the
+    // WiFi/BT coexistence and calls connect(); scanning resumes afterwards.
+    this->set_state(espbt::ClientState::DISCOVERED);
+  }
+}
+
+// Balanced: ask the lock for a longer connection interval, once per link.
+void EqivaKeyBle::applyBalancedParams() {
+  connParamsApplied = true;  // once per link, also on error (no retry storm)
+  connParamsAt = millis();
+  const uint16_t minInt = balancedInterval;
+  const uint16_t maxInt = balancedInterval + balancedInterval / 4;
+  // Supervision timeout in 10 ms units: >= 6 s (Bluedroid default) and >= 6 max intervals
+  // (6 * 1.25 ms = 0.75 * 10 ms).
+  uint32_t timeout = (uint32_t) maxInt * 3 / 4 + 1;
+  if (timeout < 600) timeout = 600;
+  if (timeout > 3200) timeout = 3200;
+  esp_ble_conn_update_params_t params = {};
+  memcpy(params.bda, this->remote_bda_, sizeof(esp_bd_addr_t));
+  params.min_int = minInt;
+  params.max_int = maxInt;
+  params.latency = 0;
+  params.timeout = (uint16_t) timeout;
+  esp_err_t err = esp_ble_gap_update_conn_params(&params);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Balanced: connection parameter update failed (%d)", err);
+  } else {
+    ESP_LOGD(TAG, "Balanced: requested interval %u-%u ms", (unsigned) (minInt * 5 / 4), (unsigned) (maxInt * 5 / 4));
+  }
+}
+
 void EqivaKeyBle::watchdog() {
   const uint32_t now = millis();
 
   // Runs regardless of the connection state: the typical case is an unreachable lock.
   dropExpiredPending(now);
+
+  if (powerMode == POWER_ECO) {
+    // Periodic status poll; the retained request triggers the connect below.
+    if (ecoStatusInterval != 0 && now - lastStatusAt > ecoStatusInterval + statusJitter &&
+        clientState.user_key.length() == 16 && this->get_address() > 1) {
+      lastStatusAt = now;
+      ESP_LOGD(TAG, "Eco: periodic status request");
+      sendCommand(REQUEST_STATUS);
+    }
+    ecoRequestConnect();
+  }
 
   if (this->state() != espbt::ClientState::ESTABLISHED || write == nullptr) {
     return;
@@ -631,6 +742,41 @@ void EqivaKeyBle::watchdog() {
       clientState.user_key.length() == 16) {
     ESP_LOGI(TAG, "No session, renegotiating nonce");
     init();
+  }
+
+  // Idle handling (Eco disconnect, Balanced parameter update, reconnect for Fast defaults).
+  // In plain Fast none of the branches below does anything.
+  const bool busy = (currentMsg != nullptr && clientState.user_key.length() == 16) || requestPair ||
+                    sending != 0 || !sendQueue.empty() || (lockMoving && now - movingSince < MOVING_HOLD_MS);
+  if (busy) {
+    lastActivity = now;
+    return;
+  }
+  if (reconnectForDefaults) {
+    reconnectForDefaults = false;
+    ESP_LOGD(TAG, "Fast: reconnecting to restore the default connection parameters");
+    this->disconnect();  // auto_connect (Fast) reconnects
+    return;
+  }
+  if (powerMode == POWER_ECO && now - lastActivity > idleTimeout) {
+    ESP_LOGD(TAG, "Eco: idle for %u ms, disconnecting", (unsigned) idleTimeout);
+    this->set_auto_connect(false);
+    this->disconnect();
+    return;
+  }
+  if (powerMode == POWER_BALANCED && !connParamsApplied && !clientState.remote_session_nonce.empty() &&
+      now - lastActivity > BALANCED_SETTLE_MS) {
+    applyBalancedParams();
+    return;
+  }
+  if (connParamsApplied && !connParamsChecked && now - connParamsAt > BALANCED_CHECK_MS) {
+    // The GAP update event never reaches the client: read the parameters back to confirm.
+    connParamsChecked = true;
+    esp_gap_conn_params_t current = {};
+    if (esp_ble_get_current_conn_params(this->remote_bda_, &current) == ESP_OK) {
+      ESP_LOGD(TAG, "Balanced: connection interval now %u ms (latency %u, timeout %u ms)",
+               (unsigned) (current.interval * 5 / 4), (unsigned) current.latency, (unsigned) (current.timeout * 10));
+    }
   }
 }
 
