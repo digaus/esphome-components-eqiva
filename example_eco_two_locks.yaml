@@ -1,0 +1,226 @@
+# Two locks in power mode "eco" on one ESP32.
+# - Each lock is connected only on demand and disconnected after idle_timeout.
+# - The BLE tracker connects one lock at a time: if both locks get a command at the same
+#   moment, the second one waits until the first one is connected (a few seconds more).
+# - The periodic status polls (eco_status_interval) start with a random offset per lock,
+#   so the locks do not connect at the same time.
+# - Every lock needs one BLE connection slot while connected (see esp32_ble below).
+
+esphome:
+  name: esphome-eqiva-two-locks
+  friendly_name: esphome-eqiva-two-locks
+
+esp32:
+  variant: ESP32S3
+  board: seeed_xiao_esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_BOOTLOADER_WDT_TIME_MS: "60000"
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  encryption:
+    # generate with: python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Activate scan only after wifi connect, see https://github.com/esphome/issues/issues/2941#issuecomment-1842369092
+  on_connect:
+    - esp32_ble_tracker.start_scan:
+        continuous: true
+    # Sets the credentials; in Eco each lock connects once and disconnects after idle_timeout.
+    - eqiva_key_ble.connect:
+        id: lock_front
+        mac_address: !lambda 'return id(mac_address_front).state;'
+        user_id: !lambda 'return id(user_id_front).state;'
+        user_key: !lambda 'return id(user_key_front).state;'
+    - eqiva_key_ble.connect:
+        id: lock_back
+        mac_address: !lambda 'return id(mac_address_back).state;'
+        user_id: !lambda 'return id(user_id_back).state;'
+        user_key: !lambda 'return id(user_key_back).state;'
+  on_disconnect:
+    - esp32_ble_tracker.stop_scan:
+
+external_components:
+  - source: github://digaus/esphome-components-eqiva
+
+esp32_ble:
+  # Must be >= number of locks (+ other BLE clients / bluetooth_proxy slots); ESPHome warns if not.
+  max_connections: 3
+
+esp32_ble_tracker:
+  id: ble_tracker
+  scan_parameters:
+    window: 300ms
+    continuous: false
+
+# used for discovering the locks and get the mac_address, check logger for it
+eqiva_ble:
+
+eqiva_key_ble:
+  - id: lock_front
+    power_mode: eco
+    # idle_timeout: 10s
+    # eco_status_interval: 1h
+  - id: lock_back
+    power_mode: eco
+
+button:
+  - platform: template
+    name: "Front Connect"
+    on_press:
+      - eqiva_key_ble.connect:
+          id: lock_front
+          mac_address: !lambda 'return id(mac_address_front).state;'
+          user_id: !lambda 'return id(user_id_front).state;'
+          user_key: !lambda 'return id(user_key_front).state;'
+  - platform: template
+    name: "Front Pair"
+    on_press:
+      - eqiva_key_ble.pair:
+          id: lock_front
+          card_key: !lambda 'return id(card_key_front).state;'
+          mac_address: !lambda 'return id(mac_address_front).state;'
+  - platform: template
+    name: "Back Connect"
+    on_press:
+      - eqiva_key_ble.connect:
+          id: lock_back
+          mac_address: !lambda 'return id(mac_address_back).state;'
+          user_id: !lambda 'return id(user_id_back).state;'
+          user_key: !lambda 'return id(user_key_back).state;'
+  - platform: template
+    name: "Back Pair"
+    on_press:
+      - eqiva_key_ble.pair:
+          id: lock_back
+          card_key: !lambda 'return id(card_key_back).state;'
+          mac_address: !lambda 'return id(mac_address_back).state;'
+
+text:
+  - platform: template
+    mode: text
+    name: "Front Mac Address"
+    id: mac_address_front
+    optimistic: true
+    restore_value: true
+  - platform: template
+    mode: text
+    name: "Front User Key"
+    id: user_key_front
+    optimistic: true
+    restore_value: true
+  - platform: template
+    mode: text
+    name: "Front Pairing Card Key"
+    id: card_key_front
+    optimistic: true
+  - platform: template
+    mode: text
+    name: "Back Mac Address"
+    id: mac_address_back
+    optimistic: true
+    restore_value: true
+  - platform: template
+    mode: text
+    name: "Back User Key"
+    id: user_key_back
+    optimistic: true
+    restore_value: true
+  - platform: template
+    mode: text
+    name: "Back Pairing Card Key"
+    id: card_key_back
+    optimistic: true
+
+number:
+  - platform: template
+    mode: box
+    name: "Front User ID"
+    id: user_id_front
+    max_value: 7
+    min_value: 0
+    step: 1
+    optimistic: true
+    restore_value: true
+  - platform: template
+    mode: box
+    name: "Back User ID"
+    id: user_id_back
+    max_value: 7
+    min_value: 0
+    step: 1
+    optimistic: true
+    restore_value: true
+
+text_sensor:
+  - platform: eqiva_key_ble
+    eqiva_key_ble_id: lock_front
+    lock_status:
+      id: lock_state_front
+      name: "Front Lock State"
+    lock_ble_state:
+      name: "Front Lock BLE State"
+    user_id:
+      name: "Front Current User ID"
+    user_key:
+      name: "Front Current User Key"
+  - platform: eqiva_key_ble
+    eqiva_key_ble_id: lock_back
+    lock_status:
+      id: lock_state_back
+      name: "Back Lock State"
+    lock_ble_state:
+      name: "Back Lock BLE State"
+    user_id:
+      name: "Back Current User ID"
+    user_key:
+      name: "Back Current User Key"
+
+lock:
+  - platform: template
+    name: "Front Lock"
+    lambda: |-
+      if (id(lock_state_front).state == "LOCKED") {
+        return LOCK_STATE_LOCKED;
+      } else if (id(lock_state_front).state == "UNLOCKED" || id(lock_state_front).state == "OPENED") {
+        return LOCK_STATE_UNLOCKED;
+      }
+      return {};
+    lock_action:
+      - eqiva_key_ble.lock:
+          id: lock_front
+    unlock_action:
+      - eqiva_key_ble.unlock:
+          id: lock_front
+    open_action:
+      - eqiva_key_ble.open:
+          id: lock_front
+  - platform: template
+    name: "Back Lock"
+    lambda: |-
+      if (id(lock_state_back).state == "LOCKED") {
+        return LOCK_STATE_LOCKED;
+      } else if (id(lock_state_back).state == "UNLOCKED" || id(lock_state_back).state == "OPENED") {
+        return LOCK_STATE_UNLOCKED;
+      }
+      return {};
+    lock_action:
+      - eqiva_key_ble.lock:
+          id: lock_back
+    unlock_action:
+      - eqiva_key_ble.unlock:
+          id: lock_back
+    open_action:
+      - eqiva_key_ble.open:
+          id: lock_back
