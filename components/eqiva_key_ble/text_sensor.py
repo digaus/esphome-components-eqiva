@@ -7,7 +7,7 @@ from esphome.const import (
     ICON_BATTERY,
     ICON_SIGNAL_DISTANCE_VARIANT,
 )
-from . import CONF_EQIVA_KEY_BLE_ID, EqivaKeyBle
+from . import ADMIN_DEFINE, CONF_EQIVA_KEY_BLE_ID, EqivaKeyBle
 
 DEPENDENCIES = ["eqiva_key_ble"]
 
@@ -17,6 +17,10 @@ CONF_LOCK_STATUS = "lock_status"
 CONF_USER_KEY = "user_key"
 CONF_USER_ID = "user_id"
 CONF_MAC_ADDRESS = "mac_address"
+CONF_USER_RIGHTS = "user_rights"
+CONF_AUTO_RELOCK_MODE = "auto_relock_mode"
+CONF_USER_LIST = "user_list"
+CONF_AUTO_RELOCK_PROGRAM = "auto_relock_program"
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -40,6 +44,18 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_MAC_ADDRESS): text_sensor.text_sensor_schema(
             entity_category=ENTITY_CATEGORY_NONE,
         ),
+        cv.Optional(CONF_USER_RIGHTS): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_NONE,
+        ),
+        cv.Optional(CONF_AUTO_RELOCK_MODE): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_NONE,
+        ),
+        cv.Optional(CONF_USER_LIST): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_NONE,
+        ),
+        cv.Optional(CONF_AUTO_RELOCK_PROGRAM): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_NONE,
+        ),
     }
 )
 
@@ -47,13 +63,21 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config):
     hub = await cg.get_variable(config[CONF_EQIVA_KEY_BLE_ID])
 
+    # These sensors need the administration code.
+    if CONF_USER_LIST in config or CONF_AUTO_RELOCK_PROGRAM in config:
+        cg.add_define(ADMIN_DEFINE)
+
     for key in [
         CONF_LOCK_BLE_STATE,
         CONF_LOW_BATTERY,
         CONF_LOCK_STATUS,
         CONF_USER_KEY,
         CONF_USER_ID,
-        CONF_MAC_ADDRESS
+        CONF_MAC_ADDRESS,
+        CONF_USER_RIGHTS,
+        CONF_AUTO_RELOCK_MODE,
+        CONF_USER_LIST,
+        CONF_AUTO_RELOCK_PROGRAM,
     ]:
         if key not in config:
             continue
