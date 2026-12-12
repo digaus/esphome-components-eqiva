@@ -7,6 +7,8 @@
 # - Run one administration action at a time and wait until the sensors are updated.
 # - The lock sets its clock from the ESP with every status request: keep a time source (sntp).
 # - The program only applies in auto-relock mode "program"; setting it does not change the mode.
+# - User programs (access times of "timed" users): "Mo-Fr 0700-0800,1300-1900; Sa,Su 0900-2100", "none" = no access.
+#   Days not listed have no access. Read one user with lock_read_user_program, the sensor shows "<user>: <program>".
 # - Call the actions in Home Assistant under Developer tools -> Actions ("ESPHome: ...").
 
 esphome:
@@ -79,6 +81,26 @@ api:
             id: key_ble
             from: !lambda 'return from_time;'
             until: !lambda 'return until_time;'
+    - action: lock_read_user_program
+      variables:
+        user_id: int
+      then:
+        - eqiva_key_ble.request_user_program:
+            id: key_ble
+            user_id: !lambda 'return user_id;'
+    - action: lock_set_user_program
+      variables:
+        user_id: int
+        program: string     # e.g. "Mo-Fr 0700-0800,1300-1900; Sa,Su 0900-2100" or "none"
+      then:
+        - eqiva_key_ble.set_user_program:
+            id: key_ble
+            user_id: !lambda 'return user_id;'
+            program: !lambda 'return program;'
+    - action: lock_read_mount_options
+      then:
+        - eqiva_key_ble.request_mount_options:
+            id: key_ble
 
 ota:
   - platform: esphome
@@ -184,6 +206,10 @@ text_sensor:
       name: "Lock Auto-Relock Mode"   # NORMAL | ALWAYS | PROGRAM
     auto_relock_program:
       name: "Lock Auto-Relock Program"  # e.g. 22:00-06:00
+    mount_options:
+      name: "Lock Mount Options"        # e.g. LEFT,VERTICAL,2 (direction, key position, turns)
+    user_program:
+      name: "Lock User Program"         # last read user, e.g. 2: Tu,Fr 0800-1200
 
 lock:
   - platform: template
