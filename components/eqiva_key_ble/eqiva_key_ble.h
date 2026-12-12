@@ -139,7 +139,7 @@ class EqivaKeyBle : public BLEClientBase {
     uint32_t programQueuedAt{0};
     uint32_t programSentAt{0};
     bool programAwaitingAnswer{false};
-    int8_t programReadUser{-1};   // user of the pending/next program read
+    uint8_t programReadMask{0};   // users whose program read is pending (bit n = user n), read one at a time
     void sendNextProgramWrite(uint32_t now);
 #endif
     eQ3Message::Message *currentMsg{nullptr};

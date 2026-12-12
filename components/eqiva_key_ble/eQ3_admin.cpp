@@ -400,23 +400,33 @@ DayProgram decodeUserDay(const std::string &block) {
   }
   std::stable_sort(points.begin(), points.end(),
                    [](const std::pair<int, bool> &a, const std::pair<int, bool> &b) { return a.first < b.first; });
+  // Windows as the parser accepts them: no zero-length window, no start at 24:00, and a window that
+  // starts where the previous one ended is merged into it (the stable sort keeps "end" before "start").
+  auto addWindow = [&day](int from, int until) {
+    if (until <= from) {
+      return;
+    }
+    if (day.count > 0 && day.until[day.count - 1] == from) {
+      day.until[day.count - 1] = (uint16_t) until;
+    } else if (day.count < MAX_DAY_PERIODS) {
+      day.from[day.count] = (uint16_t) from;
+      day.until[day.count] = (uint16_t) until;
+      day.count++;
+    }
+  };
   int start = block[0] != 0 ? 0 : -1;
   for (const auto &pt : points) {
     if (pt.second && start < 0) {
-      start = pt.first;
-    } else if (!pt.second && start >= 0) {
-      if (pt.first > start && day.count < MAX_DAY_PERIODS) {
-        day.from[day.count] = (uint16_t) start;
-        day.until[day.count] = (uint16_t) pt.first;
-        day.count++;
+      if (pt.first < 1440) {
+        start = pt.first;
       }
+    } else if (!pt.second && start >= 0) {
+      addWindow(start, pt.first);
       start = -1;
     }
   }
-  if (start >= 0 && day.count < MAX_DAY_PERIODS) {
-    day.from[day.count] = (uint16_t) start;
-    day.until[day.count] = 1440;
-    day.count++;
+  if (start >= 0) {
+    addWindow(start, 1440);
   }
   return day;
 }

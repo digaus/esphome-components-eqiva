@@ -555,7 +555,7 @@ void EqivaKeyBle::identityChanged() {
   }
   programWrites.clear();
   programAwaitingAnswer = false;
-  programReadUser = -1;
+  programReadMask = 0;
   adminRefreshDue = true;  // load the admin sensors again after the new lock's first status
 #endif
 }
@@ -1097,8 +1097,15 @@ void EqivaKeyBle::runRefresh() {
     requestMountOptions();
   } else if (refreshDue & REFRESH_USER_PROGRAM) {
     refreshDue &= ~REFRESH_USER_PROGRAM;
-    if (programReadUser >= 0) {
-      requestUserProgram(programReadUser);
+    for (int user = 0; user < eq3admin::MAX_USERS; user++) {
+      if (programReadMask & (1 << user)) {
+        programReadMask &= (uint8_t) ~(1 << user);
+        if (programReadMask != 0) {
+          scheduleRefresh(REFRESH_USER_PROGRAM);  // the other users follow, one at a time
+        }
+        requestUserProgram(user);
+        break;
+      }
     }
   } else if (refreshDue & REFRESH_STATUS) {
     refreshDue &= ~REFRESH_STATUS;
@@ -1225,12 +1232,9 @@ void EqivaKeyBle::requestMountOptions() {
 
 void EqivaKeyBle::requestUserProgram(int user) {
   if (!checkUser(user, "User program request") || !adminAllowed("User program request")) return;
-  if ((refreshDue & REFRESH_USER_PROGRAM) && programReadUser >= 0 && programReadUser != user) {
-    ESP_LOGW(TAG, "Program request of user %d replaces the queued request of user %d", user, programReadUser);
-  }
-  programReadUser = (int8_t) user;
   if (currentMsg != nullptr || !programWrites.empty()) {
     ESP_LOGD(TAG, "Program request of user %d queued", user);
+    programReadMask |= (uint8_t) (1 << user);
     scheduleRefresh(REFRESH_USER_PROGRAM);
     return;
   }
@@ -1268,8 +1272,8 @@ void EqivaKeyBle::sendNextProgramWrite(uint32_t now) {
     ESP_LOGW(TAG, "Program of user %d: %u writes not sent within %u s, dropped (read the program to check)",
              programWriteUser, (unsigned) programWrites.size(), (unsigned) (PROGRAM_QUEUE_TIMEOUT_MS / 1000));
     programWrites.clear();
-    if (this->user_program_sensor_ != nullptr) {
-      programReadUser = programWriteUser;
+    if (this->user_program_sensor_ != nullptr && programWriteUser >= 0) {
+      programReadMask |= (uint8_t) (1 << programWriteUser);
       scheduleRefresh(REFRESH_USER_PROGRAM);  // show the real (possibly partial) state
     }
     return;
@@ -1294,7 +1298,7 @@ void EqivaKeyBle::sendNextProgramWrite(uint32_t now) {
   ESP_LOGD(TAG, "Writing the program of user %d, days 0x%02x", programWriteUser, (uint8_t) payload[1]);
   sendAdmin(new eQ3Message::RawMessage((char) 0x94, payload));
   if (programWrites.empty() && this->user_program_sensor_ != nullptr) {
-    programReadUser = programWriteUser;
+    programReadMask |= (uint8_t) (1 << programWriteUser);
     scheduleRefresh(REFRESH_USER_PROGRAM);  // read back what the lock stored
   }
 }
