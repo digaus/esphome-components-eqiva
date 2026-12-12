@@ -483,7 +483,7 @@ void EqivaKeyBle::sendCommand(CommandType command) {
 // time with each one). Right after boot the ESP may not have a valid time yet: wait up to
 // CLOCK_WAIT_MS after boot, then send anyway (YAMLs without a time source).
 void EqivaKeyBle::requestStatus() {
-  const bool timeValid = time(nullptr) >= MIN_VALID_TIME;
+  const bool timeValid = ::time(nullptr) >= MIN_VALID_TIME;
   if (!timeValid && !clockWaitOver) {
     if (millis() < CLOCK_WAIT_MS) {
       if (!statusDeferred) {
@@ -861,11 +861,11 @@ void EqivaKeyBle::watchdog() {
   dropExpiredPending(now);
 
   // Status request deferred after boot until the time is valid (see requestStatus()).
-  if (statusDeferred && (time(nullptr) >= MIN_VALID_TIME || now >= CLOCK_WAIT_MS)) {
+  if (statusDeferred && (::time(nullptr) >= MIN_VALID_TIME || now >= CLOCK_WAIT_MS)) {
     requestStatus();
   }
   // A status went out with an invalid time (late time sync): correct the lock clock once.
-  if (statusSentWithoutTime && time(nullptr) >= MIN_VALID_TIME) {
+  if (statusSentWithoutTime && ::time(nullptr) >= MIN_VALID_TIME) {
     statusSentWithoutTime = false;
     ESP_LOGI(TAG, "Time is valid now, correcting the lock clock");
     requestStatus();
