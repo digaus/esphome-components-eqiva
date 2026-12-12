@@ -1239,6 +1239,7 @@ void EqivaKeyBle::requestUserProgram(int user) {
     return;
   }
   ESP_LOGD(TAG, "Requesting the program of user %d", user);
+  programReadMask &= (uint8_t) ~(1 << user);  // read now: no second read of this user from the queue
   sendAdmin(new eQ3Message::RawMessage((char) 0x92, std::string(1, (char) user)));
 }
 
