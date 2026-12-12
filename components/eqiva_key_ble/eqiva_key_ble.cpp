@@ -260,6 +260,13 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
           ESP_LOGD(TAG, string_to_hex(msgdata).c_str());
 
         }
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+        // Any answer frame lets the next program write go (the app waits for one); fragment acks and
+        // 0x05 STATUS_CHANGED are no answers (the app does not count 0x05 either).
+        if (msgtype != 0 && msgtype != (char) 0x05) {
+          programAwaitingAnswer = false;
+        }
+#endif
         switch (msgtype) {
           case 0: {
               // FRAGMENT_ACK from the lock (msgdata = [0x00][acked status byte]): our next
@@ -399,6 +406,7 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
                 uint8_t what = 0;
                 if (this->user_list_sensor_ != nullptr) what |= REFRESH_USERS;
                 if (this->auto_relock_program_sensor_ != nullptr) what |= REFRESH_PROGRAM;
+                if (this->mount_options_sensor_ != nullptr) what |= REFRESH_MOUNT;
                 if (what != 0) scheduleRefresh(what);
               }
 #endif
@@ -444,6 +452,31 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               const std::string program = eq3admin::formatRelockProgram(msgdata.substr(0, 7));
               ESP_LOGI(TAG, "Auto-relock program: %s", program.c_str());
               publishIfChanged(this->auto_relock_program_sensor_, program);
+              break;
+          }
+          case 0x85: {  // MOUNT_OPTIONS_INFO: P0 bit0 left, bit1 horizontal; P1 lock turns
+              if (msgdata.size() < 2) {
+                ESP_LOGW(TAG, "Mount options message too short (len: %zu)", msgdata.size());
+                break;
+              }
+              const std::string mount = eq3admin::formatMountOptions(msgdata.substr(0, 2));
+              ESP_LOGI(TAG, "Mount options: %s", mount.c_str());
+              publishIfChanged(this->mount_options_sensor_, mount);
+              break;
+          }
+          case 0x93: {  // USER_PROG_INFO: P0 user, P1..P70 day blocks Mo..Su
+              if (msgdata.size() < 71) {
+                ESP_LOGW(TAG, "User program message too short (len: %zu)", msgdata.size());
+                break;
+              }
+              eq3admin::DayProgram week[eq3admin::DAYS];
+              for (int d = 0; d < eq3admin::DAYS; d++) {
+                week[d] = eq3admin::decodeUserDay(msgdata.substr(1 + 10 * d, 10));
+              }
+              const int user = (uint8_t) msgdata[0];
+              ESP_LOGI(TAG, "User program %d: %s", user, eq3admin::formatUserProgram(week).c_str());
+              // also when unchanged: every read is visible
+              publish(this->user_program_sensor_, eq3admin::formatUserProgramState(user, week));
               break;
           }
 #endif
@@ -517,6 +550,12 @@ void EqivaKeyBle::identityChanged() {
 #ifdef USE_EQIVA_KEY_BLE_ADMIN
   for (auto &u : users) u = eq3admin::UserEntry();
   refreshDue = 0;
+  if (!programWrites.empty()) {
+    ESP_LOGW(TAG, "Dropping %u unsent program writes: lock or user changed", (unsigned) programWrites.size());
+  }
+  programWrites.clear();
+  programAwaitingAnswer = false;
+  programReadUser = -1;
   adminRefreshDue = true;  // load the admin sensors again after the new lock's first status
 #endif
 }
@@ -524,6 +563,9 @@ void EqivaKeyBle::identityChanged() {
 void EqivaKeyBle::applySettings() {
     auto * msg = new eQ3Message::Mount_Options_Set_Message;
     sendMessage(msg, false);
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+    if (this->mount_options_sensor_ != nullptr) scheduleRefresh(REFRESH_MOUNT);  // read back what the lock stored
+#endif
 }
 void EqivaKeyBle::startPair() {
     if (clientState.card_key.length() > 0) {
@@ -677,7 +719,7 @@ void EqivaKeyBle::retainMessage(eQ3Message::Message *msg) {
     }
     if (currentMsg != nullptr) {
       // A pending lock command is only replaced by another lock command; read requests
-      // (status, user list, auto-relock program) never replace a pending message.
+      // (status, user list, auto-relock program, mount options, user program) never replace a pending message.
       const bool commandPending = currentMsg->id == (char) 0x87;
       if ((commandPending && msg->id != (char) 0x87) || isReadRequest(msg->id)) {
         if (msg->id == (char) 0x82) {
@@ -812,8 +854,12 @@ void EqivaKeyBle::set_power_mode(uint8_t mode) {
 
 // Eco: keep the lock disconnected unless a message or a pairing waits.
 void EqivaKeyBle::ecoRequestConnect() {
-  const bool wanted = this->get_address() > 1 &&
-                      (requestPair || (currentMsg != nullptr && clientState.user_key.length() == 16));
+  bool wanted = this->get_address() > 1 &&
+                (requestPair || (currentMsg != nullptr && clientState.user_key.length() == 16));
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+  // Program writes are not retained (currentMsg stays nullptr): a pending week needs its own connect.
+  wanted = wanted || (this->get_address() > 1 && !programWrites.empty() && clientState.user_key.length() == 16);
+#endif
   // Fallback: connect as soon as the lock advertises (e.g. it was out of range).
   this->set_auto_connect(wanted);
   if (!wanted) {
@@ -883,10 +929,15 @@ void EqivaKeyBle::watchdog() {
   }
 
 #ifdef USE_EQIVA_KEY_BLE_ADMIN
+  if (!programWrites.empty()) {
+    sendNextProgramWrite(now);
+  }
   // Re-read admin data after a change or after boot: one request at a time and only while
-  // nothing else is pending, queued or being received.
+  // nothing else is pending, queued or being received - and not between the writes of a week
+  // or while the last write still waits for its answer.
   if (refreshDue != 0 && now - refreshSince >= ADMIN_REFRESH_DELAY_MS && currentMsg == nullptr &&
-      sendQueue.empty() && !sendingNonce && rxRemaining < 0) {
+      sendQueue.empty() && !sendingNonce && rxRemaining < 0 && programWrites.empty() &&
+      !(programAwaitingAnswer && now - programSentAt < PROGRAM_ANSWER_TIMEOUT_MS)) {
     runRefresh();
   }
 #endif
@@ -938,9 +989,12 @@ void EqivaKeyBle::watchdog() {
 
   // Idle handling (Eco disconnect, Balanced parameter update, reconnect for Fast defaults).
   // In plain Fast none of the branches below does anything.
-  const bool busy = (currentMsg != nullptr && clientState.user_key.length() == 16) || requestPair ||
-                    sending != 0 || !sendQueue.empty() || (lockMoving && now - movingSince < MOVING_HOLD_MS) ||
-                    ackPending || awaitingAck || rxRemaining > 0;
+  bool busy = (currentMsg != nullptr && clientState.user_key.length() == 16) || requestPair ||
+              sending != 0 || !sendQueue.empty() || (lockMoving && now - movingSince < MOVING_HOLD_MS) ||
+              ackPending || awaitingAck || rxRemaining > 0;
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+  busy = busy || !programWrites.empty();  // Eco: keep the link until the week is written
+#endif
   if (busy) {
     lastActivity = now;
     return;
@@ -1038,6 +1092,14 @@ void EqivaKeyBle::runRefresh() {
   } else if (refreshDue & REFRESH_PROGRAM) {
     refreshDue &= ~REFRESH_PROGRAM;
     requestAutoRelockProgram();
+  } else if (refreshDue & REFRESH_MOUNT) {
+    refreshDue &= ~REFRESH_MOUNT;
+    requestMountOptions();
+  } else if (refreshDue & REFRESH_USER_PROGRAM) {
+    refreshDue &= ~REFRESH_USER_PROGRAM;
+    if (programReadUser >= 0) {
+      requestUserProgram(programReadUser);
+    }
   } else if (refreshDue & REFRESH_STATUS) {
     refreshDue &= ~REFRESH_STATUS;
     requestStatus();
@@ -1148,6 +1210,93 @@ void EqivaKeyBle::setAutoRelockProgram(const std::string &from, const std::strin
   ESP_LOGI(TAG, "Setting auto-relock program %s-%s", from.c_str(), until.c_str());
   sendAdmin(new eQ3Message::RawMessage((char) 0x97, eq3admin::encodeRelockProgram(fromMinutes, untilMinutes)));
   if (this->auto_relock_program_sensor_ != nullptr) scheduleRefresh(REFRESH_PROGRAM);
+}
+
+void EqivaKeyBle::requestMountOptions() {
+  if (!adminAllowed("Mount options request")) return;
+  if (currentMsg != nullptr) {  // same as requestUserList(): run after the pending message
+    ESP_LOGD(TAG, "Mount options request queued behind pending message 0x%02x", (uint8_t) currentMsg->id);
+    scheduleRefresh(REFRESH_MOUNT);
+    return;
+  }
+  ESP_LOGD(TAG, "Requesting the mount options");
+  sendAdmin(new eQ3Message::RawMessage((char) 0x84, ""));
+}
+
+void EqivaKeyBle::requestUserProgram(int user) {
+  if (!checkUser(user, "User program request") || !adminAllowed("User program request")) return;
+  if ((refreshDue & REFRESH_USER_PROGRAM) && programReadUser >= 0 && programReadUser != user) {
+    ESP_LOGW(TAG, "Program request of user %d replaces the queued request of user %d", user, programReadUser);
+  }
+  programReadUser = (int8_t) user;
+  if (currentMsg != nullptr || !programWrites.empty()) {
+    ESP_LOGD(TAG, "Program request of user %d queued", user);
+    scheduleRefresh(REFRESH_USER_PROGRAM);
+    return;
+  }
+  ESP_LOGD(TAG, "Requesting the program of user %d", user);
+  sendAdmin(new eQ3Message::RawMessage((char) 0x92, std::string(1, (char) user)));
+}
+
+void EqivaKeyBle::setUserProgram(int user, const std::string &program) {
+  if (!checkUser(user, "User program")) return;
+  eq3admin::DayProgram week[eq3admin::DAYS];
+  std::string error;
+  if (!eq3admin::parseUserProgram(program, week, error)) {
+    ESP_LOGE(TAG, "User program for user %d: %s", user, error.c_str());
+    return;
+  }
+  if (!adminAllowed("User program")) return;
+  if (!programWrites.empty()) {
+    ESP_LOGW(TAG, "User program: replacing %u unsent writes of user %d", (unsigned) programWrites.size(),
+             programWriteUser);
+  }
+  programWrites.clear();
+  for (const std::string &payload : eq3admin::buildUserProgramWrites(user, week)) {
+    programWrites.push_back(payload);
+  }
+  programWriteUser = (int8_t) user;
+  programQueuedAt = millis();
+  // programSentAt / programAwaitingAnswer stay as they are: a write still waiting for its answer
+  // keeps the pacing; their initial values mean "send at the next watchdog tick".
+  ESP_LOGI(TAG, "Setting the program of user %d: %s (%u messages)", user, eq3admin::formatUserProgram(week).c_str(),
+           (unsigned) programWrites.size());
+}
+
+void EqivaKeyBle::sendNextProgramWrite(uint32_t now) {
+  if (now - programQueuedAt > PROGRAM_QUEUE_TIMEOUT_MS) {
+    ESP_LOGW(TAG, "Program of user %d: %u writes not sent within %u s, dropped (read the program to check)",
+             programWriteUser, (unsigned) programWrites.size(), (unsigned) (PROGRAM_QUEUE_TIMEOUT_MS / 1000));
+    programWrites.clear();
+    if (this->user_program_sensor_ != nullptr) {
+      programReadUser = programWriteUser;
+      scheduleRefresh(REFRESH_USER_PROGRAM);  // show the real (possibly partial) state
+    }
+    return;
+  }
+  const uint32_t since = now - programSentAt;
+  if (since < PROGRAM_WRITE_MIN_MS || (programAwaitingAnswer && since < PROGRAM_ANSWER_TIMEOUT_MS)) return;
+  if (currentMsg != nullptr || !sendQueue.empty() || sendingNonce || rxRemaining >= 0) return;
+  // Writes are sent only with a session (a retained write would be replaced by the next one).
+  const bool linkUp = this->state() == espbt::ClientState::ESTABLISHED && write != nullptr;
+  if (!linkUp || clientState.remote_session_nonce.empty()) {
+    if (linkUp && clientState.user_key.length() == 16) {
+      init();  // link up but no session (write failure, auth mismatch): renegotiate, bounded by the nonce retries
+    } else if (powerMode == POWER_ECO) {
+      ecoRequestConnect();  // connects because programWrites is pending (see ecoRequestConnect)
+    }
+    return;
+  }
+  const std::string payload = programWrites.front();
+  programWrites.pop_front();
+  programSentAt = now;
+  programAwaitingAnswer = true;
+  ESP_LOGD(TAG, "Writing the program of user %d, days 0x%02x", programWriteUser, (uint8_t) payload[1]);
+  sendAdmin(new eQ3Message::RawMessage((char) 0x94, payload));
+  if (programWrites.empty() && this->user_program_sensor_ != nullptr) {
+    programReadUser = programWriteUser;
+    scheduleRefresh(REFRESH_USER_PROGRAM);  // read back what the lock stored
+  }
 }
 #endif
 
