@@ -1232,7 +1232,10 @@ void EqivaKeyBle::requestMountOptions() {
 
 void EqivaKeyBle::requestUserProgram(int user) {
   if (!checkUser(user, "User program request") || !adminAllowed("User program request")) return;
-  if (currentMsg != nullptr || !programWrites.empty()) {
+  // Queued (read later by runRefresh) while anything is pending, and while the last program write
+  // still waits for its answer: a read sent earlier could overtake it (the refresh gate waits too).
+  if (currentMsg != nullptr || !programWrites.empty() ||
+      (programAwaitingAnswer && millis() - programSentAt < PROGRAM_ANSWER_TIMEOUT_MS)) {
     ESP_LOGD(TAG, "Program request of user %d queued", user);
     programReadMask |= (uint8_t) (1 << user);
     scheduleRefresh(REFRESH_USER_PROGRAM);
