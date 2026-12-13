@@ -1,5 +1,6 @@
 #include "eqiva_key_ble.h"
 #include "esphome/core/log.h"
+#include <algorithm>
 #include <cinttypes>
 #include "eQ3_util.h"
 #include "eQ3_message.h"
@@ -81,6 +82,14 @@ void EqivaKeyBle::resetSession() {
   // BLEClientBase releases the services on disconnect, the characteristic pointers become invalid.
   this->write = nullptr;
   this->read = nullptr;
+#ifdef USE_EQIVA_KEY_BLE_ADMIN
+  // A sent page request or its answer may be lost with the link: ask again (runRefresh) once it is back.
+  // A request still retained for the reconnect is sent then anyway.
+  if (logPage >= 0 && logPageSent && !(currentMsg != nullptr && currentMsg->id == (char) 0x98)) {
+    logPageSent = false;
+    scheduleRefresh(REFRESH_LOG);
+  }
+#endif
 }
 
 bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t esp_gattc_if,
@@ -404,10 +413,21 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               if (adminRefreshDue) {
                 adminRefreshDue = false;
                 uint8_t what = 0;
-                if (this->user_list_sensor_ != nullptr) what |= REFRESH_USERS;
+                if (this->user_list_sensor_ != nullptr || logAutoRead) what |= REFRESH_USERS;  // names for the log
                 if (this->auto_relock_program_sensor_ != nullptr) what |= REFRESH_PROGRAM;
                 if (this->mount_options_sensor_ != nullptr) what |= REFRESH_MOUNT;
+                if (logAutoRead) what |= REFRESH_LOG;
                 if (what != 0) scheduleRefresh(what);
+              }
+              {
+                // Read the log after every lock movement (final state changed) to report its new entries.
+                const int8_t lockState = (int8_t) message.getLockStatus();
+                if (lockState >= 2 && lockState <= 4) {
+                  if (logAutoRead && lastFinalLockStatus >= 0 && lockState != lastFinalLockStatus && ownRights == 3) {
+                    startLogRead(false, false);
+                  }
+                  lastFinalLockStatus = lockState;
+                }
               }
 #endif
               {
@@ -477,6 +497,10 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               ESP_LOGI(TAG, "User program %d: %s", user, eq3admin::formatUserProgram(week).c_str());
               // also when unchanged: every read is visible
               publish(this->user_program_sensor_, eq3admin::formatUserProgramState(user, week));
+              break;
+          }
+          case 0x99: {  // LOG_INFO: P0 page, up to 10 entries of 7 bytes, E6 == 0xFF ends the log
+              handleLogPage(msgdata);
               break;
           }
 #endif
@@ -556,6 +580,16 @@ void EqivaKeyBle::identityChanged() {
   programWrites.clear();
   programAwaitingAnswer = false;
   programReadMask = 0;
+  logPage = -1;
+  logVerifying = false;
+  logPageSent = false;
+  logReadAgain = false;
+  logReadAgainPublish = false;
+  logPublishNext = -1;
+  logRead.clear();
+  logKnown.clear();
+  logBaseline = false;        // the new lock's first read is a baseline again (no on_log_entry)
+  lastFinalLockStatus = -1;
   adminRefreshDue = true;  // load the admin sensors again after the new lock's first status
 #endif
 }
@@ -932,12 +966,33 @@ void EqivaKeyBle::watchdog() {
   if (!programWrites.empty()) {
     sendNextProgramWrite(now);
   }
+  if (logPage >= 0) {
+    const bool retained = currentMsg != nullptr && currentMsg->id == (char) 0x98;  // not sent yet
+    if (logPageSent && !retained && now - logPageSentAt > LOG_PAGE_RETRY_MS) {
+      // Answer lost (dropped/incomplete frame, refusal, session lost while the link stayed up): ask again.
+      if (logPageRetries < LOG_PAGE_RETRIES) {
+        logPageRetries++;
+        logPageSent = false;
+        ESP_LOGD(TAG, "No answer for log page %d, asking again (%u/%u)", logPage, (unsigned) logPageRetries,
+                 (unsigned) LOG_PAGE_RETRIES);
+        sendLogPage();
+      } else {
+        dropLogRead("no answer from the lock");
+      }
+    } else if (now - logActivityAt > LOG_READ_TIMEOUT_MS) {
+      dropLogRead("no progress");
+    }
+  }
+  if (logPublishNext >= 0) {
+    publishNextLogPage();
+  }
   // Re-read admin data after a change or after boot: one request at a time and only while
-  // nothing else is pending, queued or being received - and not between the writes of a week
-  // or while the last write still waits for its answer.
+  // nothing else is pending, queued or being received - and not between the writes of a week,
+  // while the last write still waits for its answer or while a log page answer is outstanding.
   if (refreshDue != 0 && now - refreshSince >= ADMIN_REFRESH_DELAY_MS && currentMsg == nullptr &&
       sendQueue.empty() && !sendingNonce && rxRemaining < 0 && programWrites.empty() &&
-      !(programAwaitingAnswer && now - programSentAt < PROGRAM_ANSWER_TIMEOUT_MS)) {
+      !(programAwaitingAnswer && now - programSentAt < PROGRAM_ANSWER_TIMEOUT_MS) &&
+      !(logPageSent && now - logPageSentAt < PROGRAM_ANSWER_TIMEOUT_MS)) {
     runRefresh();
   }
 #endif
@@ -993,7 +1048,7 @@ void EqivaKeyBle::watchdog() {
               sending != 0 || !sendQueue.empty() || (lockMoving && now - movingSince < MOVING_HOLD_MS) ||
               ackPending || awaitingAck || rxRemaining > 0;
 #ifdef USE_EQIVA_KEY_BLE_ADMIN
-  busy = busy || !programWrites.empty();  // Eco: keep the link until the week is written
+  busy = busy || !programWrites.empty() || logPage >= 0;  // Eco: keep the link until the week is written / the log is read
 #endif
   if (busy) {
     lastActivity = now;
@@ -1106,6 +1161,13 @@ void EqivaKeyBle::runRefresh() {
         requestUserProgram(user);
         break;
       }
+    }
+  } else if (refreshDue & REFRESH_LOG) {
+    refreshDue &= ~REFRESH_LOG;
+    if (logPage < 0) {
+      if (adminAllowed("Log read")) startLogRead(false, true);  // automatic read (boot baseline)
+    } else if (!logPageSent) {
+      sendLogPage();  // page of the running read held back by sendLogPage() or a lost link
     }
   } else if (refreshDue & REFRESH_STATUS) {
     refreshDue &= ~REFRESH_STATUS;
@@ -1285,6 +1347,7 @@ void EqivaKeyBle::sendNextProgramWrite(uint32_t now) {
   const uint32_t since = now - programSentAt;
   if (since < PROGRAM_WRITE_MIN_MS || (programAwaitingAnswer && since < PROGRAM_ANSWER_TIMEOUT_MS)) return;
   if (currentMsg != nullptr || !sendQueue.empty() || sendingNonce || rxRemaining >= 0) return;
+  if (logPageSent && now - logPageSentAt < PROGRAM_ANSWER_TIMEOUT_MS) return;  // its 0x99 would count as the write's answer
   // Writes are sent only with a session (a retained write would be replaced by the next one).
   const bool linkUp = this->state() == espbt::ClientState::ESTABLISHED && write != nullptr;
   if (!linkUp || clientState.remote_session_nonce.empty()) {
@@ -1305,6 +1368,187 @@ void EqivaKeyBle::sendNextProgramWrite(uint32_t now) {
     programReadMask |= (uint8_t) (1 << programWriteUser);
     scheduleRefresh(REFRESH_USER_PROGRAM);  // read back what the lock stored
   }
+}
+
+void EqivaKeyBle::requestLog() {
+  if (!adminAllowed("Log request")) return;
+  startLogRead(true, true);
+}
+
+// lock_log from the last complete read, without BLE traffic; reads first if there is none yet.
+void EqivaKeyBle::publishLog() {
+  if (this->lock_log_sensor_ == nullptr) {
+ ESP_LOGW(TAG, "publish_log: no lock_log sensor configured");
+ return;
+  }
+  if (!logBaseline) {
+ requestLog();
+ return;
+  }
+  logPublishNext = 0;  // (re)start; one page per watchdog tick (see publishNextLogPage)
+}
+
+// Reads all pages, page 0 first (like the app). A read asked for while one runs follows it.
+void EqivaKeyBle::startLogRead(bool publishPages, bool sendNow) {
+  if (logPage >= 0) {
+ logReadAgain = true;
+ logReadAgainPublish = logReadAgainPublish || publishPages;
+ ESP_LOGD(TAG, "Log read running, another one follows");
+ return;
+  }
+  logPage = 0;
+  logVerifying = false;
+  logPageSent = false;
+  logPageRetries = 0;
+  logRestarts = 0;
+  logFirstPageCount = 0;
+  logRead.clear();
+  logPublishPages = publishPages;
+  logActivityAt = millis();
+  if (sendNow) {
+ sendLogPage();
+  } else {
+ scheduleRefresh(REFRESH_LOG);  // after a movement: ADMIN_REFRESH_DELAY_MS for the lock to write its entry
+  }
+}
+
+void EqivaKeyBle::sendLogPage() {
+  // Held back like requestUserProgram(): behind a pending message and a running program write.
+  if (currentMsg != nullptr || !programWrites.empty() ||
+   (programAwaitingAnswer && millis() - programSentAt < PROGRAM_ANSWER_TIMEOUT_MS)) {
+ ESP_LOGD(TAG, "Log page %d request queued", logPage);
+ scheduleRefresh(REFRESH_LOG);
+ return;
+  }
+  ESP_LOGD(TAG, "Requesting log page %d%s", logPage, logVerifying ? " (check)" : "");
+  logPageSent = true;
+  logPageSentAt = millis();
+  // Without a session sendAdmin() retains it: the reconnect / renegotiation sends it.
+  sendAdmin(new eQ3Message::RawMessage((char) 0x98, std::string(1, (char) logPage)));
+}
+
+void EqivaKeyBle::handleLogPage(const std::string &payload) {
+  int page = -1;
+  std::vector<eq3admin::LogEntry> entries;
+  bool end = false;
+  if (!eq3admin::parseLogPage(payload, page, entries, end)) {
+ ESP_LOGW(TAG, "Log message too short (len: %zu)", payload.size());
+ return;
+  }
+  if (logPage < 0 || page != logPage) {
+ ESP_LOGD(TAG, "Log page %d not expected, ignored", page);  // e.g. answer to a repeated request
+ return;
+  }
+  logPageSent = false;
+  logPageRetries = 0;
+  logActivityAt = millis();
+  if (logVerifying) {
+ if (eq3admin::logFirstPageUnchanged(logRead, logFirstPageCount, entries)) {
+   finishLogRead();
+ } else if (logRestarts < LOG_MAX_RESTARTS) {
+   ESP_LOGD(TAG, "Log changed while it was read, reading again");
+   const bool publishPages = logPublishPages;
+   const uint8_t restarts = logRestarts + 1;
+   logPage = -1;
+   startLogRead(publishPages, true);
+   logRestarts = restarts;
+ } else {
+   dropLogRead("the log kept changing while it was read");
+ }
+ return;
+  }
+  end = end || page >= eq3admin::LOG_MAX_PAGE;
+  ESP_LOGD(TAG, "Log page %d: %u entries%s", page, (unsigned) entries.size(), end ? ", end of log" : "");
+  if (page == 0) {
+ logFirstPageCount = (uint8_t) entries.size();
+  }
+  logRead.insert(logRead.end(), entries.begin(), entries.end());
+  if (!end) {
+ logPage = (int8_t) (page + 1);
+ sendLogPage();
+  } else if (page == 0) {
+ finishLogRead();  // one message: nothing can shift
+  } else {
+ logVerifying = true;  // page 0 again: unchanged -> no entry was written during the read
+ logPage = 0;
+ sendLogPage();
+  }
+}
+
+void EqivaKeyBle::finishLogRead() {
+  const bool newestFirst = eq3admin::logNewestFirst(logRead);
+  std::vector<eq3admin::LogEntry> fresh;
+  if (logBaseline) {
+ fresh = eq3admin::newLogEntries(logKnown, logRead);
+ if (newestFirst) {
+   std::reverse(fresh.begin(), fresh.end());  // report the oldest new entry first
+ }
+ ESP_LOGI(TAG, "Log read: %u entries, %u new", (unsigned) logRead.size(), (unsigned) fresh.size());
+  } else {
+ ESP_LOGI(TAG, "Log read: %u entries (baseline, %s)", (unsigned) logRead.size(),
+          newestFirst ? "newest first" : "oldest first");
+  }
+  logKnown.swap(logRead);
+  logRead.clear();
+  logBaseline = true;
+  logPage = -1;
+  logVerifying = false;
+  logPageSent = false;
+  if (this->lock_log_sensor_ != nullptr && (logPublishPages || logPublishNext >= 0)) {
+ logPublishNext = 0;  // asked for, or a publish of the previous read was still running: start over
+  }
+  if (this->last_log_entry_sensor_ != nullptr) {
+ publishIfChanged(this->last_log_entry_sensor_,
+                  logKnown.empty() ? std::string("none")
+                                   : eq3admin::formatLogEntryText(newestFirst ? logKnown.front() : logKnown.back(),
+                                                                  users, eq3admin::MAX_USERS));
+  }
+  for (const eq3admin::LogEntry &e : fresh) {
+ ESP_LOGI(TAG, "New log entry: %s", eq3admin::formatLogEntryText(e, users, eq3admin::MAX_USERS).c_str());
+ logEntryCallback.call(eq3admin::logUser(e), eq3admin::logName(e, users, eq3admin::MAX_USERS),
+                       eq3admin::logSource(e), eq3admin::logAction(e), eq3admin::logResult(e), eq3admin::logTime(e));
+  }
+  if (logReadAgain) {
+ const bool publishPages = logReadAgainPublish;
+ logReadAgain = false;
+ logReadAgainPublish = false;
+ startLogRead(publishPages, false);
+  }
+}
+
+void EqivaKeyBle::dropLogRead(const char *why) {
+  ESP_LOGW(TAG, "Log read dropped at page %d: %s (the next read catches up)", logPage, why);
+  if (currentMsg != nullptr && currentMsg->id == (char) 0x98) {
+ delete currentMsg;  // still retained for a reconnect: would keep Eco connecting
+ currentMsg = nullptr;
+  }
+  logPage = -1;
+  logVerifying = false;
+  logPageSent = false;
+  logRead.clear();
+  if (logReadAgain) {  // a request_log that arrived meanwhile is not lost
+ const bool publishPages = logReadAgainPublish;
+ logReadAgain = false;
+ logReadAgainPublish = false;
+ startLogRead(publishPages, false);
+  }
+}
+
+// One lock_log page per watchdog tick: web_server keeps only the newest deferred state per entity.
+void EqivaKeyBle::publishNextLogPage() {
+  const size_t per = eq3admin::LOG_PAGE_ENTRIES;
+  const size_t pages = logKnown.empty() ? 1 : (logKnown.size() + per - 1) / per;
+  const size_t page = (size_t) logPublishNext;
+  if (page >= pages) {
+ logPublishNext = -1;
+ return;
+  }
+  const size_t from = page * per;
+  const size_t to = std::min(logKnown.size(), from + per);
+  const std::vector<eq3admin::LogEntry> entries(logKnown.begin() + from, logKnown.begin() + to);
+  const bool end = page + 1 == pages;
+  publish(this->lock_log_sensor_, eq3admin::formatLogPage((int) page, entries, end));
+  logPublishNext = end ? (int8_t) -1 : (int8_t) (page + 1);
 }
 #endif
 

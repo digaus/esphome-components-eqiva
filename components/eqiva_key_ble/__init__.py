@@ -25,6 +25,7 @@ CONF_POWER_MODE = "power_mode"
 CONF_BALANCED_INTERVAL = "balanced_interval"
 CONF_IDLE_TIMEOUT = "idle_timeout"
 CONF_ECO_STATUS_INTERVAL = "eco_status_interval"
+CONF_ON_LOG_ENTRY = "on_log_entry"
 
 POWER_MODES = {"fast": 0, "balanced": 1, "eco": 2}
 
@@ -142,6 +143,8 @@ EqivaSetAutoRelockProgram = eqiva_key_ble_ns.class_("EqivaSetAutoRelockProgram",
 EqivaRequestMountOptions = eqiva_key_ble_ns.class_("EqivaRequestMountOptions", automation.Action)
 EqivaRequestUserProgram = eqiva_key_ble_ns.class_("EqivaRequestUserProgram", automation.Action)
 EqivaSetUserProgram = eqiva_key_ble_ns.class_("EqivaSetUserProgram", automation.Action)
+EqivaRequestLog = eqiva_key_ble_ns.class_("EqivaRequestLog", automation.Action)
+EqivaPublishLog = eqiva_key_ble_ns.class_("EqivaPublishLog", automation.Action)
 
 CONFIG_SCHEMA = cv.ensure_list(
     cv.All(
@@ -161,6 +164,7 @@ CONFIG_SCHEMA = cv.ensure_list(
                     cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(seconds=5))
                 ),
                 cv.Optional(CONF_ECO_STATUS_INTERVAL, default="1h"): validate_eco_status_interval,
+                cv.Optional(CONF_ON_LOG_ENTRY): automation.validate_automation({}),
             }
         )
         .extend(cv.COMPONENT_SCHEMA)
@@ -168,6 +172,23 @@ CONFIG_SCHEMA = cv.ensure_list(
         # Every lock holds one BLE connection; ESPHome validates the sum against max_connections.
         esp32_ble.consume_connection_slots(1, "eqiva_key_ble"),
     )
+)
+
+
+# on_log_entry: one call per new lock log entry, oldest first (administration code).
+_LOG_AUTOMATIONS = (
+    automation.CallbackAutomation(
+        CONF_ON_LOG_ENTRY,
+        "add_on_log_entry_callback",
+        [
+            (cg.int_, "user"),
+            (cg.std_string, "name"),
+            (cg.std_string, "source"),
+            (cg.std_string, "action"),
+            (cg.std_string, "result"),
+            (cg.std_string, "timestamp"),
+        ],
+    ),
 )
 
 
@@ -187,6 +208,9 @@ async def to_code(configs):
         cg.add(var.set_idle_timeout(config[CONF_IDLE_TIMEOUT]))
         cg.add(var.set_eco_status_interval(config[CONF_ECO_STATUS_INTERVAL]))
         cg.add(var.set_power_mode(config[CONF_POWER_MODE]))
+        if CONF_ON_LOG_ENTRY in config:
+            cg.add_define(ADMIN_DEFINE)  # the log code is administration code
+        await automation.build_callback_automations(var, config, _LOG_AUTOMATIONS)
 
 
 @automation.register_action(
@@ -441,6 +465,16 @@ async def eqiva_key_ble_set_auto_relock_program_to_code(config, action_id, templ
     "eqiva_key_ble.request_mount_options", EqivaRequestMountOptions, ADMIN_ID_SCHEMA, synchronous=False
 )
 async def eqiva_key_ble_request_mount_options_to_code(config, action_id, template_arg, args):
+    return await _admin_action(config, action_id, template_arg)
+
+
+@automation.register_action("eqiva_key_ble.request_log", EqivaRequestLog, ADMIN_ID_SCHEMA, synchronous=False)
+async def eqiva_key_ble_request_log_to_code(config, action_id, template_arg, args):
+    return await _admin_action(config, action_id, template_arg)
+
+
+@automation.register_action("eqiva_key_ble.publish_log", EqivaPublishLog, ADMIN_ID_SCHEMA, synchronous=False)
+async def eqiva_key_ble_publish_log_to_code(config, action_id, template_arg, args):
     return await _admin_action(config, action_id, template_arg)
 
 
