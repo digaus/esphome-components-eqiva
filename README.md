@@ -314,7 +314,9 @@ on the key card: `M` + 12 hex digits lock MAC + `K` + 32 hex digits key). Pairin
 2. Enter card_key (scan the QR code of the card and copy the result) in the input
 3. Press Pair Button on UI
 4. ESP pairs; `on_pair_success` (see above) stores mac_address, user_id and user_key for the next connects.
-   Without `on_pair_success`: copy the values shown by the user_key / user_id text sensors to the respective inputs.
+   Without `on_pair_success`: copy the values shown by the Mac Address, user_id and user_key text sensors to the
+   respective inputs. If a pairing fails, press Connect to continue with the stored lock.
 
 Configs from before this version that pass `mac_address:` to `eqiva_key_ble.pair` keep working: the option is
-deprecated (warning at validation) and only used when the card key contains no MAC.
+deprecated (warning at validation) and only used when the card key contains no MAC; the card's MAC takes precedence
+over it.

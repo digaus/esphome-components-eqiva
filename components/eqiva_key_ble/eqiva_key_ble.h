@@ -219,6 +219,12 @@ class EqivaKeyBle : public BLEClientBase {
     public:
         ClientState clientState;
         void startPair();
+        // A connect ends an unfinished pairing: otherwise its card key would make the next validated
+        // message count as a pairing (on_pair_success) or a pending request would go to the new lock.
+        void cancelPair() {
+            clientState.card_key.clear();
+            requestPair = false;
+        }
         void applySettings();
         void sendCommand(CommandType command);
         // Another lock or user (connect/pair): cached lock data no longer applies.
@@ -363,7 +369,7 @@ class EqivaConnect : public Action<Ts...>, public Parented<EqivaKeyBle> {
     TEMPLATABLE_VALUE(std::string, user_key)
     public:
         void play(const Ts &...x) override {
-
+            this->parent_->cancelPair();
             auto mac_address = this->mac_address_.value(x...);
             auto current_mac_address = this->parent_->get_address();
             auto user_id = this->user_id_.value(x...);
@@ -426,7 +432,8 @@ class EqivaPair : public Action<Ts...>, public Parented<EqivaKeyBle> {
             // request would go to the lock that is currently connected.
             const uint64_t cur_mac = this->parent_->get_address();
             if (cur_mac > 1 && new_mac != cur_mac) {
-                ESP_LOGI("eqiva_key_ble", "Pairing with a different lock, disconnecting the current one");
+                ESP_LOGW("eqiva_key_ble", "Pairing with a different lock (%s instead of %s), disconnecting the current one",
+                         eq3card::cardMacText(new_mac).c_str(), eq3card::cardMacText(cur_mac).c_str());
                 this->parent_->disconnect();
             }
             this->parent_->identityChanged();  // pairing always yields a new user
