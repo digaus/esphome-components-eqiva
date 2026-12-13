@@ -155,6 +155,7 @@ class EqivaKeyBle : public BLEClientBase {
     int8_t logPage{-1};              // page being read, -1 = no read running
     bool logVerifying{false};        // logPage 0 is the consistency check after the last page
     bool logPageSent{false};         // request for logPage sent, its answer not received yet
+    bool logPageAsked{false};        // a request for logPage went out in this read (a late answer still counts)
     uint32_t logPageSentAt{0};
     uint8_t logPageRetries{0};
     uint8_t logRestarts{0};
@@ -169,6 +170,7 @@ class EqivaKeyBle : public BLEClientBase {
     int8_t logPublishNext{-1};       // next lock_log page to publish (one per watchdog tick), -1 = none
     uint8_t logDropRetries{0};
     bool logRetryDue{false};         // read again LOG_RETRY_AFTER_MS after a dropped read
+    bool logRetryPublish{false};     // ... and publish it (the dropped read was asked to)
     uint32_t logDroppedAt{0};
     std::vector<eq3admin::LogEntry> logRead;   // entries of the running read
     std::vector<eq3admin::LogEntry> logKnown;  // entries of the last complete read

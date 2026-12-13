@@ -590,6 +590,7 @@ void EqivaKeyBle::identityChanged() {
   logKnown.clear();
   logBaseline = false;        // the new lock's first read is a baseline again (no on_log_entry)
   logRetryDue = false;
+  logRetryPublish = false;
   logDropRetries = 0;
   lastFinalLockStatus = -1;
   adminRefreshDue = true;  // load the admin sensors again after the new lock's first status
@@ -986,9 +987,11 @@ void EqivaKeyBle::watchdog() {
     }
   } else if (logRetryDue && now - logDroppedAt > LOG_RETRY_AFTER_MS) {
     logRetryDue = false;
+    const bool publishPages = logRetryPublish;
+    logRetryPublish = false;
     if (ownRights < 0 || ownRights == 3) {
       ESP_LOGD(TAG, "Reading the log again after a dropped read");
-      startLogRead(false, false);
+      startLogRead(publishPages, false);
     }
   }
   if (logPublishNext >= 0) {
@@ -1414,6 +1417,7 @@ void EqivaKeyBle::startLogRead(bool publishPages, bool sendNow) {
   logPage = 0;
   logVerifying = false;
   logPageSent = false;
+  logPageAsked = false;
   logPageRetries = 0;
   logRestarts = 0;
   logFirstPageCount = 0;
@@ -1439,6 +1443,7 @@ void EqivaKeyBle::sendLogPage() {
   }
   ESP_LOGD(TAG, "Requesting log page %d%s", logPage, logVerifying ? " (check)" : "");
   logPageSent = true;
+  logPageAsked = true;
   logPageSentAt = millis();
   // Without a session sendAdmin() retains it: the reconnect / renegotiation sends it.
   sendAdmin(new eQ3Message::RawMessage((char) 0x98, std::string(1, (char) logPage)));
@@ -1452,12 +1457,14 @@ void EqivaKeyBle::handleLogPage(const std::string &payload) {
     ESP_LOGW(TAG, "Log message too short (len: %zu)", payload.size());
     return;
   }
-  // Only the answer to an outstanding request: a late duplicate must not start the next read early.
-  if (logPage < 0 || !logPageSent || page != logPage) {
+  // Only an answer to a request of this read for this page (also a late one after a held-back retry);
+  // a late duplicate of an earlier read must not start the next read early.
+  if (logPage < 0 || !logPageAsked || page != logPage) {
     ESP_LOGD(TAG, "Log page %d not expected, ignored", page);
     return;
   }
   logPageSent = false;
+  logPageAsked = false;  // the next request (next page or the check) is a new one
   logPageRetries = 0;
   logActivityAt = millis();
   if (logVerifying) {
@@ -1515,6 +1522,7 @@ void EqivaKeyBle::finishLogRead() {
   logPageSent = false;
   logDropRetries = 0;
   logRetryDue = false;
+  logRetryPublish = false;
   if (this->lock_log_sensor_ != nullptr && (logPublishPages || logPublishNext >= 0)) {
     logPublishNext = 0;  // asked for, or a publish of the previous read was still running: start over
   }
@@ -1553,7 +1561,7 @@ void EqivaKeyBle::dropLogRead(const char *why) {
   logPageSent = false;
   logRead.clear();
   if (logReadAgain) {  // a request_log that arrived meanwhile is not lost
-    const bool publishPages = logReadAgainPublish;
+    const bool publishPages = logReadAgainPublish || logPublishPages;
     logReadAgain = false;
     logReadAgainPublish = false;
     startLogRead(publishPages, false);
@@ -1561,6 +1569,7 @@ void EqivaKeyBle::dropLogRead(const char *why) {
     // Without a baseline the next read would report nothing; a later movement could be hours away.
     logDropRetries++;
     logRetryDue = true;
+    logRetryPublish = logRetryPublish || logPublishPages;  // a publish_log / request_log is not lost
     logDroppedAt = millis();
   }
 }
