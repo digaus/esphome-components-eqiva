@@ -263,6 +263,8 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
             clientState.card_key.clear();
             publish(this->user_key_sensor_, string_to_hex(clientState.user_key));
             publish(this->user_id_sensor_, std::to_string((uint8_t) clientState.user_id));
+            this->pairSuccessCallback.call((int) (uint8_t) clientState.user_id, string_to_hex(clientState.user_key),
+                                           std::string(this->address_str()));
           }
           msgdata = decrypted;
           ESP_LOGD(TAG, "# Decrypted: ");

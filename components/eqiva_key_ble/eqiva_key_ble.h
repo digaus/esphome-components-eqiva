@@ -14,6 +14,7 @@
 #include "eQ3_message.h"
 #include "eQ3_util.h"
 #include "eQ3_admin.h"
+#include "eQ3_card.h"
 #include <esp_log.h>
 
 #ifdef USE_ESP32
@@ -176,6 +177,8 @@ class EqivaKeyBle : public BLEClientBase {
     void dropLogRead(const char *why);
     void publishNextLogPage();
 #endif
+    // on_pair_success: user id, user key (32 hex), lock MAC - once per confirmed pairing.
+    CallbackManager<void(int, std::string, std::string)> pairSuccessCallback;
     eQ3Message::Message *currentMsg{nullptr};
     bool requestPair{false};
 
@@ -296,6 +299,10 @@ class EqivaKeyBle : public BLEClientBase {
         }
 #endif
 
+        template<typename F> void add_on_pair_success_callback(F &&callback) {
+          this->pairSuccessCallback.add(std::forward<F>(callback));
+        }
+
         void set_state(esphome::esp32_ble_tracker::ClientState st) {
             BLEClientBase::set_state(st);
             // The link is gone, also when BLEClientBase tears it down without CLOSE_EVT
@@ -397,12 +404,26 @@ class EqivaPair : public Action<Ts...>, public Parented<EqivaKeyBle> {
     TEMPLATABLE_VALUE(std::string, card_key)
     TEMPLATABLE_VALUE(std::string, mac_address)
     public:
-        void play(const Ts &...x) { 
-            auto card_key = this->card_key_.value(x...);
-            auto mac_address = this->mac_address_.value(x...);
+        void play(const Ts &...x) {
+            // MAC and key from one trimmed card text (QR code content M<12 hex MAC>K<32 hex key>...).
+            const std::string card = eq3card::trim(this->card_key_.value(x...));
+            uint64_t new_mac = eq3card::cardMac(card);
+            if (this->mac_address_.has_value()) {   // deprecated option
+                const uint64_t given = string_to_mac(this->mac_address_.value(x...));
+                if (new_mac == 0) {
+                    new_mac = given;                 // no MAC in the card text: old behaviour
+                } else if (given != 0 && given != new_mac) {
+                    ESP_LOGW("eqiva_key_ble", "Pair: the deprecated mac_address differs from the MAC in the card key, using the card's");
+                }
+            }
+            if (new_mac == 0) {
+                ESP_LOGE("eqiva_key_ble", "Pair: no lock MAC in the card key (expected the QR code content "
+                                          "M<12 hex>K<32 hex>...), pairing not started");
+                return;
+            }
+            ESP_LOGI("eqiva_key_ble", "Pairing with lock %s", eq3card::cardMacText(new_mac).c_str());
             // Switch to the new lock before pairing; otherwise the nonce and the pairing
             // request would go to the lock that is currently connected.
-            const uint64_t new_mac = string_to_mac(mac_address);
             const uint64_t cur_mac = this->parent_->get_address();
             if (cur_mac > 1 && new_mac != cur_mac) {
                 ESP_LOGI("eqiva_key_ble", "Pairing with a different lock, disconnecting the current one");
@@ -410,7 +431,7 @@ class EqivaPair : public Action<Ts...>, public Parented<EqivaKeyBle> {
             }
             this->parent_->identityChanged();  // pairing always yields a new user
             this->parent_->set_address(new_mac);
-            this->parent_->set_card_key(card_key);
+            this->parent_->set_card_key(card);
             this->parent_->startPair();
         }
 };

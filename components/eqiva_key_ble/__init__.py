@@ -1,3 +1,4 @@
+import logging
 import re
 
 import esphome.codegen as cg
@@ -27,6 +28,9 @@ CONF_IDLE_TIMEOUT = "idle_timeout"
 CONF_ECO_STATUS_INTERVAL = "eco_status_interval"
 CONF_ON_LOG_ENTRY = "on_log_entry"
 CONF_PUBLISH = "publish"
+CONF_ON_PAIR_SUCCESS = "on_pair_success"
+
+_LOGGER = logging.getLogger(__name__)
 
 POWER_MODES = {"fast": 0, "balanced": 1, "eco": 2}
 
@@ -166,6 +170,7 @@ CONFIG_SCHEMA = cv.ensure_list(
                 ),
                 cv.Optional(CONF_ECO_STATUS_INTERVAL, default="1h"): validate_eco_status_interval,
                 cv.Optional(CONF_ON_LOG_ENTRY): automation.validate_automation({}),
+                cv.Optional(CONF_ON_PAIR_SUCCESS): automation.validate_automation({}),
             }
         )
         .extend(cv.COMPONENT_SCHEMA)
@@ -193,6 +198,15 @@ _LOG_AUTOMATIONS = (
     ),
 )
 
+# on_pair_success: once per confirmed pairing (store user id, user key and MAC for the next connects).
+_PAIR_AUTOMATIONS = (
+    automation.CallbackAutomation(
+        CONF_ON_PAIR_SUCCESS,
+        "add_on_pair_success_callback",
+        [(cg.int_, "user_id"), (cg.std_string, "user_key"), (cg.std_string, "mac")],
+    ),
+)
+
 
 async def to_code(configs):
     for config in configs:
@@ -213,6 +227,7 @@ async def to_code(configs):
         if CONF_ON_LOG_ENTRY in config:
             cg.add_define(ADMIN_DEFINE)  # the log code is administration code
         await automation.build_callback_automations(var, config, _LOG_AUTOMATIONS)
+        await automation.build_callback_automations(var, config, _PAIR_AUTOMATIONS)
 
 
 @automation.register_action(
@@ -278,15 +293,27 @@ async def eqiva_key_ble_disconnect_to_code(config, action_id, template_arg, args
     await cg.register_parented(var, config[CONF_ID])
     return var
 
+def _warn_pair_mac(config):
+    if CONF_MAC_ADDRESS in config:
+        _LOGGER.warning(
+            "eqiva_key_ble.pair: 'mac_address' is deprecated, the lock MAC is taken from the card key. "
+            "Remove it and store the MAC with on_pair_success (see example.yaml)."
+        )
+    return config
+
+
 @automation.register_action(
     "eqiva_key_ble.pair",
     EqivaPair,
-    cv.Schema(
-        {
-            cv.GenerateID(): cv.use_id(EqivaKeyBle),
-            cv.Required(CONF_CARD_KEY): cv.sensitive(cv.templatable(cv.string)),
-            cv.Required(CONF_MAC_ADDRESS): cv.templatable(cv.string),
-        }
+    cv.All(
+        cv.Schema(
+            {
+                cv.GenerateID(): cv.use_id(EqivaKeyBle),
+                cv.Required(CONF_CARD_KEY): cv.sensitive(cv.templatable(cv.string)),
+                cv.Optional(CONF_MAC_ADDRESS): cv.templatable(cv.string),  # deprecated
+            }
+        ),
+        _warn_pair_mac,
     ),
     synchronous=False,
 )
@@ -295,8 +322,9 @@ async def eqiva_key_ble_pair_to_code(config, action_id, template_arg, args):
     await cg.register_parented(var, config[CONF_ID])
     template_ = await cg.templatable(config[CONF_CARD_KEY], args, cg.std_string)
     cg.add(var.set_card_key(template_))
-    template_ = await cg.templatable(config[CONF_MAC_ADDRESS], args, cg.std_string)
-    cg.add(var.set_mac_address(template_))
+    if CONF_MAC_ADDRESS in config:
+        template_ = await cg.templatable(config[CONF_MAC_ADDRESS], args, cg.std_string)
+        cg.add(var.set_mac_address(template_))
     return var
 
 @automation.register_action(
