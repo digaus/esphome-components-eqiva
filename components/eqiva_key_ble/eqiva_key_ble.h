@@ -31,6 +31,8 @@ class EqivaKeyBle : public BLEClientBase {
     void init();
     void finishPair();
     void resetSession();
+    void watchdog();
+    void handleWriteFailure(int err);
 
     // All text sensors are optional in the YAML schema, so every publish must be null-safe.
     static void publish(text_sensor::TextSensor *sensor, const std::string &value) {
@@ -46,13 +48,22 @@ class EqivaKeyBle : public BLEClientBase {
     BLECharacteristic *write{nullptr};
     BLECharacteristic *read{nullptr};
     bool sendingNonce{false};
-    unsigned long sending{0};
+    // All times in ms from millis(); unsigned subtraction is wraparound-safe.
+    static constexpr uint32_t WATCHDOG_INTERVAL_MS = 500;
+    static constexpr uint32_t SEND_TIMEOUT_MS = 3000;    // nonce answer / write ack
+    static constexpr uint8_t MAX_NONCE_RETRIES = 3;      // resends after the first request
+    static constexpr uint8_t MAX_WRITE_FAILURES = 3;
+    uint32_t sending{0};        // millis() of the fragment write in flight, 0 = none
+    uint32_t nonceSentAt{0};
+    uint8_t nonceRetries{0};
+    uint8_t writeFailures{0};
+    uint32_t pendingSince{0};       // millis() when currentMsg was retained
+    uint32_t commandTimeout{20000}; // pending open/unlock expire after this
+    static bool isExpiringCommand(eQ3Message::Message *msg);
+    bool dropExpiredPending(uint32_t now);
     eQ3Message::Message *currentMsg{nullptr};
     bool requestPair{false};
 
-    unsigned long getTime() {
-        return millis() / 1000;
-    }
     std::string getClientState() {
         std::string client_state;
         switch(this->state()) {
@@ -95,6 +106,7 @@ class EqivaKeyBle : public BLEClientBase {
         void set_user_id(int user_id) {
             clientState.user_id = user_id;
         }
+        void set_command_timeout(uint32_t command_timeout) { commandTimeout = command_timeout; }
         void set_user_key(std::string user_key) {
             if (user_key.length() > 0) {
                 clientState.user_key = hexstring_to_string(user_key);
@@ -128,8 +140,15 @@ class EqivaKeyBle : public BLEClientBase {
 
         void set_state(esphome::esp32_ble_tracker::ClientState st) {
             BLEClientBase::set_state(st);
+            // The link is gone, also when BLEClientBase tears it down without CLOSE_EVT
+            // (DISCONNECTING timeout, BLE disable): the characteristic pointers are freed and
+            // no session state may survive into the next connection.
+            if (st == espbt::ClientState::IDLE || st == espbt::ClientState::INIT) {
+                resetSession();
+            }
             publishIfChanged(this->lock_ble_state_sensor_, getClientState());
         };
+        void setup() override;
         void dump_config() override;
         bool gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                                 esp_ble_gattc_cb_param_t *param) override;
