@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -62,5 +63,35 @@ std::string formatUserProgramState(int user, const DayProgram week[DAYS]);
 // --- Mount options (0x85) ---
 // 2-byte payload -> "LEFT,VERTICAL,2"; "unknown" if shorter.
 std::string formatMountOptions(const std::string &payload);
+
+// --- Lock log (0x98 LOG_REQUEST / 0x99 LOG_INFO) ---
+static constexpr int LOG_PAGE_ENTRIES = 10;
+static constexpr int LOG_MAX_PAGE = 9;      // the app reads pages 0-9
+typedef std::array<uint8_t, 7> LogEntry;    // year-2000, month, day, hour, minute, source, action/result
+
+// One 0x99 payload (type byte removed) -> page index and the entries before the end of the log.
+// end: terminator (E6 == 0xFF), an all-zero slot or a truncated slot found. False: empty payload.
+bool parseLogPage(const std::string &payload, int &page, std::vector<LogEntry> &entries, bool &end);
+// "YYMMDDhhmm" (or "----------" without date) + source (0-7 user, K key, B button, A auto relock,
+// ? unknown) + action (L/U/O/?) + result ("" ok, ! refused, x failed, ? unknown).
+std::string formatLogEntryCompact(const LogEntry &e);
+// "<page>:<entry>,<entry>...", ";end" appended on the last page.
+std::string formatLogPage(int page, const std::vector<LogEntry> &entries, bool end);
+// True if the entries are newest first: majority of adjacent dated pairs; true on a tie / undecidable.
+bool logNewestFirst(const std::vector<LogEntry> &entries);
+// Consistency check: page 0 read again after the last page equals the read's first page
+// (the first firstPageCount entries of `read`). False -> an entry was written during the read.
+bool logFirstPageUnchanged(const std::vector<LogEntry> &read, size_t firstPageCount, const std::vector<LogEntry> &check);
+// Entries of `read` that are not in `known` (multiset difference), in read order.
+std::vector<LogEntry> newLogEntries(const std::vector<LogEntry> &known, const std::vector<LogEntry> &read);
+int logUser(const LogEntry &e);             // user number (0-7) for source "user", else -1
+const char *logSource(const LogEntry &e);   // user | key | button | auto_relock | unknown
+const char *logAction(const LogEntry &e);   // lock | unlock | open | unknown
+const char *logResult(const LogEntry &e);   // ok | refused | failed | unknown
+std::string logTime(const LogEntry &e);     // "2026-12-12 18:30", "" without date
+// User name from the cache ("user 3" if unknown/deleted/empty), or key / button / auto relock / unknown.
+std::string logName(const LogEntry &e, const UserEntry *users, int count);
+// "2026-12-12 18:30 Dirk: unlock", "no date key: lock (refused)"
+std::string formatLogEntryText(const LogEntry &e, const UserEntry *users, int count);
 
 }  // namespace eq3admin

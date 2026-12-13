@@ -470,6 +470,186 @@ std::string formatMountOptions(const std::string &payload) {
          std::to_string((uint8_t) payload[1]);
 }
 
+// --- Lock log ---
+
+bool parseLogPage(const std::string &payload, int &page, std::vector<LogEntry> &entries, bool &end) {
+  entries.clear();
+  end = false;
+  if (payload.empty()) {
+    return false;
+  }
+  page = (uint8_t) payload[0];
+  for (int i = 0; i < LOG_PAGE_ENTRIES; i++) {
+    const size_t off = 1 + 7 * (size_t) i;
+    if (off + 7 > payload.size()) {
+      end = true;  // truncated page: nothing follows
+      break;
+    }
+    LogEntry e;
+    bool zero = true;
+    for (int k = 0; k < 7; k++) {
+      e[k] = (uint8_t) payload[off + k];
+      zero = zero && e[k] == 0;
+    }
+    // Terminator (app), or zero padding (never a real entry: month 0 and no 0xFF no-date marker).
+    if (e[6] == 0xFF || zero) {
+      end = true;
+      break;
+    }
+    entries.push_back(e);
+  }
+  return true;
+}
+
+static bool logHasDate(const LogEntry &e) { return !(e[3] == 0xFF && e[4] == 0xFF); }
+
+// 0 unknown, 1 key, 2 button, 3 auto relock, 4 user (user numbers >= MAX_USERS count as unknown)
+static int logSourceCode(const LogEntry &e) {
+  const int hi = e[5] >> 4;
+  if (hi == 4) {
+    return (e[5] & 0x0F) < MAX_USERS ? 4 : 0;
+  }
+  return (hi >= 1 && hi <= 3) ? hi : 0;
+}
+
+static uint64_t logStamp(const LogEntry &e) {
+  return ((uint64_t) e[0] << 32) | ((uint64_t) e[1] << 24) | ((uint64_t) e[2] << 16) | ((uint64_t) e[3] << 8) | e[4];
+}
+
+std::string formatLogEntryCompact(const LogEntry &e) {
+  std::string out;
+  if (logHasDate(e)) {
+    char buf[16];  // 5 x 2 digits (% 100) + NUL
+    snprintf(buf, sizeof(buf), "%02d%02d%02d%02d%02d", e[0] % 100, e[1] % 100, e[2] % 100, e[3] % 100, e[4] % 100);
+    out = buf;
+  } else {
+    out = "----------";
+  }
+  const int src = logSourceCode(e);
+  out += src == 4 ? (char) ('0' + (e[5] & 0x0F)) : "?KBA"[src];
+  const int action = (e[6] >> 4) & 0x07;
+  out += action <= 2 ? "LUO"[action] : '?';
+  static const char *const RESULT[] = {"", "!", "x", "?"};
+  out += RESULT[e[6] & 0x03];
+  return out;
+}
+
+std::string formatLogPage(int page, const std::vector<LogEntry> &entries, bool end) {
+  std::string out = std::to_string(page) + ":";
+  for (size_t i = 0; i < entries.size(); i++) {
+    if (i > 0) {
+      out += ",";
+    }
+    out += formatLogEntryCompact(entries[i]);
+  }
+  if (end) {
+    out += ";end";
+  }
+  return out;
+}
+
+bool logNewestFirst(const std::vector<LogEntry> &entries) {
+  int descending = 0;
+  int ascending = 0;
+  const LogEntry *prev = nullptr;
+  for (const LogEntry &e : entries) {
+    if (!logHasDate(e)) {
+      continue;
+    }
+    if (prev != nullptr) {
+      if (logStamp(*prev) > logStamp(e)) descending++;
+      if (logStamp(*prev) < logStamp(e)) ascending++;
+    }
+    prev = &e;
+  }
+  return descending >= ascending;  // tie / undecidable: assumed newest first (plan, Assumptions A1)
+}
+
+bool logFirstPageUnchanged(const std::vector<LogEntry> &read, size_t firstPageCount, const std::vector<LogEntry> &check) {
+  return firstPageCount <= read.size() && check.size() == firstPageCount &&
+         std::equal(check.begin(), check.end(), read.begin());
+}
+
+std::vector<LogEntry> newLogEntries(const std::vector<LogEntry> &known, const std::vector<LogEntry> &read) {
+  std::vector<bool> used(known.size(), false);
+  std::vector<LogEntry> fresh;
+  for (const LogEntry &e : read) {
+    bool found = false;
+    for (size_t i = 0; i < known.size(); i++) {
+      if (!used[i] && known[i] == e) {
+        used[i] = true;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      fresh.push_back(e);
+    }
+  }
+  return fresh;
+}
+
+int logUser(const LogEntry &e) { return logSourceCode(e) == 4 ? (e[5] & 0x0F) : -1; }
+
+const char *logSource(const LogEntry &e) {
+  static const char *const NAMES[] = {"unknown", "key", "button", "auto_relock", "user"};
+  return NAMES[logSourceCode(e)];
+}
+
+const char *logAction(const LogEntry &e) {
+  static const char *const NAMES[] = {"lock", "unlock", "open"};
+  const int action = (e[6] >> 4) & 0x07;
+  return action <= 2 ? NAMES[action] : "unknown";
+}
+
+const char *logResult(const LogEntry &e) {
+  static const char *const NAMES[] = {"ok", "refused", "failed", "unknown"};
+  return NAMES[e[6] & 0x03];
+}
+
+std::string logTime(const LogEntry &e) {
+  if (!logHasDate(e)) {
+    return "";
+  }
+  char buf[32];  // uint8_t ranges: at most 20 chars + NUL
+  snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d", 2000 + e[0], e[1], e[2], e[3], e[4]);
+  return buf;
+}
+
+std::string logName(const LogEntry &e, const UserEntry *users, int count) {
+  const int user = logUser(e);
+  if (user >= 0) {
+    if (user < count && users[user].known && !users[user].deleted && !users[user].name.empty()) {
+      return users[user].name;
+    }
+    return "user " + std::to_string(user);
+  }
+  switch (logSourceCode(e)) {
+    case 1:
+      return "key";
+    case 2:
+      return "button";
+    case 3:
+      return "auto relock";
+    default:
+      return "unknown";
+  }
+}
+
+std::string formatLogEntryText(const LogEntry &e, const UserEntry *users, int count) {
+  std::string out = logHasDate(e) ? logTime(e) : std::string("no date");
+  out += " ";
+  out += logName(e, users, count);
+  out += ": ";
+  out += logAction(e);
+  if ((e[6] & 0x03) != 0) {
+    out += " (";
+    out += logResult(e);
+    out += ")";
+  }
+  return out;
+}
+
 }  // namespace eq3admin
 
 #endif
