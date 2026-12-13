@@ -150,6 +150,8 @@ class EqivaKeyBle : public BLEClientBase {
     static constexpr uint8_t LOG_PAGE_RETRIES = 2;
     static constexpr uint8_t LOG_MAX_RESTARTS = 3;          // after a failed consistency check
     static constexpr uint32_t LOG_READ_TIMEOUT_MS = 90000;  // read dropped after this long without a page
+    static constexpr uint32_t LOG_RETRY_AFTER_MS = 60000;   // automatic read again after a dropped one
+    static constexpr uint8_t LOG_DROP_RETRIES = 3;          // ... at most this often in a row
     int8_t logPage{-1};              // page being read, -1 = no read running
     bool logVerifying{false};        // logPage 0 is the consistency check after the last page
     bool logPageSent{false};         // request for logPage sent, its answer not received yet
@@ -165,6 +167,9 @@ class EqivaKeyBle : public BLEClientBase {
     bool logAutoRead{false};         // read after boot and after movements (last_log_entry / on_log_entry used)
     int8_t lastFinalLockStatus{-1};  // last UNLOCKED/LOCKED/OPENED status (2/3/4), -1 = none yet
     int8_t logPublishNext{-1};       // next lock_log page to publish (one per watchdog tick), -1 = none
+    uint8_t logDropRetries{0};
+    bool logRetryDue{false};         // read again LOG_RETRY_AFTER_MS after a dropped read
+    uint32_t logDroppedAt{0};
     std::vector<eq3admin::LogEntry> logRead;   // entries of the running read
     std::vector<eq3admin::LogEntry> logKnown;  // entries of the last complete read
     CallbackManager<void(int, std::string, std::string, std::string, std::string, std::string)> logEntryCallback;
