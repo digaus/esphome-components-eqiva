@@ -6,6 +6,7 @@ esphome:
   on_boot:
     priority: -100
     then:
+      # Required: a restored empty text fires no on_value, so "no sensor" would not survive a reboot.
       - shelly_dw.set_mac_address:
           id: door_sensor
           mac_address: !lambda 'return id(shelly_mac).state;'
@@ -58,6 +59,7 @@ text:
     name: "Door Sensor MAC"          # empty = no sensor
     mode: text
     max_length: 17
+    pattern: '^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})?$'   # checked by Home Assistant
     optimistic: true
     restore_value: true
     initial_value: "3C:2E:F5:BA:3A:F3"

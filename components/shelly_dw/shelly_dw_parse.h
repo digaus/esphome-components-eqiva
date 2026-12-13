@@ -15,6 +15,7 @@ struct Frame {
   int battery{-1};            // 0x01 in %, -1 if absent
   int window{-1};             // 0x2D: 1 open, 0 closed, -1 if absent
   int unknown_id{-1};         // object id that stopped parsing, -1 if none
+  bool truncated{false};      // an object was cut off (the frame may come again complete)
 };
 
 // data = service data of UUID 0xFCD2 (first byte = advertising info).
@@ -25,7 +26,7 @@ bool parseMac(const std::string &text, uint64_t &address);
 enum class Verdict { OTHER_DEVICE, ENCRYPTED, INVALID, DUPLICATE, PUBLISH };
 // What to do with frame `f` received from `scanner` for the sensor `configured` (0 = none). The embedded
 // MAC (MAC-included flag) is authoritative when present. PUBLISH stores the packet id in `lastPacket`
-// (-1 = none yet); a repeated packet id gives DUPLICATE.
+// (-1 = none yet; not for a truncated frame); a repeated packet id gives DUPLICATE.
 Verdict judge(const Frame &f, uint64_t scanner, uint64_t configured, int &lastPacket);
 
 }  // namespace shelly_dw_parse

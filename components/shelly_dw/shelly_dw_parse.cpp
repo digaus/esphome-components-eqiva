@@ -55,6 +55,7 @@ Frame parseFrame(const uint8_t *data, size_t size) {
     const size_t len = objectLength(id);
     if (len == 0 || pos + 1 + len > size) {
       if (len == 0) f.unknown_id = id;
+      else f.truncated = true;
       break;
     }
     const uint8_t v = data[pos + 1];
@@ -95,7 +96,7 @@ Verdict judge(const Frame &f, uint64_t scanner, uint64_t configured, int &lastPa
   if (f.encrypted) return Verdict::ENCRYPTED;
   if (!f.valid) return Verdict::INVALID;
   if (f.packet_id >= 0 && f.packet_id == lastPacket) return Verdict::DUPLICATE;
-  lastPacket = f.packet_id;
+  if (!f.truncated) lastPacket = f.packet_id;  // a complete copy of a cut-off frame still counts
   return Verdict::PUBLISH;
 }
 
