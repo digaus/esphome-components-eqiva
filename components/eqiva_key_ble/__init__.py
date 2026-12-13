@@ -38,7 +38,7 @@ CONFIG_SCHEMA = cv.ensure_list(
             cv.GenerateID(): cv.declare_id(EqivaKeyBle),
             cv.Optional(CONF_MAC_ADDRESS): cv.templatable(cv.mac_address),
             cv.Optional(CONF_USER_ID, default=255): cv.one_of(0, 1, 2, 3, 4, 5, 6, 7, 255),
-            cv.Optional(CONF_USER_KEY, default=""): cv.string,
+            cv.Optional(CONF_USER_KEY, default=""): cv.sensitive(cv.string),
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -90,7 +90,7 @@ async def eqiva_key_ble_settings_to_code(config, action_id, template_arg, args):
             cv.GenerateID(): cv.use_id(EqivaKeyBle),
             cv.Required(CONF_MAC_ADDRESS): cv.templatable(cv.string),
             cv.Required(CONF_USER_ID): cv.templatable(cv.one_of(0, 1, 2, 3, 4, 5, 6, 7, int=True)),
-            cv.Required(CONF_USER_KEY): cv.templatable(cv.string),
+            cv.Required(CONF_USER_KEY): cv.sensitive(cv.templatable(cv.string)),
         }
     ),
     synchronous=False,
@@ -127,7 +127,7 @@ async def eqiva_key_ble_disconnect_to_code(config, action_id, template_arg, args
     cv.Schema(
         {
             cv.GenerateID(): cv.use_id(EqivaKeyBle),
-            cv.Required(CONF_CARD_KEY): cv.templatable(cv.string),
+            cv.Required(CONF_CARD_KEY): cv.sensitive(cv.templatable(cv.string)),
             cv.Required(CONF_MAC_ADDRESS): cv.templatable(cv.string),
         }
     ),
