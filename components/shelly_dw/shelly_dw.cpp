@@ -2,6 +2,7 @@
 #include "shelly_dw_parse.h"
 #include "esphome/core/log.h"
 
+#include <cmath>
 #include <cstdio>
 
 #ifdef USE_ESP32
@@ -24,6 +25,9 @@ void ShellyDW::set_address(uint64_t address) {
   this->last_packet_id_ = -1;
   this->warned_encrypted_ = false;
   this->warned_unknown_ = false;
+  // Another (or no) sensor: the old values no longer apply ("unknown" until its next frame).
+  if (this->door_ != nullptr && this->door_->has_state()) this->door_->invalidate_state();
+  if (this->battery_ != nullptr && this->battery_->has_state()) this->battery_->publish_state(NAN);
 }
 
 void ShellyDW::set_mac_address(const std::string &text) {
