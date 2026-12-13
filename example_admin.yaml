@@ -144,6 +144,11 @@ eqiva_ble:
 
 eqiva_key_ble:
   id: key_ble
+  # After a confirmed pairing: keep MAC, user id and user key for the next connects.
+  on_pair_success:
+    - text.set: {id: mac_address, value: !lambda 'return mac;'}
+    - number.set: {id: lock_user_id, value: !lambda 'return user_id;'}
+    - text.set: {id: user_key, value: !lambda 'return user_key;'}
   # Every new lock log entry (oldest first) as a Home Assistant event "esphome.eqiva_log".
   on_log_entry:
     - homeassistant.event:
@@ -175,7 +180,6 @@ button:
       - eqiva_key_ble.pair:
           id: key_ble
           card_key: !lambda 'return id(card_key).state;'
-          mac_address: !lambda 'return id(mac_address).state;'
   - platform: template
     name: "Lock Refresh Users"
     on_press:

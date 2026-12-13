@@ -72,12 +72,24 @@ esp32_ble_tracker:
 eqiva_ble:
 
 eqiva_key_ble:
+  # Pairing uses the MAC in the card key: a card pasted into the wrong lock's field pairs (and stores)
+  # the other lock for this component.
   - id: lock_front
     power_mode: eco
     # idle_timeout: 10s
     # eco_status_interval: 1h
+    # After a confirmed pairing: keep MAC, user id and user key for the next connects.
+    on_pair_success:
+      - text.set: {id: mac_address_front, value: !lambda 'return mac;'}
+      - number.set: {id: user_id_front, value: !lambda 'return user_id;'}
+      - text.set: {id: user_key_front, value: !lambda 'return user_key;'}
   - id: lock_back
     power_mode: eco
+    # After a confirmed pairing: keep MAC, user id and user key for the next connects.
+    on_pair_success:
+      - text.set: {id: mac_address_back, value: !lambda 'return mac;'}
+      - number.set: {id: user_id_back, value: !lambda 'return user_id;'}
+      - text.set: {id: user_key_back, value: !lambda 'return user_key;'}
 
 button:
   - platform: template
@@ -94,7 +106,6 @@ button:
       - eqiva_key_ble.pair:
           id: lock_front
           card_key: !lambda 'return id(card_key_front).state;'
-          mac_address: !lambda 'return id(mac_address_front).state;'
   - platform: template
     name: "Back Connect"
     on_press:
@@ -109,7 +120,6 @@ button:
       - eqiva_key_ble.pair:
           id: lock_back
           card_key: !lambda 'return id(card_key_back).state;'
-          mac_address: !lambda 'return id(mac_address_back).state;'
 
 text:
   - platform: template
