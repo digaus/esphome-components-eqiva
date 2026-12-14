@@ -1,0 +1,2935 @@
+/* Eqiva lock web UI for ESPHome (components eqiva_key_ble / shelly_dw), see README "Web UI".
+   ESPHome web_server version 3 with `js_url: ""` and `js_include: eqiva-ui.js` loads only this file
+   (no ESPHome table). States come from /events (SSE event "state", id "<domain>/<entity name>"),
+   commands go to POST /<domain>/<entity name>/<action>. The names in N must match the YAML.
+   Cards, tiles, tabs and wizard steps of parts the YAML does not have stay hidden (F); the texts are in
+   English (default) and German (TXT), chosen by the browser language or under Settings -> Device.
+   Settings -> Firmware: upload a .bin (ota platform web_server) and/or "Firmware URL" (http_request). */
+(() => {
+'use strict';
+
+// Header name: the YAML's friendly_name (web_server sends it as the "title" of its ping; empty: the name).
+const displayName = () => meta.title || '';
+
+const N = {
+  lockState: 'text_sensor/Lock State', lowBattery: 'text_sensor/Low Battery', bleState: 'text_sensor/Lock BLE State',
+  ownId: 'text_sensor/Current User ID', ownRights: 'text_sensor/ESP Rights', users: 'text_sensor/Users',
+  program: 'text_sensor/Auto-Relock Program', statusUptime: 'sensor/Lock Status Uptime', uptime: 'sensor/Uptime Sensor',
+  door: 'binary_sensor/Status', doorBattery: 'sensor/Shelly Battery',
+  nightActive: 'binary_sensor/Night Lock Active', nightOn: 'switch/Night Lock',
+  nightFrom: 'time/Night Lock From', nightUntil: 'time/Night Lock Until',
+  relockMode: 'select/Auto-Relock Mode', relockFrom: 'time/Auto-Relock From', relockUntil: 'time/Auto-Relock Until',
+  mac: 'text/Mac Address', userId: 'number/User ID', userKey: 'text/User Key', card: 'text/Pairing Card Key',
+  dir: 'select/Close Direction', pos: 'select/Key Position', turns: 'select/Turns', mountOptions: 'text_sensor/Mount Options',
+  adminSlot: 'number/Admin User Slot', adminName: 'text/New User Name', adminRights: 'select/New User Rights',
+  removeArmed: 'switch/Confirm Remove User', lock: 'lock/Lock',
+  bStatus: 'button/Request Status', bConnect: 'button/Connect', bDisconnect: 'button/Disconnect', bPair: 'button/Pair',
+  bMount: 'button/Save', bUsers: 'button/Refresh Users', bRename: 'button/Rename User', bRights: 'button/Set User Rights',
+  bRemove: 'button/Remove User', bProgRefresh: 'button/Refresh Auto-Relock Program', bProgSave: 'button/Save Auto-Relock Program',
+  // User access programs (Mo-Su). New names on purpose: N.program / N.bProgSave are the auto-relock window.
+  userProgram: 'text_sensor/User Program', userProgText: 'text/User Program Text',
+  bUserProgRead: 'button/Read User Program', bUserProgSave: 'button/Save User Program',
+  // Lock log (Protokoll): pages of the last complete read, readable newest entry, fresh read / cached output.
+  lockLog: 'text_sensor/Lock Log', lastLogEntry: 'text_sensor/Last Log Entry',
+  bLogRead: 'button/Read Log', bLogShow: 'button/Show Log', logAuto: 'switch/Log Auto Read',
+  // Door sensor (component shelly_dw) and the night-lock delay
+  shellyMac: 'text/Shelly MAC', nightDelay: 'number/Night Lock Delay',
+  bReset: 'button/Reset Lock Connection',
+  // Fingerprint sensor (fingerprint_grow, optional): see the fingerprint section
+  fpEvent: 'text_sensor/Finger Event', fpNames: 'text/Finger Names', fpCount: 'sensor/Fingerprint Count',
+  fpCapacity: 'sensor/Fingerprint Capacity', fpSecurity: 'sensor/Fingerprint Security Level',
+  fpLastId: 'sensor/Fingerprint Last Finger ID', fpLastConf: 'sensor/Fingerprint Last Confidence',
+  fpId: 'number/Finger ID', fpScans: 'number/Num Scans', bFpEnroll: 'button/Enroll', bFpCancel: 'button/Cancel enroll',
+  bFpDelete: 'button/Remove finger', bFpDeleteAll: 'button/Remove all',
+  fpLedState: 'select/State', fpLedColor: 'select/Color', bFpLed: 'button/Set Color',
+  // Firmware (optional): download from "Firmware URL" (ota platform http_request). The upload (ota platform
+  // web_server, POST /update) has no entity; the web server's first ping says "ota": true.
+  fwUrl: 'text/Firmware URL', bFwUpdate: 'button/Firmware Update',
+};
+
+/* ---------- Styles ---------- */
+const CSS = `
+:root, .app[data-mode="light"] {
+  --bg: #e6eaf1; --surface: #ffffff; --surface-2: #f1f4f9; --line: #d6dce6;
+  --fg: #131925; --muted: #5a6476;
+  --accent: #1f4fd1; --accent-soft: #e2e9ff; --on-accent: #ffffff;
+  --ok: #13763a; --ok-soft: #daf2e2; --warn: #845400; --warn-soft: #fdf0cc; --danger: #b3261e; --danger-soft: #fce1df;
+  --shadow: 0 1px 2px rgb(19 25 37 / .06), 0 6px 18px rgb(19 25 37 / .07);
+  --scrim: rgb(10 14 22 / .45); --knob: #ffffff;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --surface: #161b24; --surface-2: #1e2430; --line: #2a3140; --fg: #e7ebf2; --muted: #97a1b2;
+    --accent: #86a6ff; --accent-soft: #1c2848; --on-accent: #0b1020;
+    --ok: #55d38a; --ok-soft: #12301f; --warn: #f1c255; --warn-soft: #362a0e; --danger: #ff8a80; --danger-soft: #3a1714;
+    --shadow: 0 1px 2px rgb(0 0 0 / .45); --scrim: rgb(0 0 0 / .6); --knob: #e7ebf2;
+    color-scheme: dark;
+  }
+}
+.app[data-mode="dark"] {
+  --bg: #0d1117; --surface: #161b24; --surface-2: #1e2430; --line: #2a3140; --fg: #e7ebf2; --muted: #97a1b2;
+  --accent: #86a6ff; --accent-soft: #1c2848; --on-accent: #0b1020;
+  --ok: #55d38a; --ok-soft: #12301f; --warn: #f1c255; --warn-soft: #362a0e; --danger: #ff8a80; --danger-soft: #3a1714;
+  --shadow: 0 1px 2px rgb(0 0 0 / .45); --scrim: rgb(0 0 0 / .6); --knob: #e7ebf2;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; touch-action: manipulation; }   /* no double-tap zoom */
+body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; line-height: 1.45; -webkit-tap-highlight-color: transparent; padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px); }
+[hidden] { display: none !important; }
+esp-app { display: none; }
+.app { min-height: 100%; background: var(--bg); color: var(--fg); font-family: var(--font); }
+.app[data-state="LOCKED"] { --st: var(--ok); --st-soft: var(--ok-soft); }
+.app[data-state="UNLOCKED"] { --st: var(--danger); --st-soft: var(--danger-soft); }
+.app[data-state="OPENED"] { --st: var(--accent); --st-soft: var(--accent-soft); }
+.app[data-state="MOVING"], .app[data-state="UNKNOWN"] { --st: var(--muted); --st-soft: var(--surface-2); }
+.app::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 480px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+button { font: inherit; color: inherit; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg.i { flex: none; }
+.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+.top .wrap { display: flex; align-items: center; gap: 12px; padding-block: 12px; }
+.badge-ico { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--st-soft); color: var(--st); flex: none; transition: background .3s, color .3s; }
+.title { flex: 1; min-width: 0; }
+.title h1 { font-size: 18px; line-height: 1.2; margin: 0; font-weight: 750; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title .sub { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 13.5px; color: var(--st); font-weight: 650; }
+.top-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+.themes { display: flex; background: var(--surface-2); border-radius: 999px; padding: 3px; gap: 2px; }
+.themes button { width: 30px; height: 26px; border-radius: 999px; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.themes button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: var(--shadow); }
+.clock { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; display: flex; gap: 4px; align-items: center; }
+main.wrap { padding-block: 16px calc(92px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 14px; }
+.card { background: var(--surface); border-radius: 18px; box-shadow: var(--shadow); padding: 16px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+h2 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 0; font-weight: 750; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.grow { flex: 1; }
+.hint { margin: 0; font-size: 13.5px; color: var(--muted); }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; padding: 6px 11px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.chip.ok { background: var(--ok-soft); color: var(--ok); }
+.tag { font-size: 10.5px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.tag.lockside { background: var(--accent-soft); color: var(--accent); }
+.btn { appearance: none; border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 12px; padding: 9px 14px; font-weight: 650; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; text-align: center; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.danger { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
+.btn.danger.solid { background: var(--danger); color: var(--on-accent); }
+.btn.sm { min-height: 36px; padding: 6px 12px; font-size: 14px; border-radius: 10px; }
+.switch { width: 52px; height: 32px; border-radius: 999px; border: 0; background: var(--line); position: relative; cursor: pointer; flex: none; transition: background .2s; }
+.switch span { position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: var(--knob); box-shadow: var(--shadow); transition: transform .2s; }
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch[aria-checked="true"] span { transform: translateX(20px); }
+.icon-btn { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); display: grid; place-items: center; cursor: pointer; flex: none; }
+.note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; font-size: 14px; line-height: 1.4; }
+.note p { margin: 0; }
+.note.warn { background: var(--warn-soft); color: var(--warn); }
+.note.ok { background: var(--ok-soft); color: var(--ok); }
+.note.info { background: var(--surface-2); color: var(--muted); }
+.note.danger { background: var(--danger-soft); color: var(--danger); }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--surface-2); border-radius: 12px; padding: 4px; gap: 4px; }
+.seg button { border: 0; background: transparent; border-radius: 9px; padding: 9px 6px; font-weight: 650; font-size: 14px; color: var(--muted); cursor: pointer; min-height: 40px; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: var(--shadow); }
+.seg button:disabled { cursor: not-allowed; opacity: .5; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field > label, .label { font-size: 13px; font-weight: 650; color: var(--muted); }
+.input { font: inherit; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--fg); min-height: 44px; width: 100%; min-width: 0; }
+.mono { font-family: var(--mono); font-size: 14px; letter-spacing: .02em; }
+.counter { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.counter.bad { color: var(--danger); font-weight: 650; }
+.counter.good { color: var(--ok); font-weight: 650; }
+.scene { display: block; width: 100%; max-width: 330px; margin: 4px auto 0; height: auto; }
+.scene .leaf, .scene .frame { fill: var(--surface-2); stroke: var(--line); stroke-width: 2; }
+.scene .plate { fill: var(--line); }
+.scene .slot { fill: var(--bg); }
+.scene .ring { fill: var(--surface); stroke: var(--st); stroke-width: 6; transition: stroke .3s; }
+.scene .grip { fill: var(--surface-2); stroke: var(--line); stroke-width: 2; }
+.scene .knob { transform-box: fill-box; transform-origin: center; transition: transform var(--move, .9s) cubic-bezier(.45, 0, .25, 1); }
+.scene .knob rect { fill: var(--st); transition: fill .3s; }
+.scene .knob circle { fill: var(--surface); }
+.scene .bolt, .scene .latch { fill: var(--muted); transition: transform var(--move, .9s) ease-in-out, fill .3s; }
+.scene[data-bolt="out"] .bolt { fill: var(--st); }
+.scene[data-bolt="in"] .bolt { transform: translateX(-50px); }
+.scene[data-latch="in"] .latch { transform: translateX(-26px); }
+.scene .dir { fill: none; stroke: var(--ok); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.scene .dir-label { fill: var(--muted); font: 650 11px var(--font); }
+.state-text { text-align: center; display: flex; flex-direction: column; gap: 2px; }
+.state-text strong { font-size: 30px; line-height: 1.15; letter-spacing: -.02em; color: var(--st); font-weight: 800; transition: color .3s; }
+.state-text span { font-size: 14px; color: var(--muted); }
+.actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.act { flex-direction: column; gap: 4px; min-height: 78px; border-radius: 22px; border-width: 2px; font-size: 15.5px; font-weight: 750; border-color: var(--c); color: var(--c); background: var(--cs); padding: 8px 4px; }
+.act.lock { --c: var(--ok); --cs: var(--ok-soft); }
+.act.unlock { --c: var(--danger); --cs: var(--danger-soft); }
+.act.open { --c: var(--accent); --cs: var(--accent-soft); }
+.act[aria-current="true"], .act.confirm { background: var(--c); color: var(--on-accent); }
+.act.confirm { font-size: 14px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tile { background: var(--surface); border-radius: 16px; box-shadow: var(--shadow); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tile .k { font-size: 12.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.tile .v { font-size: 17px; font-weight: 750; overflow-wrap: anywhere; }
+.tile .s { font-size: 12.5px; color: var(--muted); }
+.tile .v.ok { color: var(--ok); } .tile .v.warn { color: var(--warn); } .tile .v.danger { color: var(--danger); }
+.list { display: flex; flex-direction: column; }
+.list > * + * { border-top: 1px solid var(--line); }
+.user { display: flex; align-items: center; gap: 12px; padding: 12px 2px; border: 0; background: transparent; width: 100%; text-align: left; cursor: pointer; min-width: 0; }
+.avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 750; font-size: 14px; background: var(--surface-2); color: var(--fg); flex: none; }
+.avatar.own { background: var(--accent-soft); color: var(--accent); }
+.user .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.user .name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user .meta { font-size: 12.5px; color: var(--muted); }
+.pill { font-size: 12px; font-weight: 750; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+.pill.ADMIN { background: var(--accent-soft); color: var(--accent); }
+.pill.PERMANENT { background: var(--ok-soft); color: var(--ok); }
+.pill.TIMED { background: var(--warn-soft); color: var(--warn); }
+.pill.BLOCKED { background: var(--danger-soft); color: var(--danger); }
+.chev { color: var(--muted); }
+.bar { position: relative; height: 30px; border-radius: 9px; background: var(--surface-2); overflow: hidden; }
+.bar i { position: absolute; top: 0; bottom: 0; background: var(--ok); opacity: .85; }
+.bar.off i { background: var(--muted); opacity: .45; }
+.bar .now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--fg); }
+.ticks { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* minmax(0, 1fr): columns may shrink below the content width (iOS gives time inputs a wide intrinsic size). */
+.pair2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+input[type="time"].input { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; text-align: left; }
+.stepper { background: var(--surface-2); border-radius: 14px; padding: 10px 6px; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.stepper .val { display: flex; align-items: center; gap: 4px; max-width: 100%; }
+.stepper output { font-size: clamp(18px, 5.4vw, 26px); font-weight: 800; font-variant-numeric: tabular-nums; text-align: center; min-width: 0; }
+.stepper button { width: 32px; height: 32px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; display: grid; place-items: center; flex: none; padding: 0; }
+.dim { opacity: .55; }
+.overlay { position: fixed; inset: 0; background: var(--scrim); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { background: var(--surface); color: var(--fg); width: 100%; max-width: 480px; max-height: 92%; overflow: auto; border-radius: 22px 22px 0 0; padding-block: 18px calc(20px + env(safe-area-inset-bottom, 0px)); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 16px; animation: up .22s ease-out; }
+@keyframes up { from { transform: translateY(24px); opacity: .6; } }
+.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.sheet-head h3 { margin: 0; font-size: 20px; letter-spacing: -.01em; }
+.nav { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); z-index: 6; }
+.nav .wrap { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.nav button { background: none; border: 0; color: var(--muted); font-size: 12px; font-weight: 650; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 0 9px; cursor: pointer; }
+.nav button[aria-current="page"] { color: var(--accent); }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 30; background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600; width: max-content; max-width: min(440px, calc(100% - 32px)); box-shadow: var(--shadow); }
+dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
+dl.kv dt { color: var(--muted); }
+dl.kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
+.log-list { list-style: none; margin: 0; padding: 0; }
+.log-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.log-row:first-child { border-top: 0; }
+.log-ico { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); color: var(--muted); }
+.log-ico.L { background: var(--ok-soft); color: var(--ok); }
+.log-ico.O { background: var(--warn-soft); color: var(--warn); }
+.log-main { min-width: 0; display: flex; flex-direction: column; }
+.log-main strong { font-size: 14.5px; }
+.log-who { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-res { display: inline-block; margin-left: 6px; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); vertical-align: 1px; }
+.log-res.warn { background: var(--warn-soft); color: var(--warn); }
+.log-res.bad { background: var(--danger-soft); color: var(--danger); }
+.log-time { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.week { display: grid; grid-template-columns: 26px 1fr; gap: 6px 8px; align-items: center; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+.week .bar { height: 10px; border-radius: 5px; }
+.week .bar i { background: var(--accent); opacity: 1; border-radius: 5px; }
+.week-ticks { margin-left: 34px; }
+.access-user { display: flex; flex-direction: column; gap: 8px; padding: 12px 2px; border: 0; background: transparent; text-align: left; cursor: pointer; width: 100%; }
+.access { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px; background: var(--surface-2); }
+.access .week .bar { background: var(--surface); }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.days button { min-height: 40px; border-radius: 10px; border: 2px solid var(--line); background: var(--surface); font-weight: 700; cursor: pointer; padding: 0; }
+.days button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.quick { display: flex; gap: 6px; flex-wrap: wrap; }
+.quick button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 5px 12px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.period { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.period .input { background: var(--surface); }
+.access-state { min-height: 1.45em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.access-edit, .sheet-form { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; }
+.access-edit { gap: 10px; }
+.sheet-form { gap: 16px; }
+.access-edit:disabled { opacity: .5; }
+.btn.saving { position: relative; overflow: hidden; }
+.btn.saving:disabled { opacity: 1; cursor: progress; }
+/* iOS zooms into a focused field whose text is smaller than 16 px: keep fields at 16 px on touch screens. */
+@media (pointer: coarse) { input, select, textarea, .input { font-size: 16px !important; } }
+.pair-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pair-steps li { display: flex; gap: 8px; align-items: baseline; font-size: 14px; color: var(--muted); }
+.pair-steps li::before { content: '○'; width: 16px; flex: none; text-align: center; }
+.pair-steps li.done { color: var(--ok); }
+.pair-steps li.done::before { content: '✓'; }
+.pair-steps li.active { color: var(--fg); font-weight: 650; }
+.pair-steps li.active::before { content: '●'; color: var(--accent); }
+.pair-bar { position: relative; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; color: var(--accent); }
+.save-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: currentColor; opacity: .6; transform-origin: left center; transform: scaleX(0); animation-name: savefill; animation-timing-function: cubic-bezier(.25, .8, .35, 1); animation-fill-mode: forwards; pointer-events: none; }
+@keyframes savefill { to { transform: scaleX(.95); } }
+.btn.ghost { border-style: dashed; color: var(--accent); background: transparent; }
+.err { color: var(--danger); font-size: 13.5px; font-weight: 600; margin: 0; }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.chip.active { background: var(--accent-soft); color: var(--accent); }
+.fp-progress { position: relative; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.fp-progress i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); transition: width .3s; }
+.sheet strong.mono { overflow-wrap: anywhere; }
+.swatches { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.swatches button { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+.swatches button[aria-pressed="true"] { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+`;
+
+/* ---------- Icons ---------- */
+const P = {
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.8"/>',
+  door: '<path d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17"/><path d="M4 21h16"/><path d="M14.5 12h.01"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.8c1.6.8 2.6 2.5 3 5.2"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  auto: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
+  warn: '<path d="M12 3.5 2.5 20h19L12 3.5z"/><path d="M12 10v4.5M12 17.5v.01"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/>',
+  battery: '<rect x="2.5" y="7" width="16" height="10" rx="2"/><path d="M21.5 10.5v3M6 10.5v3M9.5 10.5v3"/>',
+  ble: '<path d="M7 7l10 10-5 4V3l5 4L7 17"/>',
+  night: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/><path d="M16 3v3M14.5 4.5h3"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  chev: '<path d="M9 6l6 6-6 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  upload: '<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>',
+};
+const ico = (n, s = 20) => `<svg class="i" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------- Helpers ---------- */
+const pad = (n) => String(n).padStart(2, '0');
+const fmt = (min) => (min === 1440 ? '24:00' : `${pad(Math.floor(min / 60) % 24)}:${pad(min % 60)}`);
+const fmtEnd = (min) => fmt(min === 0 ? 1440 : min);   // end of a time window: 00:00 reads as 24:00
+const parseHm = (v) => { const m = /^(\d{1,2}):(\d{2})/.exec(v || ''); return m ? +m[1] * 60 + +m[2] : null; };
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const bytes = (s) => new TextEncoder().encode(s).length;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const inWindow = (m, f, u) => (f === u ? true : f < u ? m >= f && m < u : m >= f || m < u);
+const initials = (n) => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+const ago = (t) => tr.ago(Math.round((Date.now() - t) / 1000));
+const duration = (sec) => { sec = Math.floor(sec); return tr.duration(Math.floor(sec / 86400), Math.floor((sec % 86400) / 3600), Math.floor((sec % 3600) / 60)); };
+
+// Options of the YAML selects and state codes of the component (not translated; the texts are in TXT).
+const RIGHTS = { ADMIN: { opt: 'Admin' }, PERMANENT: { opt: 'Permanent' }, TIMED: { opt: 'Timed' }, BLOCKED: { opt: 'Blocked' } };
+const RIGHT_LETTER = { A: 'ADMIN', P: 'PERMANENT', T: 'TIMED', B: 'BLOCKED' };
+const STATE_KEYS = ['LOCKED', 'UNLOCKED', 'OPENED', 'MOVING', 'UNKNOWN'];
+const RELOCK = { NORMAL: { opt: 'Normal' }, ALWAYS: { opt: 'Always' }, PROGRAM: { opt: 'Program' } };
+const BLE_CONNECTED = ['CONNECTED', 'ESTABLISHED'];
+const bleText = (b) => tr.ble[b] || b || '–';
+
+/* ---------- Texts: English (default) and German ----------
+   The language follows the browser (the first of navigator.languages offered here, else English) unless
+   one is chosen under Settings -> Device (kept in localStorage). Both tables have the same keys. */
+const WD_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MON_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WD_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+const TXT = {
+  en: {
+    ago: (s) => (s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`),
+    duration: (d, h, m) => (d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`),
+    when: (o) => (o.days === 0 ? `Today ${o.hm}` : o.days === 1 ? `Yesterday ${o.hm}`
+      : o.sameYear ? `${WD_EN[o.wd]} ${o.d} ${MON_EN[o.mo - 1]} ${o.hm}` : `${o.d} ${MON_EN[o.mo - 1]} ${o.y} ${o.hm}`),
+    noTime: 'no time',
+    error: (m) => `Error: ${m}`,
+    noAnswerEsp: 'No answer from the ESP – the command may not have been carried out.',
+    states: {
+      LOCKED: { t: 'Locked', cap: 'Bolt extended' },
+      UNLOCKED: { t: 'Unlocked', cap: 'Bolt retracted, the door opens with the handle' },
+      OPENED: { t: 'Open', cap: 'Latch pulled, the door is free' },
+      MOVING: { t: 'Moving …', cap: 'The motor is turning the cylinder' },
+      UNKNOWN: { t: 'Unknown', cap: 'No clear answer from the lock' },
+    },
+    ble: { CONNECTED: 'Connected', ESTABLISHED: 'Connected', CONNECTING: 'Connecting …', DISCOVERED: 'Connecting …', IDLE: 'Disconnected', INIT: 'Starting …', DISCONNECTING: 'Disconnecting …', SEARCHING: 'Searching …', READY_TO_CONNECT: 'Connecting …' },
+    rights: {
+      ADMIN: { label: 'Admin', desc: 'May do everything, including managing users and schedules.' },
+      PERMANENT: { label: 'Permanent', desc: 'May lock and unlock at any time.' },
+      TIMED: { label: 'Timed', desc: 'May lock and unlock only during the access times below.' },
+      BLOCKED: { label: 'Blocked', desc: 'May do nothing. The slot stays taken.' },
+    },
+    relock: {
+      NORMAL: { label: 'Off', desc: 'The lock does not lock by itself.' },
+      ALWAYS: { label: 'Always', desc: 'The lock locks again by itself shortly after every unlock.' },
+      PROGRAM: { label: 'Schedule', desc: 'The lock locks by itself only within the time window below.' },
+    },
+    dir: { L: 'Left', R: 'Right' },
+    pos: { V: 'Vertical', H: 'Horizontal' },
+    posLower: { V: 'vertical', H: 'horizontal' },
+    days: ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'],
+    connecting: 'Connecting …',
+    noEsp: 'No connection to the ESP',
+    appearance: 'Appearance',
+    modes: { auto: 'System', light: 'Light', dark: 'Dark' },
+    tabs: { schloss: 'Lock', benutzer: 'Users', zeitplan: 'Schedule', einstellungen: 'Settings' },
+    navLabel: 'Sections',
+    offlineLost: 'Connection to the ESP lost. The page reconnects by itself; the values may be outdated.',
+    offlineConnecting: 'Connecting to the ESP …',
+    now: 'Now',
+    sceneLabel: (n, left) => `Lock: ${n}× to the ${left ? 'left' : 'right'}`,
+    sceneAria: (state, pos, n, left) => `${state}. Key ${pos}, locks with ${n} ${n === 1 ? 'turn' : 'turns'} to the ${left ? 'left' : 'right'}.`,
+    moving: (n, left) => `Turning ${n}× to the ${left ? 'left' : 'right'}`,
+    movingLatch: (n, left) => `Turning ${n}× to the ${left ? 'left' : 'right'} and pulling the latch`,
+    pullingLatch: 'Pulling the latch',
+    daily: 'Daily',
+    noAccessTimes: 'No access times, so no access',
+    periodOrder: (a, b) => `Period ${a}–${b}: “until” must be after “from”.`,
+    period5: 'Only 5-minute steps (e.g. 07:05, 07:10).',
+    periodOverlap: 'Periods must not overlap or touch.',
+    noLockAnswer: 'No answer from the lock.',
+    logIncomplete: 'Log transfer incomplete.',
+    confirmed: 'Confirmed by the lock.',
+    saving: 'Saving …',
+    lockCard: 'Lock',
+    asOf: (x) => `Updated ${x}`,
+    asOfUnknown: 'Not updated yet',
+    refresh: 'Refresh',
+    stateCap: (cap, pos) => `${cap} · key ${pos}`,
+    actLock: 'Lock',
+    actUnlock: 'Unlock',
+    actOpen: 'Open',
+    actOpenConfirm: 'Really open?',
+    openHint: 'Tap again: “Open” pulls the latch and the door springs open.',
+    battery: 'Battery',
+    batteryLow: 'Low',
+    ok: 'OK',
+    lockWord: 'Lock',
+    connection: 'Connection',
+    bleToLock: 'Bluetooth to the lock',
+    door: 'Door',
+    doorOpen: 'Open',
+    doorClosed: 'Closed',
+    shellyBattery: (n) => `Shelly · battery ${n} %`,
+    night: 'Night lock',
+    off: 'Off',
+    active: 'Active',
+    ready: 'Ready',
+    nightOffEsp: 'Switched off · ESP',
+    autoLock: 'Auto lock',
+    relockSchedule: (w) => `Schedule ${w}`,
+    allDay: 'all day',
+    relockTileSub: 'Setting in the lock, change it under Schedule',
+    adminYes: (slot) => `<strong>This device is an admin</strong>${slot !== null ? ` (slot ${slot})` : ''} and may change users and schedules.`,
+    adminNo: (r) => `<strong>This device is not an admin</strong> (rights: ${r}). Give it admin rights in the eqiva app, otherwise the lock refuses changes.`,
+    usersHead: (n) => `Users · ${n} of 8 slots`,
+    readListAgain: 'Read the list again',
+    noName: '(no name)',
+    slot: (n) => `Slot ${n}`,
+    thisDevice: 'This device',
+    noUsers: 'The lock reports no users.',
+    noListYet: 'No list yet. Tap “Read the list again”.',
+    free: (l) => `Free: slot ${l}. `,
+    pairNewUsers: 'Pair new users in the eqiva app or with the key card.',
+    notReadYet: 'not read yet',
+    noWindow: 'no time window',
+    allDayCap: 'All day',
+    everyDay: (a, b, over) => `Every day from ${a} to ${b}${over ? ' (past midnight)' : ''}`,
+    earlier: (l) => `${l} 15 minutes earlier`,
+    later: (l) => `${l} 15 minutes later`,
+    switchedOn: 'On',
+    switchedOff: 'Off',
+    nightNoAuto: 'The ESP does not lock by itself at night.',
+    activeUntil: (x) => `Active until ${x}`,
+    startsAt: (x) => `Starts at ${x}`,
+    from: 'From',
+    until: 'Until',
+    nightDelay: 'Lock when the door has been closed this long (seconds)',
+    nightHintDoor: (f, u, d) => `At ${f} the ESP locks if the door is closed. Until ${u} it also locks every time the door has been closed for ${d} s.`,
+    nightHintNoDoor: (f) => `At ${f} the ESP locks. Without a door sensor it does not check whether the door is closed.`,
+    tagLock: 'in the lock',
+    mode: 'Mode',
+    modeNotRead: 'Mode not read yet.',
+    onlyWithSave: ' Takes effect only with “Save to lock”.',
+    timeWindow: 'Time window',
+    onlyInSchedule: ' (only in mode Schedule)',
+    windowHint: (t) => `<strong style="color:var(--fg)">${t}.</strong> The same for every weekday: the lock stores no weekdays for auto lock. 15-minute steps.`,
+    inLock: (m, w) => `In the lock: ${m}, time window ${w}`,
+    readWindowAgain: 'Read the time window again',
+    saveToLock: 'Save to lock',
+    lockNoDoor: 'The lock does not know whether the door is closed. If it is open, the bolt extends anyway.',
+    tooManyShow: 'Too many periods to show – please check in the eqiva app',
+    sentUnconfirmed: ' (sent, not confirmed yet)',
+    lastRead: ' (last read)',
+    accessHead: 'Access times Mon–Sun',
+    readAccessAgain: 'Read the access times again',
+    reading: 'Reading …',
+    accessHint: 'When timed users may lock and unlock: up to 3 periods per weekday, 5-minute steps. To edit, tap a user.',
+    noTimed: 'No user is timed. Set a user to “Timed” under “Users”.',
+    cardEmpty: 'Complete text from the QR code, starts with M.',
+    cardBad: 'Unknown format: expected M, 12-character MAC, K, 32-character key.',
+    cardOk: (mac, repl) => `Key card recognised · pairs with MAC ${mac}${repl ? ' – replaces the entered MAC' : ''}`,
+    macEmpty: 'Empty = no door sensor – the night lock then goes by time only.',
+    macOk: 'Format OK.',
+    macBad: 'Not saved – format: AA:BB:CC:DD:EE:FF',
+    fromLock: 'Values from the lock.',
+    mountDiffers: (d, p, n) => `Not saved – in the lock: ${d}, ${p}, ${n} ${n === 1 ? 'turn' : 'turns'}.`,
+    connHead: 'Connection',
+    mac: 'MAC address',
+    userNo: 'User no.',
+    userKey: 'User key',
+    keyToggle: (shown) => (shown ? 'Hide key' : 'Show key'),
+    connect: 'Connect',
+    disconnect: 'Disconnect',
+    resetConn: 'Reset connection',
+    resetHint: 'Disconnects the lock and deletes the MAC address, user key and card key on this ESP. Then the setup starts for pairing again.',
+    doorSensor: 'Door sensor',
+    doorMac: 'MAC address (Shelly BLU Door/Window)',
+    doorHint: 'Unencrypted BTHome (encryption off in the Shelly app). Leave empty if no door sensor is used.',
+    mounting: 'Mounting',
+    closingDir: 'Closing direction',
+    keyPos: 'Key position',
+    turnsToLock: 'Turns to lock',
+    mountWarn: 'After saving, open the lock once (“Open” on the lock), otherwise it cannot lock.',
+    mountHint: 'The selection changes the drawing right away; it goes to the lock only with “Save to lock”. The bar in the knob is the key, the green arrow the direction to lock.',
+    device: 'Device',
+    name: 'Name',
+    uptime: 'Uptime',
+    page: 'Page',
+    live: 'live',
+    disconnected: 'disconnected',
+    language: 'Language',
+    langAuto: 'Browser',
+    log: 'Log',
+    logAdminOnly: 'Only an admin user can read the log.',
+    loading: 'loading …',
+    newEntries: ' · new entries',
+    notLoaded: 'not loaded',
+    autoCheck: 'Check automatically',
+    autoOn: 'The ESP checks for new entries every 5 minutes and reports them to Home Assistant.',
+    autoOff: 'Off: the ESP reads the log only when you ask for it.',
+    autoAria: 'Check the log automatically',
+    show: 'Show',
+    logIdle: 'The list does not load by itself. “Show” shows what the ESP read last.',
+    logEmpty: 'No entries in the lock.',
+    less: 'Less',
+    showAll: (n) => `Show all (${n})`,
+    readFromLock: 'Read again from the lock',
+    logAct: { L: 'Locked', U: 'Unlocked', O: 'Opened', '?': 'Unknown' },
+    logSrc: { K: 'Key', B: 'Button on the lock', A: 'Automatic', '?': 'Unknown' },
+    logRes: { '!': 'refused', x: 'failed', '?': 'unclear' },
+    user: (n) => `User ${n}`,
+    nameEmpty: 'The name must not be empty.',
+    nameLong: 'Too long: at most 20 bytes, letters like ä or é count twice.',
+    stNoAdmin: 'Not an admin – the access times cannot be read.',
+    stReading: 'Reading from the lock …',
+    stNotRead: 'Not read yet – read first, then edit.',
+    stSent: 'Sent, waiting for the lock to confirm.',
+    stRead: 'Read from the lock.',
+    accessTimes: 'Access times',
+    read: 'Read',
+    tooManyBlocked: 'Too many periods to show – please check in the eqiva app. Saving is blocked.',
+    fourPeriods: 'One day has 4 periods stored – please reduce them to 3, otherwise saving is not possible.',
+    setDayAgain: (e) => `${e} – please set this day again.`,
+    editDays: 'Edit days',
+    periods: 'Periods (up to 3, 5-minute steps)',
+    periodFrom: (k) => `Period ${k} from`,
+    to: 'to',
+    periodUntil: (k) => `Period ${k} until`,
+    periodDelete: (k) => `Delete period ${k}`,
+    period: 'Period',
+    applyTo: (d) => `Apply to ${d}`,
+    chooseDays: 'Choose days first',
+    applyHint: 'Applying without a period means no access on these days. “Until 00:00” means until midnight. It goes to the lock only with “Save”.',
+    close: 'Close',
+    bytes: (b) => `${b} / 20 bytes`,
+    rightsLabel: 'Rights',
+    ownNote: 'Changing your own rights or removing yourself is not possible, as in the eqiva app.',
+    noAccessConfirm: (n) => `Without periods ${n} has no access any more. Tap again to save.`,
+    thisUser: 'this user',
+    saveAnyway: 'Save anyway',
+    save: 'Save',
+    removeWarn: 'Permanent: the phone or card must be paired again afterwards.',
+    cancel: 'Cancel',
+    removeForever: 'Remove permanently',
+    removeUser: 'Remove user',
+    pairStartedToast: 'Pairing started. Keep the lock in pairing mode.',
+    resetTitle: 'Reset the connection?',
+    resetText: 'The ESP disconnects from the lock and forgets the MAC address, user key and card key. It must be paired again afterwards.',
+    resetWarn: 'The previous user stays registered in the lock and takes a slot there – remove it in the eqiva app or under “Users” from another admin.',
+    reset: 'Reset',
+    pairOtherTitle: 'Pair a different lock?',
+    pairOtherText: (a, b) => `The card belongs to the lock <strong class="mono">${a}</strong>, the entered one is <strong class="mono">${b}</strong>.`,
+    pairOtherWarn: 'Pairing replaces the MAC address, user no. and user key – the previous lock is then no longer connected to this ESP.',
+    pair: 'Pair',
+    wizSteps: { pair: 'Pair', mount: 'Mounting', door: 'Door sensor' },
+    paired: 'Paired. User no. and key are stored.',
+    pStarted: (mac) => `Pairing started${mac ? ` · lock ${mac}` : ''}`,
+    pFound: 'Lock found',
+    pSearching: 'Searching for the lock …',
+    pConnected: 'Connected – pairing request sent',
+    pConnect: 'Connect',
+    pConfirm: 'Confirmation from the lock (is it flashing?)',
+    pElapsed: (s, max) => `${s} s – up to ${max} s`,
+    pNotFound: 'The lock has not been found yet. Is it in range? “Try again” restarts the search.',
+    pRefused: 'The lock refused the pairing. Is it flashing (hold the open button for 5 s)? Does the card belong to this lock? Then “Try again”.',
+    notPaired: 'This ESP is not paired with a lock yet.',
+    wiz1: 'Scan the QR code of the key card with the camera app and paste the text below – it also contains the lock’s MAC.',
+    wiz2: 'Hold the open button on the lock for 5 s until it flashes.',
+    wiz3: 'Tap “Pair”. MAC, user no. and key are taken over as soon as the lock confirms.',
+    cardKey: 'Card key',
+    pNoConfirm: 'No confirmation from the lock. Is it still flashing (pairing mode)? Then “Try again”.',
+    pairing: 'Pairing …',
+    tryAgain: 'Try again',
+    mountIntro: 'How the lock sits on the door. The selection applies only after “Save to lock”.',
+    skip: 'Skip',
+    next: 'Next',
+    doorIntro: 'Optional: the Shelly BLU Door/Window the night lock uses to check whether the door is closed.',
+    doorMacWiz: 'MAC address of the door sensor',
+    done: 'Done',
+    setup: 'Setup',
+    stepOf: (n, m, s) => `Step ${n} of ${m} · ${s}`,
+    laterBtn: 'Later',
+    reqStatus: 'Requesting the status …',
+    sent: { lock: 'Lock sent.', unlock: 'Unlock sent.', open: 'Open sent.' },
+    readingUsers: 'Reading the user list …',
+    nothingChanged: 'Nothing changed.',
+    partName: 'name',
+    partRights: 'rights',
+    partAccess: 'access times',
+    notConfirmed: (l) => `Not confirmed: ${l} – please check and save again.`,
+    clearing: (n) => `Clearing slot ${n} …`,
+    noAdminRead: 'This device is not an admin, the access times cannot be read.',
+    saveThenRead: 'Saving – the access times are read afterwards.',
+    readingAccess: 'Reading the access times …',
+    nightSwitched: (on) => `Night lock switched ${on ? 'on' : 'off'}.`,
+    logAutoSwitched: (on) => `Automatic log check switched ${on ? 'on' : 'off'}.`,
+    readingWindow: 'Reading the time window …',
+    relockFail: (parts) => `Not applied: the lock reports ${parts.join(' and ')}. Please try again.`,
+    failMode: (m) => `mode “${m}”`,
+    failWindow: (w) => `time window “${w}”`,
+    mountFail: (lm) => `Mounting not confirmed${lm ? ` – in the lock: ${lm}` : ''}. Please try again.`,
+    mountOk: 'Mounting saved. Now open the lock once (“Open” on the lock), otherwise it does not lock.',
+    disconnecting: 'Disconnecting.',
+    pasteCard: 'Please paste the card key first.',
+    cardUnknown: 'The card key has an unknown format.',
+    resetDone: 'Connection reset. Now pair again.',
+    savedTime: (from, x) => `Saved: ${from ? 'from' : 'until'} ${x}.`,
+    doorMacSaved: (v) => `Door sensor MAC saved: ${v}.`,
+    doorOff: 'Door sensor switched off.',
+    delay: (x) => `Delay: ${x} s.`,
+    transport: 'Bluetooth to the lock disturbed – a command may have been lost.',
+    tNotAdmin: 'Refused: the ESP is not an admin on the lock.',
+    tRefused: 'The lock refused the last command.',
+    tDropped: (open) => `Lock not reachable – “${open ? 'Open' : 'Unlock'}” dropped.`,
+    tNotSent: 'Access times not sent completely – please read again.',
+    espReports: (t) => `ESP reports: ${t}`,
+    fpTitle: 'Fingerprints',
+    fpTag: 'Sensor',
+    fpReady: 'Ready – place a finger',
+    fpScanning: 'Reading the finger …',
+    fpMatched: (n) => `Recognised: ${n}`,
+    fpUnmatched: 'Finger not recognised',
+    fpMisplaced: 'Finger misplaced – place it flat again',
+    fpPlaceFinger: 'Enrolling: place the finger on the sensor',
+    fpScanOf: (k, n) => (n ? `Scan ${k} of ${n} done – lift the finger and place it again` : `Scan ${k} done – lift the finger and place it again`),
+    fpNoAnswer: 'No answer from the sensor for 60 s – cancel and try again.',
+    fpFingers: 'Fingers',
+    fpUsed: (c, cap) => `${c} of ${cap} slots used`,
+    fpSecurity: 'Security level',
+    fpLast: 'Last recognised',
+    fpLastShort: 'last recognised',
+    fpQuality: (q) => `quality ${q}`,
+    fpId: (id) => `ID ${id}`,
+    fpIdName: (id) => `Finger ${id}`,
+    fpNameIt: (id) => `Name finger ${id}`,
+    fpNoneNamed: 'No named fingers yet.',
+    fpUnknown: (n) => `${n} ${n === 1 ? 'finger' : 'fingers'} without a name (enrolled before the list or elsewhere): place it on the sensor, then tap “Name finger”.`,
+    fpNew: 'Enroll a new finger',
+    fpIdLabel: 'ID on the sensor',
+    fpScans: 'Scans',
+    fpEnroll: 'Enroll',
+    fpOverwrite: (id, n) => `ID ${id} belongs to ${n} – enrolling replaces that finger.`,
+    fpUnknownIds: 'Fingers without a name may use any ID: if this ID is taken, enrolling replaces that finger.',
+    fpIdRange: (max) => `The ID must be between 0 and ${max}.`,
+    fpEnrollStarted: 'Enrolling: place the finger on the sensor.',
+    fpEnrolled: (n) => `Finger enrolled: ${n}.`,
+    fpEnrolledNoName: (id) => `Finger ${id} enrolled.`,
+    fpEnrollFailed: 'Enrolling failed – please try again.',
+    fpCancelled: 'Enrolling cancelled.',
+    fpNamesFull: 'Too many names (the list holds 255 characters).',
+    fpNameSaved: 'Name saved.',
+    fpDeleteFinger: 'Delete finger',
+    fpDeleteWarn: 'The sensor forgets this finger; it no longer opens the door.',
+    fpDeleteForever: 'Delete',
+    fpDeleted: (n) => `${n} deleted.`,
+    fpDeleteAll: 'Delete all fingers',
+    fpDeleteAllWarn: 'All fingers are deleted from the sensor – no finger opens the door any more.',
+    fpAllDeleted: 'All fingers deleted.',
+    fpLed: 'LED when idle',
+    fpLedMode: 'LED mode',
+    fpLedColors: { RED: 'Red', BLUE: 'Blue', PURPLE: 'Purple', GREEN: 'Green', YELLOW: 'Yellow', CYAN: 'Cyan', WHITE: 'White' },
+    fpLedModes: { BREATHING: 'Breathing', FLASHING: 'Flashing', ALWAYS_ON: 'On', ALWAYS_OFF: 'Off', GRADUAL_ON: 'Fade in', GRADUAL_OFF: 'Fade out' },
+    fpOpensDoor: 'Every enrolled finger opens the door.',
+    firmware: 'Firmware',
+    fwFile: 'Upload a file',
+    fwChoose: 'Choose file',
+    fwNoFile: 'no file chosen',
+    fwFileHint: 'In ESPHome: Install → Manual download → “OTA format” (file …ota.bin).',
+    fwEmpty: 'The file is empty.',
+    fwFactory: 'This is the “Factory format” (for USB) – choose the “OTA format” (…ota.bin).',
+    fwNotImage: 'Not an ESP32 firmware file.',
+    fwInstall: 'Install',
+    fwUrl: 'Firmware URL',
+    fwUrlEmpty: 'Address without .bin – the device loads <url>.bin and checks it with <url>.md5.',
+    fwUrlFiles: (bin, md5) => `Loads ${bin} and checks it with ${md5}.`,
+    fwUrlBad: 'Must start with http:// or https://.',
+    fwUrlLong: 'At most 255 characters.',
+    fwUrlSaved: 'Firmware URL saved.',
+    fwFromUrl: 'Load from URL and install',
+    fwUploading: (p) => `Uploading … ${p} %`,
+    fwDownloading: (p) => (p ? `The device loads the firmware … ${p} %` : 'The device loads the firmware …'),
+    fwRebooting: 'Installed – the device restarts …',
+    fwDone: 'Update done – the device runs the new firmware.',
+    fwBusy: 'Another update is running – try again later.',
+    fwRejected: 'The device refused the file and keeps its current firmware.',
+    fwBroken: 'Upload interrupted – the device keeps its current firmware.',
+    fwFailed: (t) => `Update failed: ${t}`,
+    fwNoRestart: 'The device did not restart – the update failed (details in the ESPHome log).',
+    fwNoAnswer: 'No answer from the device for 5 minutes – check it in ESPHome.',
+    fwConfirmTitle: 'Install firmware?',
+    fwConfirmFile: (n) => `The device installs <strong class="mono">${n}</strong> and restarts.`,
+    fwConfirmUrl: (n) => `The device loads <strong class="mono">${n}</strong>, checks it against the .md5 file and restarts.`,
+    fwConfirmWarn: 'During the update (about 1–2 minutes) the lock cannot be operated through this device. Do not switch it off.',
+  },
+  de: {
+    ago: (s) => (s < 60 ? 'gerade eben' : s < 3600 ? `vor ${Math.round(s / 60)} min` : s < 86400 ? `vor ${Math.round(s / 3600)} h` : `vor ${Math.round(s / 86400)} T`),
+    duration: (d, h, m) => (d ? `${d} T ${h} h` : h ? `${h} h ${m} min` : `${m} min`),
+    when: (o) => {
+      const dm = `${pad(o.d)}.${pad(o.mo)}.`;
+      return o.days === 0 ? `Heute ${o.hm}` : o.days === 1 ? `Gestern ${o.hm}`
+        : o.sameYear ? `${WD_DE[o.wd]} ${dm} ${o.hm}` : `${dm}${String(o.y).slice(2)} ${o.hm}`;
+    },
+    noTime: 'ohne Zeit',
+    error: (m) => `Fehler: ${m}`,
+    noAnswerEsp: 'Keine Antwort vom ESP – Befehl vielleicht nicht ausgeführt.',
+    states: {
+      LOCKED: { t: 'Verriegelt', cap: 'Riegel ausgefahren' },
+      UNLOCKED: { t: 'Aufgeschlossen', cap: 'Riegel eingefahren, Tür öffnet mit der Klinke' },
+      OPENED: { t: 'Geöffnet', cap: 'Falle gezogen, die Tür ist frei' },
+      MOVING: { t: 'Bewegt sich …', cap: 'Der Antrieb dreht den Zylinder' },
+      UNKNOWN: { t: 'Unbekannt', cap: 'Keine eindeutige Rückmeldung vom Schloss' },
+    },
+    ble: { CONNECTED: 'Verbunden', ESTABLISHED: 'Verbunden', CONNECTING: 'Verbinde …', DISCOVERED: 'Verbinde …', IDLE: 'Getrennt', INIT: 'Startet …', DISCONNECTING: 'Trennt …', SEARCHING: 'Sucht …', READY_TO_CONNECT: 'Verbinde …' },
+    rights: {
+      ADMIN: { label: 'Admin', desc: 'Darf alles, auch Benutzer und Zeitpläne verwalten.' },
+      PERMANENT: { label: 'Dauerhaft', desc: 'Darf jederzeit auf- und zuschließen.' },
+      TIMED: { label: 'Zeitgesteuert', desc: 'Darf nur zu den Zugangszeiten unten auf- und zuschließen.' },
+      BLOCKED: { label: 'Gesperrt', desc: 'Darf nichts. Der Platz bleibt belegt.' },
+    },
+    relock: {
+      NORMAL: { label: 'Aus', desc: 'Das Schloss verriegelt nicht von selbst.' },
+      ALWAYS: { label: 'Immer', desc: 'Das Schloss verriegelt kurz nach jedem Aufschließen wieder von selbst.' },
+      PROGRAM: { label: 'Zeitplan', desc: 'Das Schloss verriegelt nur im Zeitfenster unten von selbst.' },
+    },
+    dir: { L: 'Links', R: 'Rechts' },
+    pos: { V: 'Senkrecht', H: 'Waagerecht' },
+    posLower: { V: 'senkrecht', H: 'waagerecht' },
+    days: ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'],
+    connecting: 'Verbinde …',
+    noEsp: 'Keine Verbindung zum ESP',
+    appearance: 'Darstellung',
+    modes: { auto: 'Wie System', light: 'Hell', dark: 'Dunkel' },
+    tabs: { schloss: 'Schloss', benutzer: 'Benutzer', zeitplan: 'Zeitplan', einstellungen: 'Einstellungen' },
+    navLabel: 'Bereiche',
+    offlineLost: 'Verbindung zum ESP unterbrochen. Die Seite verbindet sich von selbst neu, die Werte können veraltet sein.',
+    offlineConnecting: 'Verbinde mit dem ESP …',
+    now: 'Jetzt',
+    sceneLabel: (n, left) => `Zu: ${n}× ${left ? 'links' : 'rechts'} herum`,
+    sceneAria: (state, pos, n, left) => `${state}. Schlüssel ${pos}, verriegelt mit ${n} Umdrehungen ${left ? 'links' : 'rechts'} herum.`,
+    moving: (n, left) => `Dreht ${n}× ${left ? 'links' : 'rechts'} herum`,
+    movingLatch: (n, left) => `Dreht ${n}× ${left ? 'links' : 'rechts'} herum und zieht die Falle`,
+    pullingLatch: 'Zieht die Falle',
+    daily: 'Täglich',
+    noAccessTimes: 'Keine Zugangszeiten, also kein Zugang',
+    periodOrder: (a, b) => `Zeitraum ${a}–${b}: „bis“ muss nach „von“ liegen.`,
+    period5: 'Nur 5-Minuten-Schritte (z. B. 07:05, 07:10).',
+    periodOverlap: 'Zeiträume dürfen sich nicht überschneiden oder direkt aneinandergrenzen.',
+    noLockAnswer: 'Keine Antwort vom Schloss.',
+    logIncomplete: 'Protokoll unvollständig übertragen.',
+    confirmed: 'Vom Schloss bestätigt.',
+    saving: 'Wird gespeichert …',
+    lockCard: 'Schloss',
+    asOf: (x) => `Stand: ${x}`,
+    asOfUnknown: 'Stand: unbekannt',
+    refresh: 'Aktualisieren',
+    stateCap: (cap, pos) => `${cap} · Schlüssel ${pos}`,
+    actLock: 'Zu',
+    actUnlock: 'Auf',
+    actOpen: 'Öffnen',
+    actOpenConfirm: 'Wirklich öffnen?',
+    openHint: 'Noch einmal tippen: „Öffnen“ zieht die Falle, die Tür springt auf.',
+    battery: 'Batterie',
+    batteryLow: 'Schwach',
+    ok: 'OK',
+    lockWord: 'Schloss',
+    connection: 'Verbindung',
+    bleToLock: 'Bluetooth zum Schloss',
+    door: 'Tür',
+    doorOpen: 'Offen',
+    doorClosed: 'Geschlossen',
+    shellyBattery: (n) => `Shelly · Batterie ${n} %`,
+    night: 'Nachtverriegelung',
+    off: 'Aus',
+    active: 'Aktiv',
+    ready: 'Bereit',
+    nightOffEsp: 'Ausgeschaltet · ESP',
+    autoLock: 'Automatisch verriegeln',
+    relockSchedule: (w) => `Zeitplan ${w}`,
+    allDay: 'ganztägig',
+    relockTileSub: 'Einstellung im Schloss, änderbar unter Zeitplan',
+    adminYes: (slot) => `<strong>Dieses Gerät ist Admin</strong>${slot !== null ? ` (Platz ${slot})` : ''} und darf Benutzer und Zeitpläne ändern.`,
+    adminNo: (r) => `<strong>Dieses Gerät ist kein Admin</strong> (Rechte: ${r}). Gib ihm in der eqiva-App Admin-Rechte, sonst lehnt das Schloss Änderungen ab.`,
+    usersHead: (n) => `Benutzer · ${n} von 8 Plätzen`,
+    readListAgain: 'Liste neu lesen',
+    noName: '(ohne Namen)',
+    slot: (n) => `Platz ${n}`,
+    thisDevice: 'Dieses Gerät',
+    noUsers: 'Das Schloss meldet keine Benutzer.',
+    noListYet: 'Noch keine Liste. Tippe auf „Liste neu lesen“.',
+    free: (l) => `Frei: Platz ${l}. `,
+    pairNewUsers: 'Neue Benutzer koppelst du in der eqiva-App oder mit der Schlüsselkarte.',
+    notReadYet: 'noch nicht gelesen',
+    noWindow: 'kein Zeitfenster',
+    allDayCap: 'Ganztägig',
+    everyDay: (a, b, over) => `Jeden Tag von ${a} bis ${b}${over ? ' (über Mitternacht)' : ''}`,
+    earlier: (l) => `${l} 15 Minuten früher`,
+    later: (l) => `${l} 15 Minuten später`,
+    switchedOn: 'Eingeschaltet',
+    switchedOff: 'Ausgeschaltet',
+    nightNoAuto: 'Der ESP verriegelt nachts nicht von selbst.',
+    activeUntil: (x) => `Aktiv bis ${x}`,
+    startsAt: (x) => `Startet um ${x}`,
+    from: 'Von',
+    until: 'Bis',
+    nightDelay: 'Verriegeln, wenn die Tür so lange zu ist (Sekunden)',
+    nightHintDoor: (f, u, d) => `Um ${f} verriegelt der ESP, wenn die Tür zu ist. Bis ${u} verriegelt er außerdem jedes Mal, sobald die Tür ${d} s geschlossen ist.`,
+    nightHintNoDoor: (f) => `Um ${f} verriegelt der ESP. Ohne Türsensor prüft er nicht, ob die Tür zu ist.`,
+    tagLock: 'im Schloss',
+    mode: 'Modus',
+    modeNotRead: 'Modus noch nicht gelesen.',
+    onlyWithSave: ' Wird erst mit „Im Schloss speichern“ übernommen.',
+    timeWindow: 'Zeitfenster',
+    onlyInSchedule: ' (wirkt nur im Modus Zeitplan)',
+    windowHint: (t) => `<strong style="color:var(--fg)">${t}.</strong> Gilt für alle Wochentage gleich: Für das automatische Verriegeln speichert das Schloss keine Wochentage. Raster 15 Minuten.`,
+    inLock: (m, w) => `Im Schloss: ${m}, Zeitfenster ${w}`,
+    readWindowAgain: 'Zeitfenster neu lesen',
+    saveToLock: 'Im Schloss speichern',
+    lockNoDoor: 'Das Schloss weiß nicht, ob die Tür zu ist. Steht sie offen, fährt der Riegel trotzdem aus.',
+    tooManyShow: 'Zu viele Zeiträume zum Anzeigen – bitte in der eqiva-App prüfen',
+    sentUnconfirmed: ' (gesendet, noch nicht bestätigt)',
+    lastRead: ' (zuletzt gelesen)',
+    accessHead: 'Zugangszeiten Mo–So',
+    readAccessAgain: 'Zugangszeiten neu lesen',
+    reading: 'Wird gelesen …',
+    accessHint: 'Wann zeitgesteuerte Benutzer auf- und zuschließen dürfen: je Wochentag bis zu 3 Zeiträume, Raster 5 Minuten. Bearbeiten: Benutzer antippen.',
+    noTimed: 'Kein Benutzer ist zeitgesteuert. Stelle einen Benutzer unter „Benutzer“ auf „Zeitgesteuert“.',
+    cardEmpty: 'Kompletter Text aus dem QR-Code, beginnt mit M.',
+    cardBad: 'Unbekanntes Format: erwartet M, 12 Zeichen MAC, K, 32 Zeichen Schlüssel.',
+    cardOk: (mac, repl) => `Schlüsselkarte erkannt · koppelt mit MAC ${mac}${repl ? ' – ersetzt die eingetragene MAC' : ''}`,
+    macEmpty: 'Leer = kein Türsensor – die Nachtverriegelung geht dann nur nach Uhrzeit.',
+    macOk: 'Format in Ordnung.',
+    macBad: 'Nicht gespeichert – Format: AA:BB:CC:DD:EE:FF',
+    fromLock: 'Werte aus dem Schloss.',
+    mountDiffers: (d, p, n) => `Nicht gespeichert – im Schloss: ${d}, ${p}, ${n} Umdrehung${n === 1 ? '' : 'en'}.`,
+    connHead: 'Verbindung',
+    mac: 'MAC-Adresse',
+    userNo: 'Benutzer-Nr.',
+    userKey: 'Benutzer-Schlüssel',
+    keyToggle: (shown) => `Schlüssel ${shown ? 'verbergen' : 'zeigen'}`,
+    connect: 'Verbinden',
+    disconnect: 'Trennen',
+    resetConn: 'Verbindung zurücksetzen',
+    resetHint: 'Trennt das Schloss und löscht MAC-Adresse, Benutzer-Schlüssel und Karten-Schlüssel auf diesem ESP. Danach startet die Einrichtung zum neuen Koppeln.',
+    doorSensor: 'Türsensor',
+    doorMac: 'MAC-Adresse (Shelly BLU Door/Window)',
+    doorHint: 'Unverschlüsseltes BTHome (Verschlüsselung in der Shelly-App aus). Leer lassen, wenn kein Türsensor genutzt wird.',
+    mounting: 'Montage',
+    closingDir: 'Schließrichtung',
+    keyPos: 'Schlüssel steckt',
+    turnsToLock: 'Umdrehungen zum Verriegeln',
+    mountWarn: 'Nach dem Speichern muss das Schloss einmal geöffnet werden („Öffnen“ am Schloss), sonst kann es nicht abschließen.',
+    mountHint: 'Die Auswahl wirkt sofort auf die Grafik, ans Schloss geht sie erst mit „Im Schloss speichern“. Der Strich im Knauf ist der Schlüssel, der grüne Pfeil die Richtung zum Verriegeln.',
+    device: 'Gerät',
+    name: 'Name',
+    uptime: 'Laufzeit',
+    page: 'Seite',
+    live: 'live verbunden',
+    disconnected: 'getrennt',
+    language: 'Sprache',
+    langAuto: 'Browser',
+    log: 'Protokoll',
+    logAdminOnly: 'Das Protokoll kann nur ein Admin-Benutzer lesen.',
+    loading: 'wird geladen …',
+    newEntries: ' · neue Einträge',
+    notLoaded: 'nicht geladen',
+    autoCheck: 'Automatisch prüfen',
+    autoOn: 'Der ESP prüft alle 5 Minuten auf neue Einträge und meldet sie an Home Assistant.',
+    autoOff: 'Aus: Der ESP liest das Protokoll nur, wenn du es anforderst.',
+    autoAria: 'Protokoll automatisch prüfen',
+    show: 'Anzeigen',
+    logIdle: 'Die Liste lädt nicht von selbst. „Anzeigen“ zeigt den Stand, den der ESP zuletzt gelesen hat.',
+    logEmpty: 'Keine Einträge im Schloss.',
+    less: 'Weniger',
+    showAll: (n) => `Alle anzeigen (${n})`,
+    readFromLock: 'Neu aus dem Schloss lesen',
+    logAct: { L: 'Abgeschlossen', U: 'Aufgeschlossen', O: 'Geöffnet', '?': 'Unbekannt' },
+    logSrc: { K: 'Schlüssel', B: 'Taste am Schloss', A: 'Automatisch', '?': 'Unbekannt' },
+    logRes: { '!': 'abgelehnt', x: 'fehlgeschlagen', '?': 'unklar' },
+    user: (n) => `Benutzer ${n}`,
+    nameEmpty: 'Der Name darf nicht leer sein.',
+    nameLong: 'Zu lang: höchstens 20 Bytes, Umlaute zählen doppelt.',
+    stNoAdmin: 'Kein Admin – die Zugangszeiten lassen sich nicht lesen.',
+    stReading: 'Wird aus dem Schloss gelesen …',
+    stNotRead: 'Noch nicht gelesen – erst lesen, dann bearbeiten.',
+    stSent: 'Gesendet, Bestätigung vom Schloss steht aus.',
+    stRead: 'Aus dem Schloss gelesen.',
+    accessTimes: 'Zugangszeiten',
+    read: 'Lesen',
+    tooManyBlocked: 'Zu viele Zeiträume zum Anzeigen – bitte in der eqiva-App prüfen. Speichern ist gesperrt.',
+    fourPeriods: 'An einem Tag sind 4 Zeiträume gespeichert – bitte auf 3 kürzen, sonst lässt sich nicht speichern.',
+    setDayAgain: (e) => `${e} – bitte diesen Tag neu setzen.`,
+    editDays: 'Tage bearbeiten',
+    periods: 'Zeiträume (bis zu 3, Raster 5 min)',
+    periodFrom: (k) => `Zeitraum ${k} von`,
+    to: 'bis',
+    periodUntil: (k) => `Zeitraum ${k} bis`,
+    periodDelete: (k) => `Zeitraum ${k} löschen`,
+    period: 'Zeitraum',
+    applyTo: (d) => `Für ${d} übernehmen`,
+    chooseDays: 'Erst Tage wählen',
+    applyHint: 'Übernehmen ohne Zeitraum heißt: an diesen Tagen kein Zugang. „Bis 00:00“ bedeutet bis Mitternacht. Ans Schloss geht es erst mit „Speichern“.',
+    close: 'Schließen',
+    bytes: (b) => `${b} / 20 Bytes`,
+    rightsLabel: 'Rechte',
+    ownNote: 'Eigene Rechte ändern und sich selbst entfernen geht nicht, wie in der eqiva-App.',
+    noAccessConfirm: (n) => `Ohne Zeiträume hat ${n} keinen Zugang mehr. Zum Speichern noch einmal tippen.`,
+    thisUser: 'dieser Benutzer',
+    saveAnyway: 'Trotzdem speichern',
+    save: 'Speichern',
+    removeWarn: 'Endgültig: Das Handy oder die Karte muss danach neu gekoppelt werden.',
+    cancel: 'Abbrechen',
+    removeForever: 'Endgültig entfernen',
+    removeUser: 'Benutzer entfernen',
+    pairStartedToast: 'Kopplung gestartet. Halte das Schloss im Koppelmodus.',
+    resetTitle: 'Verbindung zurücksetzen?',
+    resetText: 'Der ESP trennt sich vom Schloss und vergisst MAC-Adresse, Benutzer-Schlüssel und Karten-Schlüssel. Danach muss er neu gekoppelt werden.',
+    resetWarn: 'Der bisherige Benutzer bleibt im Schloss angelegt und belegt dort einen Platz – entfernen in der eqiva-App oder unter „Benutzer“ von einem anderen Admin.',
+    reset: 'Zurücksetzen',
+    pairOtherTitle: 'Anderes Schloss koppeln?',
+    pairOtherText: (a, b) => `Die Karte gehört zum Schloss <strong class="mono">${a}</strong>, eingetragen ist <strong class="mono">${b}</strong>.`,
+    pairOtherWarn: 'Beim Koppeln werden MAC-Adresse, Benutzer-Nr. und Benutzer-Schlüssel ersetzt – das bisherige Schloss ist danach nicht mehr mit diesem ESP verbunden.',
+    pair: 'Koppeln',
+    wizSteps: { pair: 'Koppeln', mount: 'Montage', door: 'Türsensor' },
+    paired: 'Gekoppelt. Benutzer-Nr. und Schlüssel sind gespeichert.',
+    pStarted: (mac) => `Kopplung gestartet${mac ? ` · Schloss ${mac}` : ''}`,
+    pFound: 'Schloss gefunden',
+    pSearching: 'Suche das Schloss …',
+    pConnected: 'Verbunden – Kopplungsanfrage gesendet',
+    pConnect: 'Verbinden',
+    pConfirm: 'Bestätigung vom Schloss (blinkt es?)',
+    pElapsed: (s, max) => `${s} s – bis zu ${max} s`,
+    pNotFound: 'Das Schloss wurde noch nicht gefunden. Ist es in Reichweite? „Erneut versuchen“ startet die Suche neu.',
+    pRefused: 'Das Schloss hat die Kopplung abgelehnt. Blinkt es (Öffnen-Taste 5 s halten)? Gehört die Karte zu diesem Schloss? Dann „Erneut versuchen“.',
+    notPaired: 'Dieser ESP ist noch mit keinem Schloss gekoppelt.',
+    wiz1: 'Den QR-Code der Schlüsselkarte mit der Kamera-App lesen und den Text unten einfügen – er enthält auch die MAC des Schlosses.',
+    wiz2: 'Am Schloss die Öffnen-Taste 5 s halten, bis es blinkt.',
+    wiz3: '„Koppeln“ tippen. MAC, Benutzer-Nr. und Schlüssel werden übernommen, sobald das Schloss bestätigt.',
+    cardKey: 'Karten-Schlüssel',
+    pNoConfirm: 'Keine Bestätigung vom Schloss. Blinkt es noch (Koppelmodus)? Dann „Erneut versuchen“.',
+    pairing: 'Koppelt …',
+    tryAgain: 'Erneut versuchen',
+    mountIntro: 'Wie das Schloss an der Tür sitzt. Die Auswahl gilt erst nach „Im Schloss speichern“.',
+    skip: 'Überspringen',
+    next: 'Weiter',
+    doorIntro: 'Optional: der Shelly BLU Door/Window, mit dem die Nachtverriegelung prüft, ob die Tür zu ist.',
+    doorMacWiz: 'MAC-Adresse des Türsensors',
+    done: 'Fertig',
+    setup: 'Einrichtung',
+    stepOf: (n, m, s) => `Schritt ${n} von ${m} · ${s}`,
+    laterBtn: 'Später',
+    reqStatus: 'Status wird abgefragt …',
+    sent: { lock: 'Zuschließen gesendet.', unlock: 'Aufschließen gesendet.', open: 'Öffnen gesendet.' },
+    readingUsers: 'Benutzerliste wird gelesen …',
+    nothingChanged: 'Nichts geändert.',
+    partName: 'Name',
+    partRights: 'Rechte',
+    partAccess: 'Zugangszeiten',
+    notConfirmed: (l) => `Nicht bestätigt: ${l} – bitte prüfen und erneut speichern.`,
+    clearing: (n) => `Platz ${n} wird geleert …`,
+    noAdminRead: 'Dieses Gerät ist kein Admin, die Zugangszeiten lassen sich nicht lesen.',
+    saveThenRead: 'Speichern läuft – die Zugangszeiten werden danach gelesen.',
+    readingAccess: 'Zugangszeiten werden gelesen …',
+    nightSwitched: (on) => `Nachtverriegelung ${on ? 'eingeschaltet' : 'ausgeschaltet'}.`,
+    logAutoSwitched: (on) => `Automatische Protokollprüfung ${on ? 'eingeschaltet' : 'ausgeschaltet'}.`,
+    readingWindow: 'Zeitfenster wird gelesen …',
+    relockFail: (parts) => `Nicht übernommen: Das Schloss meldet ${parts.join(' und ')}. Bitte erneut versuchen.`,
+    failMode: (m) => `Modus „${m}“`,
+    failWindow: (w) => `Zeitfenster „${w}“`,
+    mountFail: (lm) => `Montage nicht bestätigt${lm ? ` – im Schloss: ${lm}` : ''}. Bitte erneut versuchen.`,
+    mountOk: 'Montage gespeichert. Jetzt das Schloss einmal öffnen („Öffnen“ am Schloss), sonst schließt es nicht ab.',
+    disconnecting: 'Verbindung wird getrennt.',
+    pasteCard: 'Bitte zuerst den Karten-Schlüssel einfügen.',
+    cardUnknown: 'Der Karten-Schlüssel hat ein unbekanntes Format.',
+    resetDone: 'Verbindung zurückgesetzt. Jetzt neu koppeln.',
+    savedTime: (from, x) => `Gespeichert: ${from ? 'Von' : 'Bis'} ${x}.`,
+    doorMacSaved: (v) => `Türsensor-MAC gespeichert: ${v}.`,
+    doorOff: 'Türsensor ausgeschaltet.',
+    delay: (x) => `Verzögerung: ${x} s.`,
+    transport: 'Bluetooth zum Schloss gestört – ein Befehl kann verloren gegangen sein.',
+    tNotAdmin: 'Abgelehnt: Der ESP ist am Schloss kein Admin.',
+    tRefused: 'Das Schloss hat den letzten Befehl abgelehnt.',
+    tDropped: (open) => `Schloss nicht erreichbar – „${open ? 'Öffnen' : 'Aufschließen'}“ verworfen.`,
+    tNotSent: 'Zugangszeiten nicht vollständig gesendet – bitte neu lesen.',
+    espReports: (t) => `ESP meldet: ${t}`,
+    fpTitle: 'Fingerabdrücke',
+    fpTag: 'Sensor',
+    fpReady: 'Bereit – Finger auflegen',
+    fpScanning: 'Finger wird gelesen …',
+    fpMatched: (n) => `Erkannt: ${n}`,
+    fpUnmatched: 'Finger nicht erkannt',
+    fpMisplaced: 'Finger falsch aufgelegt – flach neu auflegen',
+    fpPlaceFinger: 'Anlernen: Finger auf den Sensor legen',
+    fpScanOf: (k, n) => (n ? `Scan ${k} von ${n} fertig – Finger anheben und erneut auflegen` : `Scan ${k} fertig – Finger anheben und erneut auflegen`),
+    fpNoAnswer: 'Seit 60 s keine Rückmeldung vom Sensor – abbrechen und erneut versuchen.',
+    fpFingers: 'Finger',
+    fpUsed: (c, cap) => `${c} von ${cap} Plätzen belegt`,
+    fpSecurity: 'Sicherheitsstufe',
+    fpLast: 'Zuletzt erkannt',
+    fpLastShort: 'zuletzt erkannt',
+    fpQuality: (q) => `Qualität ${q}`,
+    fpId: (id) => `ID ${id}`,
+    fpIdName: (id) => `Finger ${id}`,
+    fpNameIt: (id) => `Finger ${id} benennen`,
+    fpNoneNamed: 'Noch keine benannten Finger.',
+    fpUnknown: (n) => `${n} Finger ohne Namen (vor der Liste oder anderswo angelernt): Finger auflegen, dann „Finger benennen“ tippen.`,
+    fpNew: 'Neuen Finger anlernen',
+    fpIdLabel: 'ID im Sensor',
+    fpScans: 'Scans',
+    fpEnroll: 'Anlernen',
+    fpOverwrite: (id, n) => `ID ${id} gehört ${n} – Anlernen ersetzt diesen Finger.`,
+    fpUnknownIds: 'Finger ohne Namen können jede ID belegen: Ist diese ID schon vergeben, ersetzt das Anlernen den Finger.',
+    fpIdRange: (max) => `Die ID muss zwischen 0 und ${max} liegen.`,
+    fpEnrollStarted: 'Anlernen: Finger auf den Sensor legen.',
+    fpEnrolled: (n) => `Finger angelernt: ${n}.`,
+    fpEnrolledNoName: (id) => `Finger ${id} angelernt.`,
+    fpEnrollFailed: 'Anlernen fehlgeschlagen – bitte erneut versuchen.',
+    fpCancelled: 'Anlernen abgebrochen.',
+    fpNamesFull: 'Zu viele Namen (die Liste fasst 255 Zeichen).',
+    fpNameSaved: 'Name gespeichert.',
+    fpDeleteFinger: 'Finger löschen',
+    fpDeleteWarn: 'Der Sensor vergisst diesen Finger, er öffnet die Tür dann nicht mehr.',
+    fpDeleteForever: 'Löschen',
+    fpDeleted: (n) => `${n} gelöscht.`,
+    fpDeleteAll: 'Alle Finger löschen',
+    fpDeleteAllWarn: 'Alle Finger werden vom Sensor gelöscht – danach öffnet kein Finger mehr die Tür.',
+    fpAllDeleted: 'Alle Finger gelöscht.',
+    fpLed: 'LED im Ruhezustand',
+    fpLedMode: 'LED-Modus',
+    fpLedColors: { RED: 'Rot', BLUE: 'Blau', PURPLE: 'Lila', GREEN: 'Grün', YELLOW: 'Gelb', CYAN: 'Cyan', WHITE: 'Weiß' },
+    fpLedModes: { BREATHING: 'Atmen', FLASHING: 'Blinken', ALWAYS_ON: 'An', ALWAYS_OFF: 'Aus', GRADUAL_ON: 'Einblenden', GRADUAL_OFF: 'Ausblenden' },
+    fpOpensDoor: 'Jeder angelernte Finger öffnet die Tür.',
+    firmware: 'Firmware',
+    fwFile: 'Datei hochladen',
+    fwChoose: 'Datei wählen',
+    fwNoFile: 'keine Datei gewählt',
+    fwFileHint: 'In ESPHome: Install → Manual download → „OTA format“ (Datei …ota.bin).',
+    fwEmpty: 'Die Datei ist leer.',
+    fwFactory: 'Das ist das „Factory format“ (für USB) – bitte das „OTA format“ (…ota.bin) wählen.',
+    fwNotImage: 'Keine ESP32-Firmware-Datei.',
+    fwInstall: 'Installieren',
+    fwUrl: 'Firmware-URL',
+    fwUrlEmpty: 'Adresse ohne .bin – das Gerät lädt <url>.bin und prüft sie mit <url>.md5.',
+    fwUrlFiles: (bin, md5) => `Lädt ${bin} und prüft sie mit ${md5}.`,
+    fwUrlBad: 'Muss mit http:// oder https:// beginnen.',
+    fwUrlLong: 'Höchstens 255 Zeichen.',
+    fwUrlSaved: 'Firmware-URL gespeichert.',
+    fwFromUrl: 'Von URL laden und installieren',
+    fwUploading: (p) => `Wird hochgeladen … ${p} %`,
+    fwDownloading: (p) => (p ? `Das Gerät lädt die Firmware … ${p} %` : 'Das Gerät lädt die Firmware …'),
+    fwRebooting: 'Installiert – das Gerät startet neu …',
+    fwDone: 'Update fertig – das Gerät läuft mit der neuen Firmware.',
+    fwBusy: 'Es läuft schon ein Update – bitte später erneut versuchen.',
+    fwRejected: 'Das Gerät hat die Datei abgelehnt und behält seine bisherige Firmware.',
+    fwBroken: 'Hochladen abgebrochen – das Gerät behält seine bisherige Firmware.',
+    fwFailed: (t) => `Update fehlgeschlagen: ${t}`,
+    fwNoRestart: 'Das Gerät ist nicht neu gestartet – das Update ist fehlgeschlagen (Details im ESPHome-Log).',
+    fwNoAnswer: 'Seit 5 Minuten keine Rückmeldung vom Gerät – bitte in ESPHome nachsehen.',
+    fwConfirmTitle: 'Firmware installieren?',
+    fwConfirmFile: (n) => `Das Gerät installiert <strong class="mono">${n}</strong> und startet neu.`,
+    fwConfirmUrl: (n) => `Das Gerät lädt <strong class="mono">${n}</strong>, prüft sie mit der .md5-Datei und startet neu.`,
+    fwConfirmWarn: 'Während des Updates (etwa 1–2 Minuten) lässt sich das Schloss über dieses Gerät nicht bedienen. Nicht vom Strom trennen.',
+  },
+};
+const LANG_CODES = ['en', 'de'];
+const LANG_NAMES = { en: 'English', de: 'Deutsch' };
+let langPref = 'auto';   // 'auto' or one of LANG_CODES
+try { const l = localStorage.getItem('eqiva-ui-lang'); if (l === 'auto' || LANG_CODES.includes(l)) langPref = l; } catch (e) { /* no storage */ }
+function browserLang() {
+  const list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || 'en'];
+  for (const l of list) { const k = String(l).toLowerCase().split('-')[0]; if (LANG_CODES.includes(k)) return k; }
+  return 'en';
+}
+let LANG = 'en'; let tr = TXT.en;
+function applyLang() { LANG = langPref === 'auto' ? browserLang() : langPref; tr = TXT[LANG]; document.documentElement.lang = LANG; }
+applyLang();
+
+/* ---------- Entity store (filled by /events) ---------- */
+const E = Object.create(null);
+// uptimeRef: ESP uptime (s) seen at a local time; connectingSince: start of the current (re)connect, 0 = none
+const meta = { title: '', online: false, everOnline: false, uptimeRef: null, connectingSince: 0, listed: false, ota: false };
+const st = (id) => (E[id] && E[id].state != null ? String(E[id].state) : '');
+const val = (id) => (E[id] ? E[id].value : undefined);
+const known = (id) => id in E;
+// number entities send their value as text ("3", "NaN"), sensors as a JSON number.
+const num = (id) => { const x = val(id); const n = typeof x === 'number' ? x : parseFloat(x); return Number.isFinite(n) ? n : null; };
+const isOn = (id) => val(id) === true || st(id) === 'ON';
+
+/* ---------- Derived state ---------- */
+const lockStatus = () => (STATE_KEYS.includes(st(N.lockState)) ? st(N.lockState) : 'UNKNOWN');
+// Mounting as codes: dir L/R (closing direction), pos V/H (key position); the texts are in TXT.
+function mount() {
+  return {
+    dir: st(N.dir) === 'Right' ? 'R' : 'L',
+    pos: st(N.pos) === 'Horizontal' ? 'H' : 'V',
+    turns: Math.min(4, Math.max(1, parseInt(st(N.turns), 10) || 1)),
+    known: known(N.dir) && known(N.pos) && known(N.turns) && st(N.turns) !== '',
+  };
+}
+// Mount options as stored in the lock ("LEFT,VERTICAL,2"), or null. The selects stay the source for
+// drawing and saving; this is only compared with them.
+function lockMount() {
+  const m = /^(LEFT|RIGHT),(VERTICAL|HORIZONTAL),(\d)$/.exec(st(N.mountOptions));
+  if (!m) return null;
+  return { dir: m[1] === 'LEFT' ? 'L' : 'R', pos: m[2] === 'HORIZONTAL' ? 'H' : 'V', turns: +m[3] };
+}
+// Optional parts of the YAML: a card, tile, tab or wizard step shows only when its entities exist (the
+// state listing at every connect carries all entities, buttons included). doorSet: a door sensor is set.
+const F = {
+  door: () => known(N.door) || known(N.shellyMac),
+  doorSet: () => known(N.door) && (!known(N.shellyMac) || st(N.shellyMac).trim() !== ''),
+  night: () => known(N.nightOn),
+  relock: () => known(N.relockMode),
+  users: () => known(N.users),
+  admin: () => known(N.adminSlot),
+  access: () => known(N.userProgram) && known(N.bUserProgRead) && known(N.adminSlot),
+  mount: () => known(N.dir) && known(N.bMount),
+  log: () => known(N.lockLog) && known(N.bLogShow),
+  pairing: () => known(N.card) && known(N.bPair),
+  finger: () => known(N.fpEvent) && known(N.fpId) && known(N.bFpEnroll),
+  fwUpload: () => meta.ota === true,
+  fwUrl: () => known(N.fwUrl) && known(N.bFwUpdate),
+};
+function users() {
+  const s = st(N.users);
+  if (!s || s === 'none' || s === 'unknown') return [];
+  const out = []; const re = /(\d):(.*?)\(([ABPT])\)(?:, |$)/g; let m;
+  while ((m = re.exec(s))) out.push({ slot: +m[1], name: m[2], rights: RIGHT_LETTER[m[3]] });
+  return out;
+}
+const ownSlot = () => { const n = parseInt(st(N.ownId), 10); return Number.isInteger(n) && n >= 0 && n <= 7 ? n : null; };
+const relockMode = () => { const o = st(N.relockMode); return Object.keys(RELOCK).find((k) => RELOCK[k].opt === o) || null; };
+function windowOf(text) { // "22:00-06:00" -> [1320, 360]
+  const m = /^(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec((text || '').trim());
+  return m ? [parseHm(m[1]), parseHm(m[2])] : null;
+}
+const timeVal = (id, fallback) => { const m = parseHm(st(N[id] || id)); return m === null ? fallback : m; };
+// "Lock Status Uptime" = ESP uptime at the last status answer; compared with the current uptime,
+// so the age is right even for a status received before this page was opened.
+function statusAt() {
+  const s = num(N.statusUptime);
+  if (s === null || !meta.uptimeRef) return null;
+  const nowUp = meta.uptimeRef.up + (Date.now() - meta.uptimeRef.at) / 1000;
+  return Date.now() - Math.max(0, nowUp - s) * 1000;
+}
+
+/* ---------- UI state ---------- */
+const S = { tab: 'schloss', mode: 'auto', confirmOpen: false, showKey: false, sheet: null, draft: null, pending: null,
+  pos: 'LOCKED', angle: 0, moveMs: 0, moveText: '', bolt: 'out', latch: 'out' };
+try { const m = localStorage.getItem('eqiva-ui-mode'); if (m === 'light' || m === 'dark' || m === 'auto') S.mode = m; } catch (e) { /* no storage */ }
+const T = {};
+
+/* ---------- Commands ---------- */
+function urlFor(id, action, params) {
+  const i = id.indexOf('/');
+  const q = params ? `?${Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}` : '';
+  return `/${id.slice(0, i)}/${encodeURIComponent(id.slice(i + 1))}/${action}${q}`;
+}
+// No HTTP response at all (WebKit: "Load failed"): idempotent actions are sent once more after 800 ms.
+// A press is never repeated (open, save could run twice).
+async function post(id, action, params) {
+  const send = () => fetch(urlFor(id, action, params), { method: 'POST' });
+  let r;
+  try {
+    r = await send();
+  } catch (e) {
+    if (!['set', 'turn_on', 'turn_off'].includes(action)) throw new Error(tr.noAnswerEsp);
+    await sleep(800);
+    try { r = await send(); } catch (e2) { throw new Error(tr.noAnswerEsp); }
+  }
+  if (!r.ok) throw new Error(`${id} ${action}: HTTP ${r.status}`);
+}
+async function run(label, fn) {
+  try { await fn(); if (label) toast(label); } catch (e) { toast(tr.error(e.message)); }
+}
+const press = (id) => post(id, 'press');
+
+/* ---------- Toast ---------- */
+let toastEl;
+function toast(msg) {
+  toastEl.textContent = msg; toastEl.hidden = false;
+  clearTimeout(T.toast); T.toast = setTimeout(() => { toastEl.hidden = true; }, 3800);
+}
+
+/* ---------- Lock drawing (persistent SVG; see angle model below) ----------
+   Knob angle 0 = key vertical; positive = clockwise. Seen from the inside the key turns towards
+   the frame to lock: "Links" = counter-clockwise with bolt and frame on the left. */
+const SCENE = `<svg class="scene" viewBox="0 0 300 176" role="img">
+  <g class="door">
+    <rect class="frame" x="214" y="8" width="78" height="160" rx="8"/>
+    <rect class="slot" x="214" y="56" width="30" height="22" rx="3"/>
+    <rect class="slot" x="214" y="104" width="48" height="26" rx="3"/>
+    <path class="latch" d="M200 58h24l10 9-10 9h-24z"/>
+    <rect class="bolt" x="200" y="106" width="58" height="22" rx="3"/>
+    <rect class="leaf" x="8" y="8" width="200" height="160" rx="10"/>
+    <rect class="plate" x="196" y="20" width="12" height="136" rx="3"/>
+  </g>
+  <g class="knob-g">
+    <g class="dir-g"><path class="dir" d="M33.65 52A72 72 0 0 1 158.35 52"/><path class="dir" d="M148.65 47.21L158.35 52L159.05 41.21"/></g>
+    <circle class="ring" cx="96" cy="88" r="58"/>
+    <circle class="grip" cx="96" cy="88" r="38"/>
+    <g class="knob"><rect x="91" y="56" width="10" height="64" rx="5"/><circle cx="96" cy="63" r="2.4"/></g>
+    <text class="dir-label" x="96" y="163" text-anchor="middle"></text>
+  </g>
+</svg>`;
+function angleFor(pos, m = mount()) {
+  const sign = m.dir === 'L' ? -1 : 1;
+  const base = m.pos === 'H' ? 90 : 0;
+  const unlocked = -sign * m.turns * 360;
+  return base + (pos === 'LOCKED' ? 0 : pos === 'UNLOCKED' ? unlocked : unlocked - sign * 90);
+}
+const TURN_MS = 2500;   // animation time of one full knob turn (the extra quarter turn for "open": 625 ms)
+function moveTo(pos) {
+  const a = angleFor(pos);
+  S.moveMs = Math.max(350, Math.round((Math.abs(a - S.angle) / 360) * TURN_MS));
+  S.angle = a; S.pos = pos;
+  return S.moveMs;
+}
+function placeAt(pos) {
+  S.pos = pos; S.angle = angleFor(pos); S.moveMs = 0;
+  S.bolt = pos === 'LOCKED' ? 'out' : 'in'; S.latch = pos === 'OPENED' ? 'in' : 'out';
+}
+function animateTo(target) {
+  if (target === S.pos) return;
+  clearTimeout(T.phase);
+  S.bolt = target === 'LOCKED' ? 'out' : 'in';
+  if (target === 'OPENED' && S.pos === 'LOCKED') {
+    S.latch = 'out';                       // the latch moves only once the bolt is fully in
+    const first = moveTo('UNLOCKED');
+    T.phase = setTimeout(() => { S.latch = 'in'; moveTo('OPENED'); applyScene(); }, first);
+  } else {
+    S.latch = target === 'OPENED' ? 'in' : 'out';
+    moveTo(target);
+  }
+}
+let sceneEl = null;
+function applyScene() {
+  if (!sceneEl || !sceneEl.isConnected) return;
+  const m = mount();
+  const left = m.dir === 'L';
+  sceneEl.dataset.bolt = S.bolt; sceneEl.dataset.latch = S.latch;
+  sceneEl.style.setProperty('--move', `${S.moveMs}ms`);
+  sceneEl.querySelector('.knob').style.transform = `rotate(${S.angle}deg)`;
+  const set = (sel, tf) => { const n = sceneEl.querySelector(sel); if (left) n.setAttribute('transform', tf); else n.removeAttribute('transform'); };
+  set('.door', 'translate(300 0) scale(-1 1)');
+  set('.knob-g', 'translate(108 0)');
+  set('.dir-g', 'translate(192 0) scale(-1 1)');
+  sceneEl.querySelector('.dir-label').textContent = tr.sceneLabel(m.turns, left);
+  sceneEl.setAttribute('aria-label', tr.sceneAria(tr.states[lockStatus()].t, tr.posLower[m.pos], m.turns, left));
+}
+function mountScene() {
+  const slot = document.getElementById('scene-slot');
+  if (!slot) return;
+  if (!sceneEl) { const t = document.createElement('template'); t.innerHTML = SCENE.trim(); sceneEl = t.content.firstElementChild; }
+  slot.replaceWith(sceneEl);
+  sceneEl.getBoundingClientRect(); // style flush: the update below transitions from the previous state
+  applyScene();
+}
+
+/* Lock status changes drive the drawing. MOVING heads for the command sent from this page,
+   otherwise for the opposite of the current position. */
+let lastLock = null; let lastMount = '';
+function onLockChange() {
+  const s = lockStatus();
+  const m = mount(); const sig = `${m.dir}|${m.pos}|${m.turns}`;
+  if (sig !== lastMount) { lastMount = sig; placeAt(S.pos); }
+  if (s === lastLock) return;
+  const first = lastLock === null; lastLock = s;
+  if (first) { placeAt(s === 'UNLOCKED' || s === 'OPENED' ? s : 'LOCKED'); return; }
+  if (s === 'MOVING') {
+    const target = S.pending && Date.now() - S.pending.at < 30000 ? S.pending.target : S.pos === 'LOCKED' ? 'UNLOCKED' : 'LOCKED';
+    const left = m.dir === 'L';   // locking turns towards the closing direction, unlocking back
+    S.moveText = target === 'LOCKED' ? tr.moving(m.turns, left) : target === 'UNLOCKED' ? tr.moving(m.turns, !left)
+      : S.pos === 'LOCKED' ? tr.movingLatch(m.turns, !left) : tr.pullingLatch;
+    animateTo(target);
+  } else if (s !== 'UNKNOWN') {
+    S.pending = null;
+    animateTo(s);
+  }
+}
+
+/* ---------- Bars ---------- */
+const segs = (list) => list.map(([f, u]) => `<i style="left:${(f / 14.4).toFixed(3)}%;width:${((u - f) / 14.4).toFixed(3)}%"></i>`).join('');
+const windowSegs = (f, u) => (f === u ? [[0, 1440]] : f < u ? [[f, u]] : [[f, 1440], [0, u]]);
+const ticks = () => '<div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>';
+const nowMark = () => `<b class="now" style="left:${(nowMin() / 14.4).toFixed(3)}%" title="${tr.now}"></b>`;
+
+/* ---------- User access programs (Mo-Su) ----------
+   Text format of the component (eq3admin::formatUserProgram): "Mo-Fr 0645-0800,1300-1900; Sa,Su 0900-2100"
+   or "none"; the sensor shows "<slot>: <program>" of the last read user, cut with "..." beyond 255 chars. */
+const DAY_CODES = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];  // program text
+const emptyWeek = () => [[], [], [], [], [], [], []];
+const copyWeek = (w) => w.map((ps) => ps.map((p) => p.slice()));
+const PROGRAMS = {};   // slot -> { week, truncated }
+function parseProgramText(text) {
+  const week = emptyWeek();
+  const t = (text || '').trim();
+  if (t.toLowerCase() === 'none') return week;
+  for (const raw of t.split(';')) {
+    const g = raw.trim(); const i = g.search(/\d/);
+    if (i <= 0) return null;
+    const sel = [];
+    for (const item of g.slice(0, i).split(',')) {
+      const parts = item.split('-').map((x) => DAY_CODES.indexOf(x.trim()));
+      const a = parts[0]; const b = parts.length > 1 ? parts[1] : a;
+      if (a < 0 || b < 0 || b < a) return null;
+      for (let d = a; d <= b; d++) sel.push(d);
+    }
+    const periods = [];
+    for (const p of g.slice(i).split(',')) {
+      const m = /^\s*(\d\d):?(\d\d)\s*-\s*(\d\d):?(\d\d)\s*$/.exec(p);
+      if (!m) return null;
+      periods.push([+m[1] * 60 + +m[2], +m[3] * 60 + +m[4]]);
+    }
+    for (const d of sel) week[d] = periods.map((x) => x.slice());
+  }
+  return week;
+}
+const clock4 = (m) => `${pad(Math.floor(m / 60))}${pad(m % 60)}`;   // 1440 -> "2400"
+function daysText(sel) {   // runs >= 3 as "Mo-Fr", shorter runs as "Sa,Su" (same as the component)
+  const out = [];
+  for (let i = 0; i < sel.length;) {
+    let j = i;
+    while (j + 1 < sel.length && sel[j + 1] === sel[j] + 1) j++;
+    if (j - i >= 2) out.push(`${DAY_CODES[sel[i]]}-${DAY_CODES[sel[j]]}`);
+    else for (let k = i; k <= j; k++) out.push(DAY_CODES[sel[k]]);
+    i = j + 1;
+  }
+  return out.join(',');
+}
+function programText(week) {   // canonical text, identical to eq3admin::formatUserProgram
+  const key = (ps) => ps.map(([f, u]) => `${clock4(f)}-${clock4(u)}`).join(',');
+  const done = [false, false, false, false, false, false, false]; const groups = [];
+  for (let d = 0; d < 7; d++) {
+    if (done[d] || !week[d].length) continue;
+    const k = key(week[d]); const sel = [];
+    for (let e = d; e < 7; e++) if (!done[e] && key(week[e]) === k) { sel.push(e); done[e] = true; }
+    groups.push(`${daysText(sel)} ${k}`);
+  }
+  return groups.length ? groups.join('; ') : 'none';
+}
+function dayLabel(idx) {
+  if (idx.length === 7) return tr.daily;
+  const D = tr.days;
+  const runs = []; let s = idx[0]; let p = idx[0];
+  for (const i of idx.slice(1)) { if (i === p + 1) { p = i; continue; } runs.push([s, p]); s = p = i; }
+  runs.push([s, p]);
+  return runs.map(([a, b]) => (a === b ? D[a] : b === a + 1 ? `${D[a]}, ${D[b]}` : `${D[a]}–${D[b]}`)).join(', ');
+}
+function summary(days) {
+  const g = new Map();
+  days.forEach((ps, i) => { if (!ps.length) return; const k = ps.map(([f, u]) => `${fmt(f)}–${fmt(u)}`).join(', '); if (!g.has(k)) g.set(k, []); g.get(k).push(i); });
+  if (!g.size) return tr.noAccessTimes;
+  return [...g].map(([k, idx]) => `${dayLabel(idx)} ${k}`).join(' · ');
+}
+const weekGrid = (days) => `<div class="week">${tr.days.map((d, i) => `<span>${d}</span><div class="bar">${segs(days[i])}</div>`).join('')}</div><div class="ticks week-ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`;
+function validPeriods(list) {   // same rules as the component: 5-minute steps, ascending, no overlap or touching
+  const ps = list.map(([f, u]) => [f, u === 0 ? 1440 : u]).sort((a, b) => a[0] - b[0]);
+  for (let i = 0; i < ps.length; i++) {
+    if (ps[i][0] >= ps[i][1]) return { err: tr.periodOrder(fmt(ps[i][0]), fmt(ps[i][1])) };
+    if (ps[i][0] % 5 || ps[i][1] % 5) return { err: tr.period5 };
+    if (i && ps[i][0] <= ps[i - 1][1]) return { err: tr.periodOverlap };
+  }
+  return { ps };
+}
+
+/* All flows that use the shared "Admin User Slot" number (rename, rights, remove, program read/save)
+   run one after another, so an automatic program read can never redirect a pending rename/remove. */
+let slotLock = Promise.resolve();
+function exclusive(fn) { const p = slotLock.then(fn, fn); slotLock = p.catch(() => {}); return p; }
+const readQ = { list: [], current: null, timer: 0, retry: 0 };
+let savePending = null;   // { slot, until }: reads wait while a program save runs (its read-back comes by itself)
+const savingNow = () => !!(savePending && Date.now() < savePending.until);
+// Program reads are admin actions: skip automatic reads when the ESP is known not to be admin.
+const adminKnownNo = () => { const r = st(N.ownRights); return !!r && r !== 'ADMIN'; };
+function pumpReads() {
+  if (readQ.current !== null || !readQ.list.length || !meta.online || document.visibilityState === 'hidden') return;
+  if (meta.listingUntil && Date.now() < meta.listingUntil) {   // a read-back during the listing would be lost
+    clearTimeout(readQ.retry);
+    readQ.retry = setTimeout(pumpReads, meta.listingUntil - Date.now() + 100);
+    return;
+  }
+  // Checked here, after the listing (numbers are listed after the text sensors): no user programs in this YAML.
+  if (!F.access()) { readQ.list = []; return; }
+  if (savingNow()) {   // resume when the save is answered or its window ends
+    clearTimeout(readQ.retry);
+    readQ.retry = setTimeout(pumpReads, savePending.until - Date.now() + 100);
+    return;
+  }
+  const slot = readQ.list.shift(); readQ.current = slot;
+  clearTimeout(readQ.timer);
+  exclusive(async () => {
+    try { await post(N.adminSlot, 'set', { value: slot }); await sleep(300); await press(N.bUserProgRead); } catch (e) { /* next */ }
+  }).then(() => {
+    // the 4 s answer window starts once the read is really pressed (it may wait behind other admin flows)
+    if (readQ.current !== slot) return;
+    readQ.timer = setTimeout(() => {
+      if (readQ.current !== slot) return;
+      readQ.current = null;
+      // No answer within 4 s. While the stream is down the answer is lost (ESPHome drops events
+      // without a connected client): ask again after the next connect.
+      if (!meta.online) readQ.list.unshift(slot);
+      if (S.sheet && S.sheet.slot === slot) sheetChanged();   // re-enable "Lesen" in the sheet
+      pumpReads(); schedule();
+    }, 4000);
+  });
+  schedule();
+}
+function enqueueRead(slot) {
+  if (adminKnownNo()) return;
+  if (readQ.current === slot || readQ.list.includes(slot)) return;
+  readQ.list.push(slot); pumpReads();
+}
+const reading = (slot) => readQ.current === slot || readQ.list.includes(slot);
+function readTimedPrograms(all) {
+  const needsRead = (p) => !p || p.stale || p.unconfirmed;
+  users().filter((u) => u.rights === 'TIMED' && (all || needsRead(PROGRAMS[u.slot]))).forEach((u) => enqueueRead(u.slot));
+}
+function onUserProgram(listing) {
+  const m = /^(\d+):\s*(.*)$/.exec(st(N.userProgram));
+  if (!m) return;
+  const slot = +m[1]; const body = m[2];
+  if (listing) {
+    // Replayed at every (re)connect: the last program this ESP read, possibly old. Only a first value
+    // for the overview; it never unlocks the editor, replaces a cache entry or answers a read.
+    if (!PROGRAMS[slot] && !(savePending && savePending.slot === slot) && !body.endsWith('...')) {
+      const w = parseProgramText(body);
+      if (w) PROGRAMS[slot] = { week: w, truncated: false, stale: true };
+    }
+    return;
+  }
+  if (savePending && savePending.slot === slot && savePending.skip) {
+    // Answer to a read that was pressed before the save: it shows the week before the save, so it
+    // must not confirm the save or reach the editor. The save's own read-back follows.
+    savePending.skip = false;
+    if (readQ.current === slot) { readQ.current = null; clearTimeout(readQ.timer); setTimeout(pumpReads, 300); }
+    return;
+  }
+  if (body.endsWith('...')) PROGRAMS[slot] = { week: PROGRAMS[slot] ? PROGRAMS[slot].week : null, truncated: true };
+  else { const w = parseProgramText(body); if (w) PROGRAMS[slot] = { week: w, truncated: false }; }
+  if (readQ.current === slot) { readQ.current = null; clearTimeout(readQ.timer); setTimeout(pumpReads, 300); }
+  if (savePending && savePending.slot === slot) { savePending = null; setTimeout(pumpReads, 300); }
+  const sh = S.sheet;
+  if (sh && sh.slot === slot && PROGRAMS[slot]) {
+    sh.known = true;   // the lock's week for this sheet has arrived: editing may start
+    if (!sh.daysDirty && PROGRAMS[slot].week) {
+      sh.days = copyWeek(PROGRAMS[slot].week);
+      if (!sh.tmplTouched) sh.tmpl = defaultTmpl(sh.days);
+    }
+    sheetChanged();
+  }
+}
+// Template periods of the editor: the first day with periods, else 08:00-17:00.
+const defaultTmpl = (days) => { const f = days.find((ps) => ps.length); return f ? f.slice(0, 3).map((x) => x.slice(0, 2)) : [[8 * 60, 17 * 60]]; };
+// Re-render the sheet, but not while one of its inputs is being edited (on blur instead).
+function sheetChanged() {
+  const a = document.activeElement;
+  if (S.sheet && a && a.tagName === 'INPUT' && a.closest('#sheet')) { S.sheet.needsRender = true; return; }
+  renderSheet();
+}
+
+/* ---------- Lock log (Protokoll) ----------
+   Sensor "Lock Log": pages "<n>:<entry>,…" (";end" on the last) of the component's last complete read,
+   one page per 500 ms. Entry: YYMMDDhhmm (or ----------) + source (0-7 user, K key, B button, A auto
+   relock, ? unknown) + action (L lock, U unlock, O open, ?) + result ("" ok, ! refused, x failed, ?).
+   "Show Log" outputs the cached read (no Bluetooth), "Read Log" reads the lock first. */
+const LOG = { entries: null, newer: false, pages: [], awaitZero: false, reading: false, fresh: false, retried: false, timer: 0, wait: 0, readAt: 0, error: '', expanded: false, debounce: 0 };
+function parseLogPage(text) {
+  const m = /^(\d+):(.*?)(;end)?$/.exec(String(text || ''));
+  if (!m) return null;
+  const list = [];
+  for (const e of m[2] ? m[2].split(',') : []) {
+    const x = /^(\d{10}|-{10})([0-7?KBA])([LUO?])([!x?]?)$/.exec(e);
+    if (x) list.push({ stamp: x[1][0] === '-' ? null : x[1], src: x[2], act: x[3], res: x[4] });
+  }
+  return { page: +m[1], list, end: !!m[3] };
+}
+// Like the component: majority of adjacent dated pairs; tie/undecidable = newest first.
+function logNewestFirst(list) {
+  let desc = 0; let asc = 0; let prev = null;
+  for (const e of list) {
+    if (!e.stamp) continue;
+    if (prev !== null) { if (prev > e.stamp) desc++; else if (prev < e.stamp) asc++; }
+    prev = e.stamp;
+  }
+  return desc >= asc;
+}
+function logTimer() {
+  clearTimeout(LOG.timer);
+  LOG.timer = setTimeout(() => { LOG.reading = false; LOG.error = tr.noLockAnswer; schedule(); }, LOG.fresh ? 30000 : 10000);
+}
+function readLog(fresh) {
+  if (!meta.online || LOG.reading || adminKnownNo()) return;
+  clearTimeout(LOG.wait);
+  if (meta.listingUntil && Date.now() < meta.listingUntil) {   // output during the listing would be lost
+    LOG.wait = setTimeout(() => readLog(fresh), meta.listingUntil - Date.now() + 100);
+    return;
+  }
+  Object.assign(LOG, { reading: true, fresh, pages: [], awaitZero: false, error: '', retried: false });
+  logTimer();
+  press(fresh ? N.bLogRead : N.bLogShow).catch((e) => { clearTimeout(LOG.timer); LOG.reading = false; LOG.error = tr.error(e.message); schedule(); });
+  schedule();
+}
+function onLockLog(listing) {
+  if (listing) return;   // the state listing at every (re)connect repeats only the last page
+  const p = parseLogPage(st(N.lockLog));
+  if (!p) return;
+  if (p.page === 0) {   // a new output (also one asked for by HA or another page)
+    LOG.pages = []; LOG.awaitZero = false;
+    if (!LOG.reading) Object.assign(LOG, { reading: true, retried: false, error: '' });
+  }
+  if (!LOG.reading || LOG.awaitZero) return;   // after a retry: the rest of the broken output is ignored
+  // Pages only in sequence: web_server keeps only the newest deferred state of an entity, so a page can
+  // get lost, and two outputs (a restart) must not be mixed.
+  if (p.page !== LOG.pages.length) {
+    if (!LOG.retried) {
+      Object.assign(LOG, { retried: true, fresh: false, pages: [], awaitZero: true });
+      logTimer();
+      press(N.bLogShow).catch(() => {});
+    } else {
+      clearTimeout(LOG.timer); LOG.reading = false; LOG.error = tr.logIncomplete;
+    }
+    schedule();
+    return;
+  }
+  LOG.pages.push(p.list);
+  logTimer();
+  if (!p.end) return;
+  const all = [].concat(...LOG.pages);
+  clearTimeout(LOG.timer);
+  Object.assign(LOG, { entries: logNewestFirst(all) ? all : all.reverse(), readAt: Date.now(), reading: false, error: '', newer: false });
+  schedule();
+}
+// New entries in the lock since the list was loaded: only marked, loading stays a tap ("Anzeigen").
+function onLastLogEntry(listing) {
+  if (listing || LOG.entries === null) return;
+  LOG.newer = true;
+}
+
+/* ---------- Saving to the lock: progress bar until the lock reports the new values ----------
+   A write can get lost on the way to the lock (Bluetooth), so a save counts only when the lock's
+   read-back shows it. The bar keeps its position across re-renders (negative animation-delay). */
+const SAVES = {};   // key -> { since, ms, ok, fail, okText, done, timer }
+function watchSave(key, o) {
+  if (SAVES[key]) clearTimeout(SAVES[key].timer);
+  SAVES[key] = Object.assign({ since: Date.now(), timer: setTimeout(() => finishSave(key, o.ok()), o.ms) }, o);
+  schedule();
+}
+function finishSave(key, success, message) {
+  const sv = SAVES[key];
+  if (!sv) return;
+  clearTimeout(sv.timer); delete SAVES[key];
+  toast(message || (success ? sv.okText || tr.confirmed : sv.fail()));
+  if (sv.done) sv.done(success);
+  schedule();
+}
+const failSave = (key, e) => finishSave(key, false, tr.error(e.message));
+function checkSaves() { for (const k of Object.keys(SAVES)) if (SAVES[k].ok()) finishSave(k, true); }
+// Button that shows "Saving …" and the progress bar while its save runs.
+function saveButton(key, cls, attrs, label) {
+  const sv = SAVES[key];
+  if (!sv) return `<button class="${cls}" ${attrs}>${label}</button>`;
+  return `<button class="${cls} saving" ${attrs} disabled>${tr.saving}<span class="save-bar" style="animation-duration:${sv.ms}ms;animation-delay:-${Date.now() - sv.since}ms"></span></button>`;
+}
+const waitUntil = (cond, ms) => new Promise((resolve) => {
+  const t0 = Date.now();
+  const step = () => (cond() || Date.now() - t0 > ms ? resolve() : setTimeout(step, 250));
+  step();
+});
+
+/* ---------- Header + nav ---------- */
+const TABS = ['schloss', 'benutzer', 'zeitplan', 'einstellungen'];
+const TAB_ICONS = { schloss: 'lock', benutzer: 'users', zeitplan: 'clock', einstellungen: 'sliders' };
+// Tabs without content in this YAML are hidden once the first state listing is complete.
+const tabShown = (id) => !meta.listed || id === 'schloss' || id === 'einstellungen' ||
+  (id === 'benutzer' ? F.users() || F.finger() : F.night() || F.relock() || (F.access() && F.users()));
+const currentTab = () => (tabShown(S.tab) ? S.tab : 'schloss');
+function renderTop() {
+  const s = lockStatus();
+  const icon = s === 'OPENED' ? 'door' : s === 'LOCKED' ? 'lock' : 'unlock';
+  const t = new Date();
+  return `<div class="wrap">
+    <div class="badge-ico">${ico(icon, 24)}</div>
+    <div class="title"><h1>${esc(displayName())}</h1><div class="sub"><span>${meta.online ? tr.states[s].t : meta.connectingSince ? tr.connecting : tr.noEsp}</span></div></div>
+    <div class="top-right">
+      <div class="themes" role="group" aria-label="${tr.appearance}">
+        ${['auto', 'light', 'dark'].map((m) => `<button data-a="mode" data-v="${m}" aria-pressed="${S.mode === m}" aria-label="${tr.modes[m]}" title="${tr.modes[m]}">${ico(m === 'light' ? 'sun' : m === 'dark' ? 'moon' : 'auto', 16)}</button>`).join('')}
+      </div>
+      <div class="clock">${ico('clock', 14)}<span id="clock">${pad(t.getHours())}:${pad(t.getMinutes())}</span></div>
+    </div>
+  </div>`;
+}
+function renderNav() {
+  const cur = currentTab();
+  return `<div class="wrap">${TABS.filter(tabShown).map((id) => `<button data-a="tab" data-v="${id}" ${cur === id ? 'aria-current="page"' : ''}>${ico(TAB_ICONS[id], 24)}${tr.tabs[id]}</button>`).join('')}</div>`;
+}
+// A short reconnect (page shown again) shows no banner; only one that takes longer than 2.5 s.
+const RECONNECT_QUIET_MS = 2500;
+function offlineNote() {
+  if (meta.online) return '';
+  if (meta.connectingSince && Date.now() - meta.connectingSince < RECONNECT_QUIET_MS) return '';
+  return `<div class="note warn">${ico('warn', 20)}<p>${meta.everOnline ? tr.offlineLost : tr.offlineConnecting}</p></div>`;
+}
+
+/* ---------- Tab: Schloss ---------- */
+function renderSchloss() {
+  const s = lockStatus(); const m = mount();
+  const at = statusAt();
+  const fresh = at !== null && Date.now() - at < 5 * 60e3;
+  const night = isOn(N.nightOn);
+  const nightActive = isOn(N.nightActive);
+  const nf = timeVal('nightFrom', null); const nu = timeVal('nightUntil', null);
+  const rm = relockMode();
+  const prog = st(N.program);
+  const relockText = rm === 'PROGRAM' ? tr.relockSchedule(prog === 'always' ? tr.allDay : prog && prog !== 'none' && prog !== 'unknown' ? prog.replace(/-/g, '–') : '') : rm ? tr.relock[rm].label : '–';
+  const doorKnown = known(N.door) && !S.doorUnknown;   // unknown right after a door sensor MAC change
+  const doorOpen = isOn(N.door);
+  const battKnown = known(N.lowBattery) && !!st(N.lowBattery);
+  const battLow = st(N.lowBattery) === 'true';
+  const ble = st(N.bleState);
+  const cur = (x) => (s === x ? 'true' : 'false');
+  const dis = s === 'MOVING' || !meta.online ? 'disabled' : '';
+  const tiles = [
+    known(N.lowBattery) && `<div class="tile"><span class="k">${ico('battery', 16)} ${tr.battery}</span><span class="v ${!battKnown ? '' : battLow ? 'danger' : 'ok'}">${!battKnown ? '–' : battLow ? tr.batteryLow : tr.ok}</span><span class="s">${tr.lockWord}</span></div>`,
+    known(N.bleState) && `<div class="tile"><span class="k">${ico('ble', 16)} ${tr.connection}</span><span class="v">${esc(bleText(ble))}</span><span class="s">${tr.bleToLock}</span></div>`,
+    F.doorSet() && `<div class="tile"><span class="k">${ico('door', 16)} ${tr.door}</span><span class="v ${!doorKnown ? '' : doorOpen ? 'warn' : 'ok'}">${!doorKnown ? '–' : doorOpen ? tr.doorOpen : tr.doorClosed}</span><span class="s">${num(N.doorBattery) !== null ? tr.shellyBattery(Math.round(num(N.doorBattery))) : 'Shelly'}</span></div>`,
+    F.night() && `<div class="tile"><span class="k">${ico('night', 16)} ${tr.night}</span><span class="v">${!night ? tr.off : nightActive ? tr.active : tr.ready}</span><span class="s">${night && nf !== null && nu !== null ? `${fmt(nf)}–${fmtEnd(nu)} · ESP` : tr.nightOffEsp}</span></div>`,
+  ].filter(Boolean).join('');
+  return `${offlineNote()}
+  <section class="card" aria-label="${tr.lockCard}">
+    <div class="card-head">
+      <span class="chip ${fresh ? 'ok' : ''}">${ico('clock', 16)} ${at === null ? tr.asOfUnknown : tr.asOf(`<span data-ago="${at}">${ago(at)}</span>`)}</span>
+      ${known(N.bStatus) ? `<button class="btn sm" data-a="refresh">${ico('refresh', 18)} ${tr.refresh}</button>` : ''}
+    </div>
+    <div id="scene-slot"></div>
+    <div class="state-text"><strong>${tr.states[s].t}</strong><span>${s === 'MOVING' && S.moveText ? S.moveText : tr.stateCap(tr.states[s].cap, tr.posLower[m.pos])}</span></div>
+    <div class="actions">
+      <button class="btn act lock" data-a="cmd" data-v="lock" aria-current="${cur('LOCKED')}" ${dis}>${ico('lock', 24)}${tr.actLock}</button>
+      <button class="btn act unlock" data-a="cmd" data-v="unlock" aria-current="${cur('UNLOCKED')}" ${dis}>${ico('unlock', 24)}${tr.actUnlock}</button>
+      <button class="btn act open ${S.confirmOpen ? 'confirm' : ''}" data-a="cmd" data-v="open" aria-current="${cur('OPENED')}" ${dis}>${ico('door', 24)}${S.confirmOpen ? tr.actOpenConfirm : tr.actOpen}</button>
+    </div>
+    ${S.confirmOpen ? `<p class="hint" style="text-align:center">${tr.openHint}</p>` : ''}
+  </section>
+  ${tiles ? `<div class="tiles">${tiles}</div>` : ''}
+  ${F.relock() ? `<div class="tile"><span class="k">${ico('clock', 16)} ${tr.autoLock}</span><span class="v">${esc(relockText)}</span><span class="s">${tr.relockTileSub}</span></div>` : ''}`;
+}
+
+/* ---------- Tab: Benutzer ---------- */
+function renderBenutzer() {
+  return `${offlineNote()}${F.users() ? renderUsersCard() : ''}${F.finger() ? renderFingerCard() : ''}`;
+}
+function renderUsersCard() {
+  const list = users(); const own = ownSlot(); const rights = st(N.ownRights);
+  const used = list.map((u) => u.slot);
+  const free = [0, 1, 2, 3, 4, 5, 6, 7].filter((x) => !used.includes(x));
+  const admin = rights === 'ADMIN';
+  const editable = F.admin();   // rename / rights / remove need the administration entities of the YAML
+  const note = !rights ? '' : `<div class="note ${admin ? 'ok' : 'warn'}">${ico(admin ? 'shield' : 'warn', 20)}<p>${admin ? tr.adminYes(own) : tr.adminNo(esc(rights))}</p></div>`;
+  const row = (u) => {
+    const inner = `<span class="avatar ${u.slot === own ? 'own' : ''}">${esc(initials(u.name))}</span>
+        <span class="who"><span class="name">${esc(u.name || tr.noName)}</span><span class="meta">${tr.slot(u.slot)}${u.slot === own ? ` · ${tr.thisDevice}` : ''}</span></span>
+        <span class="pill ${u.rights}">${tr.rights[u.rights].label}</span>`;
+    return editable ? `<button class="user" data-a="editUser" data-slot="${u.slot}">${inner}<span class="chev">${ico('chev', 18)}</span></button>`
+      : `<div class="user">${inner}</div>`;
+  };
+  return `${note}
+  <section class="card">
+    <div class="card-head"><h2>${tr.usersHead(list.length)}</h2>${known(N.bUsers) ? `<button class="icon-btn" data-a="refreshUsers" aria-label="${tr.readListAgain}" title="${tr.readListAgain}">${ico('refresh', 18)}</button>` : ''}</div>
+    ${list.length ? `<div class="list">${list.map(row).join('')}</div>`
+      : `<p class="hint">${st(N.users) === 'none' ? tr.noUsers : tr.noListYet}</p>`}
+    ${list.length ? `<p class="hint">${free.length ? tr.free(free.join(', ')) : ''}${tr.pairNewUsers}</p>` : ''}
+  </section>`;
+}
+
+/* ---------- Fingerprint sensor (fingerprint_grow, optional) ----------
+   "Finger Event" (template text sensor of the YAML): ready | scanning | matched:<id>:<confidence> | unmatched |
+   misplaced | enroll_started:<id>:<scans> | enroll_scan:<id>:<n> | enrolled:<id> | enroll_failed:<id> |
+   enroll_cancelled | deleted:<id> | deleted_all. "Finger Names": "id:name;id:name", kept by this page - the
+   sensor itself can only count its fingers. Enrolling sets "Finger ID" and "Num Scans", then presses "Enroll". */
+// gone / allGone: deleted in this session - the sensor's "Last Finger ID" may still name such a finger.
+const FP = { enroll: null, pending: null, last: null, lastBad: null, confirmAll: false, sheet: null, form: null, gone: new Set(), allGone: false };
+const FP_COLORS = { RED: '#e5484d', BLUE: '#3e63dd', PURPLE: '#8e4ec6', GREEN: '#30a46c', YELLOW: '#f5d90a', CYAN: '#05a2c2', WHITE: '#ffffff' };
+const FP_MODES = ['BREATHING', 'FLASHING', 'ALWAYS_ON', 'ALWAYS_OFF', 'GRADUAL_ON', 'GRADUAL_OFF'];
+const FP_QUIET_MS = 60000;   // enrolling without any sensor event this long: hint to cancel
+function fingerNames() {
+  const m = new Map();
+  for (const part of st(N.fpNames).split(';')) {
+    const x = /^\s*(\d+)\s*:(.*)$/.exec(part);
+    if (x && x[2].trim()) m.set(+x[1], x[2].trim());
+  }
+  return m;
+}
+const namesText = (m) => [...m].sort((a, b) => a[0] - b[0]).map(([id, n]) => `${id}:${n}`).join(';');
+const cleanFingerName = (s) => String(s || '').replace(/[;\r\n]/g, ' ').trim().slice(0, 24);
+const fpNameOf = (id) => (id === null || id === undefined ? null : fingerNames().get(id) || null);
+const fpMaxId = () => { const c = num(N.fpCapacity); return Math.min(150, c ? c - 1 : 150); };   // "Finger ID" allows 0-150
+function fpSuggestId() {
+  const names = fingerNames(); const count = num(N.fpCount) || 0; const max = fpMaxId();
+  // All fingers named: the lowest free ID. Fingers without a name exist: above their count and above every
+  // named ID (free for IDs that were enrolled one after another from 0 or from 1).
+  let id = count > names.size ? Math.max(count + 1, ...[...names.keys()].map((k) => k + 1)) : 0;
+  while (names.has(id) && id < max) id++;
+  return Math.min(id, max);
+}
+async function saveFingerNames(m) {
+  const text = namesText(m);
+  if (bytes(text) > 255) throw new Error(tr.fpNamesFull);
+  await post(N.fpNames, 'set', { value: text });
+}
+function onFingerEvent(listing) {
+  if (listing) return;   // the listing at every connect repeats the last event
+  const p = st(N.fpEvent).split(':'); const kind = p[0]; const id = p.length > 1 ? +p[1] : null;
+  if (kind === 'enroll_started') FP.enroll = { id, scans: +p[2] || 0, scan: 0, at: Date.now() };
+  else if (kind === 'enroll_scan') {
+    if (!FP.enroll || FP.enroll.id !== id) FP.enroll = { id, scans: 0, scan: 0, at: Date.now() };
+    Object.assign(FP.enroll, { scan: +p[2] || 0, at: Date.now() });
+  } else if (kind === 'enrolled') {
+    FP.enroll = null;
+    const pend = FP.pending && FP.pending.id === id ? FP.pending : null; FP.pending = null;
+    if (pend) {
+      const m = fingerNames(); m.set(id, pend.name);
+      saveFingerNames(m).then(() => toast(tr.fpEnrolled(pend.name))).catch((e) => toast(tr.error(e.message)));
+    } else toast(tr.fpEnrolledNoName(id));
+  } else if (kind === 'enroll_failed') { FP.enroll = null; FP.pending = null; toast(tr.fpEnrollFailed); }
+  else if (kind === 'enroll_cancelled') { FP.enroll = null; FP.pending = null; }
+  else if (kind === 'matched') { FP.last = { id, conf: +p[2] || 0, at: Date.now() }; FP.gone.delete(id); FP.allGone = false; setTimeout(schedule, 15100); }
+  else if (kind === 'deleted') FP.gone.add(id);
+  else if (kind === 'deleted_all') FP.allGone = true;
+  else if (kind === 'unmatched' || kind === 'misplaced') { FP.lastBad = { kind, at: Date.now() }; setTimeout(schedule, 15100); }
+}
+function fpStatus() {
+  const e = FP.enroll;
+  if (e) return { cls: 'active', text: e.scan ? tr.fpScanOf(e.scan, e.scans) : tr.fpPlaceFinger };
+  const recent = (x) => x && Date.now() - x.at < 15000;
+  if (recent(FP.last) && !(recent(FP.lastBad) && FP.lastBad.at > FP.last.at)) return { cls: 'ok', text: tr.fpMatched(esc(fpNameOf(FP.last.id) || tr.fpIdName(FP.last.id))) };
+  if (recent(FP.lastBad)) return { cls: 'warn', text: FP.lastBad.kind === 'misplaced' ? tr.fpMisplaced : tr.fpUnmatched };
+  return { cls: '', text: st(N.fpEvent) === 'scanning' ? tr.fpScanning : tr.fpReady };
+}
+function fpIdHint(id, names) {
+  if (!Number.isInteger(id)) return '';
+  if (names.has(id)) return tr.fpOverwrite(id, esc(names.get(id)));
+  return (num(N.fpCount) || 0) > names.size ? tr.fpUnknownIds : '';
+}
+function renderFingerCard() {
+  const names = fingerNames(); const count = num(N.fpCount); const cap = num(N.fpCapacity); const sec = num(N.fpSecurity);
+  const s = fpStatus(); const e = FP.enroll;
+  const quiet = e && Date.now() - e.at > FP_QUIET_MS;
+  let lastId = FP.last ? FP.last.id : num(N.fpLastId); const lastConf = FP.last ? FP.last.conf : num(N.fpLastConf);
+  if (lastId !== null && (FP.allGone || FP.gone.has(lastId))) lastId = null;   // that finger was deleted
+  const lastName = fpNameOf(lastId);
+  const unknown = count !== null ? Math.max(0, count - names.size) : 0;
+  const f = FP.form || { name: '', id: String(fpSuggestId()), scans: String(num(N.fpScans) !== null ? Math.round(num(N.fpScans)) : 3) };   // raw input text
+  const rows = [...names].sort((a, b) => a[0] - b[0]).map(([id, n]) => `<button class="user" data-a="fpOpen" data-id="${id}">
+      <span class="avatar">${esc(initials(n))}</span>
+      <span class="who"><span class="name">${esc(n)}</span><span class="meta">${tr.fpId(id)}${lastId === id && FP.last ? ` · ${tr.fpLastShort}` : ''}</span></span>
+      <span class="chev">${ico('chev', 18)}</span></button>`).join('');
+  const color = st(N.fpLedColor); const mode = st(N.fpLedState);
+  const off = !meta.online ? 'disabled' : '';
+  return `<section class="card" data-card="finger" aria-label="${tr.fpTitle}">
+    <div class="card-head"><h2>${tr.fpTitle}</h2><span class="tag">${tr.fpTag}</span></div>
+    <span class="chip ${s.cls}" aria-live="polite">${ico('shield', 16)} ${s.text}</span>
+    ${e ? `<div class="fp-progress"><i style="width:${e.scans ? Math.round((e.scan / e.scans) * 100) : 5}%"></i></div>` : ''}
+    ${quiet ? `<div class="note warn">${ico('warn', 20)}<p>${tr.fpNoAnswer}</p></div>` : ''}
+    <dl class="kv">
+      <dt>${tr.fpFingers}</dt><dd>${count === null ? '–' : cap ? tr.fpUsed(Math.round(count), Math.round(cap)) : Math.round(count)}</dd>
+      ${sec !== null ? `<dt>${tr.fpSecurity}</dt><dd>${Math.round(sec)}</dd>` : ''}
+      <dt>${tr.fpLast}</dt><dd>${lastId === null ? '–' : `${esc(lastName || tr.fpIdName(lastId))}${lastConf ? ` · ${tr.fpQuality(Math.round(lastConf))}` : ''}${FP.last ? ` · <span data-ago="${FP.last.at}">${ago(FP.last.at)}</span>` : ''}`}</dd>
+    </dl>
+    ${lastId !== null && !lastName && known(N.fpNames) ? `<button class="btn sm" data-a="fpOpen" data-id="${lastId}">${tr.fpNameIt(lastId)}</button>` : ''}
+    ${known(N.fpNames) ? (rows ? `<div class="list">${rows}</div>` : `<p class="hint">${tr.fpNoneNamed}</p>`) : ''}
+    ${unknown && known(N.fpNames) ? `<p class="hint">${tr.fpUnknown(unknown)}</p>` : ''}
+    <span class="label">${tr.fpNew}</span>
+    <fieldset class="access-edit" ${e ? 'disabled' : ''}>
+      ${known(N.fpNames) ? `<div class="field"><label for="fp-name">${tr.name}</label><input id="fp-name" class="input" value="${esc(f.name)}" maxlength="24" placeholder="${esc(tr.fpIdName(f.id))}" autocomplete="off"></div>` : ''}
+      <div class="pair2">
+        <div class="field"><label for="fp-id">${tr.fpIdLabel}</label><input id="fp-id" class="input mono" type="number" inputmode="numeric" min="0" max="${fpMaxId()}" value="${esc(f.id)}"></div>
+        <div class="field"><label for="fp-scans">${tr.fpScans}</label><input id="fp-scans" class="input mono" type="number" inputmode="numeric" min="1" max="10" value="${esc(f.scans)}"></div>
+      </div>
+      <p class="hint" id="fp-id-hint">${fpIdHint(parseInt(f.id, 10), names)}</p>
+    </fieldset>
+    ${e ? `<button class="btn" data-a="fpCancel" ${off}>${tr.cancel}</button>`
+      : `<button class="btn primary" data-a="fpEnroll" ${off}>${tr.fpEnroll}</button>`}
+    ${known(N.fpLedColor) && known(N.bFpLed) ? `<div class="field"><span class="label">${tr.fpLed}</span>
+      <div class="swatches" role="group" aria-label="${tr.fpLed}">${Object.keys(FP_COLORS).map((c) => `<button data-a="fpColor" data-v="${c}" style="background:${FP_COLORS[c]}" aria-pressed="${color === c}" aria-label="${tr.fpLedColors[c]}" title="${tr.fpLedColors[c]}" ${off}></button>`).join('')}</div>
+      ${known(N.fpLedState) ? `<select id="fp-mode" class="input" aria-label="${tr.fpLedMode}" ${off}>${FP_MODES.map((m) => `<option value="${m}" ${mode === m ? 'selected' : ''}>${tr.fpLedModes[m]}</option>`).join('')}</select>` : ''}</div>` : ''}
+    <div class="note info">${ico('shield', 20)}<p>${tr.fpOpensDoor}</p></div>
+    ${known(N.bFpDeleteAll) ? (FP.confirmAll
+      ? `<div class="note danger">${ico('warn', 20)}<p>${tr.fpDeleteAllWarn}</p></div>
+         <div class="row"><button class="btn grow" data-a="fpDeleteAllCancel">${tr.cancel}</button><button class="btn danger solid grow" data-a="fpDeleteAll" ${off}>${tr.fpDeleteAll}</button></div>`
+      : `<button class="btn danger" data-a="fpDeleteAll" ${off}>${ico('trash', 18)} ${tr.fpDeleteAll}</button>`) : ''}
+  </section>`;
+}
+// Sheet of one finger: rename (only the name list) or delete it from the sensor.
+function renderFingerSheet() {
+  const box = document.getElementById('fsheet'); const f = FP.sheet;
+  if (!f) { box.innerHTML = ''; return; }
+  const name = fpNameOf(f.id);
+  const html = `<div class="sheet-head"><div><h3 id="fs-t">${esc(name || tr.fpIdName(f.id))}</h3><span class="hint">${tr.fpId(f.id)}</span></div>
+      <button class="icon-btn" data-a="fpClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
+    ${known(N.fpNames) ? `<div class="field"><label for="fs-name">${tr.name}</label><input id="fs-name" class="input" value="${esc(name || '')}" maxlength="24" autocomplete="off"></div>
+    <button class="btn primary" data-a="fpSaveName">${tr.save}</button>` : ''}
+    ${f.confirmDelete ? `<div class="note danger">${ico('warn', 20)}<p>${tr.fpDeleteWarn}</p></div>
+      <div class="row"><button class="btn grow" data-a="fpDeleteCancel">${tr.cancel}</button><button class="btn danger solid grow" data-a="fpDelete">${tr.fpDeleteForever}</button></div>`
+      : `<button class="btn danger" data-a="fpDelete">${ico('trash', 18)} ${tr.fpDeleteFinger}</button>`}`;
+  const el = box.querySelector('.sheet');
+  if (el) { el.innerHTML = html; return; }
+  box.innerHTML = `<div class="overlay" data-a="fpCloseBg"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fs-t">${html}</div></div>`;
+}
+
+/* ---------- Tab: Zeitplan ---------- */
+function renderZeitplan() {
+  return `${offlineNote()}
+  ${F.night() ? renderNightCard() : ''}
+  ${F.relock() ? renderRelockCard() : ''}
+  ${F.access() && F.users() ? renderAccessCard() : ''}`;
+}
+function renderNightCard() {
+  const on = isOn(N.nightOn);
+  const nf = timeVal('nightFrom', 22 * 60); const nu = timeVal('nightUntil', 6 * 60);
+  const active = isOn(N.nightActive);
+  const delay = num(N.nightDelay) !== null ? Math.round(num(N.nightDelay)) : 30;
+  const door = F.doorSet();   // without a door sensor the night lock goes by time only: no delay
+  return `<section class="card">
+    <div class="card-head"><h2>${tr.night}</h2><span class="tag">ESP</span></div>
+    <div class="card-head">
+      <span><strong>${on ? tr.switchedOn : tr.switchedOff}</strong><br><span class="hint">${!on ? tr.nightNoAuto : active ? tr.activeUntil(fmtEnd(nu)) : tr.startsAt(fmt(nf))}</span></span>
+      <button class="switch" role="switch" aria-checked="${on}" data-a="nightToggle" aria-label="${tr.night}"><span></span></button>
+    </div>
+    <div class="${on ? '' : 'dim'}" style="display:flex;flex-direction:column;gap:12px">
+      <div class="pair2">
+        <div class="field"><label for="n-from">${tr.from}</label><input id="n-from" class="input mono" type="time" value="${fmt(nf)}" data-night="nightFrom"></div>
+        <div class="field"><label for="n-until">${tr.until}</label><input id="n-until" class="input mono" type="time" value="${fmt(nu)}" data-night="nightUntil"></div>
+      </div>
+      ${door && known(N.nightDelay) ? `<div class="field"><label for="n-delay">${tr.nightDelay}</label>
+        <input id="n-delay" class="input mono" type="number" inputmode="numeric" min="5" max="600" step="5" value="${delay}"></div>` : ''}
+      <div class="bar ${on ? '' : 'off'}">${segs(windowSegs(nf, nu))}${nowMark()}</div>
+      ${ticks()}
+      <p class="hint">${door ? tr.nightHintDoor(fmt(nf), fmtEnd(nu), delay) : tr.nightHintNoDoor(fmt(nf))}</p>
+    </div>
+  </section>`;
+}
+function renderRelockCard() {
+  const rm = relockMode();
+  const stored = st(N.program); const sw = windowOf(stored);
+  if (!S.draft) S.draft = sw ? { from: sw[0], until: sw[1], mode: null } : { from: timeVal('relockFrom', 22 * 60), until: timeVal('relockUntil', 6 * 60), mode: null };
+  const d = S.draft;
+  // The mode buttons only choose; the lock gets mode and window with "Save to lock".
+  const want = d.mode || rm; const prog = want === 'PROGRAM';
+  const modeChanged = !!(d.mode && d.mode !== rm);
+  const storedText = !stored || stored === 'unknown' ? tr.notReadYet : stored === 'always' ? tr.allDay : stored === 'none' ? tr.noWindow : stored.replace(/-/g, '–');
+  const changed = modeChanged || !sw || d.from !== sw[0] || d.until !== sw[1];
+  const text = d.from === d.until ? tr.allDayCap : tr.everyDay(fmt(d.from), fmt(d.until), d.from > d.until);
+  const stepper = (f, l) => `<div class="stepper"><span class="label">${l}</span><div class="val">
+      <button data-a="step" data-f="${f}" data-d="-15" aria-label="${tr.earlier(l)}">${ico('minus', 18)}</button>
+      <output>${fmt(d[f])}</output>
+      <button data-a="step" data-f="${f}" data-d="15" aria-label="${tr.later(l)}">${ico('plus', 18)}</button></div></div>`;
+  return `<section class="card">
+    <div class="card-head"><h2>${tr.autoLock}</h2><span class="tag lockside">${tr.tagLock}</span></div>
+    <div class="seg" role="group" aria-label="${tr.mode}">
+      ${Object.keys(RELOCK).map((k) => `<button data-a="relockMode" data-v="${k}" aria-pressed="${want === k}" ${SAVES.relock ? 'disabled' : ''}>${tr.relock[k].label}</button>`).join('')}
+    </div>
+    <p class="hint">${want ? tr.relock[want].desc : tr.modeNotRead}${modeChanged ? tr.onlyWithSave : ''}</p>
+    <div class="${prog ? '' : 'dim'}" style="display:flex;flex-direction:column;gap:12px">
+      <span class="label">${tr.timeWindow}${prog ? '' : tr.onlyInSchedule}</span>
+      <div class="pair2">${stepper('from', tr.from)}${stepper('until', tr.until)}</div>
+      <div class="bar ${prog ? '' : 'off'}">${segs(windowSegs(d.from, d.until))}${nowMark()}</div>
+      ${ticks()}
+      <p class="hint">${tr.windowHint(text)}</p>
+    </div>
+    <div class="row"><span class="hint grow">${tr.inLock(rm ? tr.relock[rm].label : '–', esc(storedText))}</span>
+      <button class="icon-btn" data-a="refreshProgram" aria-label="${tr.readWindowAgain}" title="${tr.readWindowAgain}">${ico('refresh', 18)}</button>
+      ${saveButton('relock', 'btn primary', `data-a="saveProgram" ${changed ? '' : 'disabled'}`, tr.saveToLock)}</div>
+    <div class="note warn">${ico('warn', 20)}<p>${tr.lockNoDoor}</p></div>
+  </section>`;
+}
+function renderAccessCard() {
+  const timed = users().filter((u) => u.rights === 'TIMED');
+  const rows = timed.map((u) => {
+    const p = PROGRAMS[u.slot];
+    const state = p && p.truncated ? tr.tooManyShow
+      : p && p.week ? summary(p.week) + (p.unconfirmed ? tr.sentUnconfirmed : p.stale ? tr.lastRead : '')
+      : tr.notReadYet;   // stays while reading (no flicker); the head button shows the read
+    return `<button class="access-user" data-a="editUser" data-slot="${u.slot}">
+        <span class="row" style="justify-content:space-between;width:100%"><strong>${esc(u.name || tr.noName)}</strong><span class="chev">${ico('chev', 18)}</span></span>
+        <span class="hint">${esc(state)}</span>
+        ${p && p.week && !p.truncated ? `<span style="width:100%">${weekGrid(p.week)}</span>` : ''}
+      </button>`;
+  }).join('');
+  const busy = timed.some((u) => reading(u.slot));
+  return `<section class="card">
+    <div class="card-head"><h2>${tr.accessHead}</h2>
+      <button class="icon-btn" data-a="readAllPrograms" aria-label="${tr.readAccessAgain}" title="${busy ? tr.reading : tr.readAccessAgain}" ${busy ? 'disabled aria-busy="true"' : ''}>${ico('refresh', 18)}</button></div>
+    <p class="hint">${tr.accessHint}</p>
+    ${timed.length ? `<div class="list">${rows}</div>` : `<p class="hint">${tr.noTimed}</p>`}
+  </section>`;
+}
+
+/* ---------- Tab: Einstellungen ---------- */
+const DIR_OPT = { L: 'Left', R: 'Right' }; const POS_OPT = { V: 'Vertical', H: 'Horizontal' };
+function seg(key, opts, current, labels) {
+  return `<div class="seg" role="group">${opts.map((o) => `<button data-a="mount" data-k="${key}" data-v="${o}" aria-pressed="${current === o}">${labels ? labels[o] : o}</button>`).join('')}</div>`;
+}
+const mountFields = (m) => `<div class="field"><span class="label">${tr.closingDir}</span>${seg('dir', ['L', 'R'], m.known ? m.dir : '', tr.dir)}</div>
+    <div class="field"><span class="label">${tr.keyPos}</span>${seg('pos', ['V', 'H'], m.known ? m.pos : '', tr.pos)}</div>
+    <div class="field"><span class="label">${tr.turnsToLock}</span>${seg('turns', ['1', '2', '3', '4'], m.known ? String(m.turns) : '')}</div>`;
+const CARD_RE = /^M([0-9A-F]{12})K([0-9A-F]{32})/i;
+const parseCard = (v) => { const m = CARD_RE.exec((v || '').trim()); return m ? { mac: m[1].toUpperCase().match(/../g).join(':') } : null; };
+const normMac = (v) => String(v || '').trim().toUpperCase();
+// The card's MAC decides which lock is paired (the component takes it from the card key).
+const cardHint = (v, mac) => {
+  if (!v.trim()) return tr.cardEmpty;
+  const c = parseCard(v);
+  if (!c) return tr.cardBad;
+  return tr.cardOk(c.mac, !!normMac(mac) && normMac(mac) !== c.mac);
+};
+const cardClass = (v) => (!v.trim() ? '' : parseCard(v) ? 'good' : 'bad');
+const MAC_RE = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
+const macHint = (v) => (!v.trim() ? tr.macEmpty : MAC_RE.test(v.trim()) ? tr.macOk : tr.macBad);
+const macClass = (v) => (!v.trim() ? '' : MAC_RE.test(v.trim()) ? 'good' : 'bad');
+const doorKv = () => `<dl class="kv"><dt>${tr.door}</dt><dd>${!known(N.door) || S.doorUnknown ? '–' : isOn(N.door) ? tr.doorOpen : tr.doorClosed}</dd><dt>${tr.battery}</dt><dd>${num(N.doorBattery) !== null ? `${Math.round(num(N.doorBattery))} %` : '–'}</dd></dl>`;
+function renderEinstellungen() {
+  const m = mount(); const ble = st(N.bleState);
+  const uid = num(N.userId);
+  const smac = S.smacDraft != null ? S.smacDraft : st(N.shellyMac);   // an invalid entry stays visible with its hint
+  const up = num(N.uptime);
+  const lm = lockMount();
+  const sameAsLock = lm && m.known && lm.dir === m.dir && lm.pos === m.pos && lm.turns === m.turns;
+  const lockLine = !lm ? '' : sameAsLock
+    ? `<p class="counter good" style="margin:0">${tr.fromLock}</p>`
+    : `<p class="counter bad" style="margin:0">${tr.mountDiffers(tr.dir[lm.dir], tr.pos[lm.pos], lm.turns)}</p>`;
+  return `${offlineNote()}
+  <section class="card">
+    <div class="card-head"><h2>${tr.connHead}</h2><span class="chip ${BLE_CONNECTED.includes(ble) ? 'ok' : ''}">${ico('ble', 16)} ${esc(bleText(ble))}</span></div>
+    <div class="field"><label for="f-mac">${tr.mac}</label><input id="f-mac" class="input mono" data-ent="mac" value="${esc(st(N.mac))}" autocomplete="off" spellcheck="false"></div>
+    <div class="row" style="align-items:flex-end">
+      <div class="field" style="width:96px"><label for="f-uid">${tr.userNo}</label><input id="f-uid" class="input mono" data-ent="userId" type="number" min="0" max="7" value="${uid !== null ? Math.round(uid) : ''}"></div>
+      <div class="field grow"><label for="f-key">${tr.userKey}</label>
+        <div class="row" style="flex-wrap:nowrap"><input id="f-key" class="input mono" data-ent="userKey" type="${S.showKey ? 'text' : 'password'}" value="${esc(st(N.userKey))}" autocomplete="off" spellcheck="false">
+        <button class="icon-btn" data-a="showKey" aria-label="${tr.keyToggle(S.showKey)}" aria-pressed="${S.showKey}">${ico('eye', 18)}</button></div></div>
+    </div>
+    <div class="row"><button class="btn primary grow" data-a="connect">${tr.connect}</button><button class="btn grow" data-a="disconnect">${tr.disconnect}</button></div>
+    ${known(N.bReset) ? `<button class="btn danger" data-a="resetLock">${ico('trash', 18)} ${tr.resetConn}</button>
+    <p class="hint">${tr.resetHint}</p>` : ''}
+  </section>
+  ${F.door() ? `<section class="card">
+    <div class="card-head"><h2>${tr.doorSensor}</h2><span class="tag">ESP</span></div>
+    ${known(N.shellyMac) ? `<div class="field"><label for="f-smac">${tr.doorMac}</label><input id="f-smac" class="input mono" data-ent="shellyMac" value="${esc(smac)}" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" spellcheck="false">
+      <span class="counter ${macClass(smac)}" id="smac-state">${esc(macHint(smac))}</span></div>` : ''}
+    ${doorKv()}
+    <p class="hint">${tr.doorHint}</p>
+  </section>` : ''}
+  ${F.mount() ? `<section class="card">
+    <div class="card-head"><h2>${tr.mounting}</h2><span class="tag lockside">${tr.tagLock}</span></div>
+    ${mountFields(m)}
+    ${lockLine}
+    <div class="note warn">${ico('warn', 20)}<p>${tr.mountWarn}</p></div>
+    ${saveButton('mount', 'btn', 'data-a="saveMount"', tr.saveToLock)}
+    <p class="hint">${tr.mountHint}</p>
+  </section>` : ''}
+  <section class="card">
+    <div class="card-head"><h2>${tr.device}</h2></div>
+    <dl class="kv"><dt>${tr.name}</dt><dd>${esc(meta.title || '–')}</dd><dt>${tr.uptime}</dt><dd>${up !== null ? duration(up) : '–'}</dd><dt>${tr.page}</dt><dd>${meta.online ? tr.live : tr.disconnected}</dd></dl>
+    <div class="field"><span class="label">${tr.language}</span>
+      <div class="seg" role="group" aria-label="${tr.language}">${['auto', ...LANG_CODES].map((l) => `<button data-a="lang" data-v="${l}" aria-pressed="${langPref === l}">${l === 'auto' ? tr.langAuto : LANG_NAMES[l]}</button>`).join('')}</div></div>
+  </section>
+  ${F.log() ? renderLogCard() : ''}
+  ${F.fwUpload() || F.fwUrl() ? renderFirmwareCard() : ''}`;
+}
+
+const LOG_ICON = { L: 'lock', U: 'unlock', O: 'door', '?': 'clock' };
+const LOG_RES_CLS = { '!': 'warn', x: 'bad', '?': '' };
+function logWhen(stamp) {
+  if (!stamp) return tr.noTime;
+  const y = 2000 + +stamp.slice(0, 2); const mo = +stamp.slice(2, 4); const d = +stamp.slice(4, 6);
+  const hm = `${stamp.slice(6, 8)}:${stamp.slice(8, 10)}`;
+  const now = new Date();
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(y, mo - 1, d)) / 86400000);
+  return tr.when({ days, hm, y, mo, d, wd: new Date(y, mo - 1, d).getDay(), sameYear: y === now.getFullYear() });
+}
+function logWho(src) {
+  if (/^[0-7]$/.test(src)) { const u = users().find((x) => x.slot === +src); return u ? u.name : tr.user(src); }
+  return tr.logSrc[src] || tr.logSrc['?'];
+}
+function renderLogCard() {
+  const head = `<div class="card-head"><h2>${tr.log}</h2><span class="tag lockside">${tr.tagLock}</span></div>`;
+  if (adminKnownNo()) return `<section class="card" data-card="log" aria-label="${tr.log}">${head}<p class="hint">${tr.logAdminOnly}</p></section>`;
+  const list = LOG.entries || [];
+  const rows = (LOG.expanded ? list : list.slice(0, 8)).map((e) => {
+    const act = LOG_ICON[e.act] ? e.act : '?';
+    const res = tr.logRes[e.res];
+    return `<li class="log-row"><span class="log-ico ${act === '?' ? '' : act}">${ico(LOG_ICON[act], 18)}</span>`
+      + `<span class="log-main"><strong>${tr.logAct[act]}${res ? `<span class="log-res ${LOG_RES_CLS[e.res]}">${res}</span>` : ''}</strong><span class="log-who">${esc(logWho(e.src))}</span></span>`
+      + `<span class="log-time">${logWhen(e.stamp)}</span></li>`;
+  }).join('');
+  const state = LOG.reading ? tr.loading : LOG.readAt ? `${tr.asOf(`<span data-ago="${LOG.readAt}">${ago(LOG.readAt)}</span>`)}${LOG.newer ? tr.newEntries : ''}` : tr.notLoaded;
+  const off = LOG.reading || !meta.online ? 'disabled' : '';
+  const auto = isOn(N.logAuto);
+  return `<section class="card" data-card="log" aria-label="${tr.log}">${head}
+    ${known(N.logAuto) ? `<div class="card-head">
+      <span><strong>${tr.autoCheck}</strong><br><span class="hint">${auto ? tr.autoOn : tr.autoOff}</span></span>
+      <button class="switch" role="switch" aria-checked="${auto}" data-a="logAutoToggle" aria-label="${tr.autoAria}" ${meta.online ? '' : 'disabled'}><span></span></button>
+    </div>` : ''}
+    <div class="card-head"><span class="chip ${LOG.readAt && !LOG.reading && !LOG.newer ? 'ok' : ''}">${ico('clock', 16)} ${state}</span>
+      <button class="btn sm" data-a="logShow" ${off}>${ico('refresh', 18)} ${tr.show}</button></div>
+    ${LOG.error ? `<p class="hint">${esc(LOG.error)}</p>` : ''}
+    ${LOG.entries === null ? `<p class="hint">${tr.logIdle}</p>`
+      : list.length ? `<ul class="log-list">${rows}</ul>` : `<p class="hint">${tr.logEmpty}</p>`}
+    <div class="row">${list.length > 8 ? `<button class="btn sm" data-a="logMore">${LOG.expanded ? tr.less : tr.showAll(list.length)}</button>` : ''}
+      ${known(N.bLogRead) ? `<button class="btn sm ghost" data-a="logRead" ${off}>${tr.readFromLock}</button>` : ''}</div>
+  </section>`;
+}
+
+/* ---------- Firmware (Settings) ----------
+   Upload: the chosen .bin goes to POST /update (ota platform web_server) as multipart field "update"; the
+   device answers "Update Successful!" / "Update Failed!" and restarts 100 ms after a success.
+   URL: "Firmware URL" (without .bin) + "Firmware Update" (ota platform http_request): the device loads
+   <url>.bin, checks it against <url>.md5 and restarts. Its main loop is blocked meanwhile, so no pings come;
+   its log lines still do ("Progress: x%", errors).
+   Done = a ping's uptime is shorter than the time since the start; a ping without restart more than 8 s
+   into the waiting phase = the update failed (the loop runs again). */
+const FW = { file: null, phase: null, pct: 0, at: 0, phaseAt: 0, result: null, urlDraft: null, confirm: null, timer: 0 };
+let fwFileEl = null;   // hidden <input type=file> outside #main: a re-render must not drop the chosen file
+const mb = (n) => (n < 1048576 ? `${Math.ceil(n / 1024)} KB` : `${new Intl.NumberFormat(LANG, { maximumFractionDigits: 2 }).format(n / 1048576)} MB`);
+const fwText = (r) => (typeof tr[r.key] === 'function' ? tr[r.key](r.arg) : tr[r.key]);
+const FW_URL_RE = /^https?:\/\/\S+$/i;
+const fwUrlClean = (v) => String(v || '').trim().replace(/\.(bin|md5)$/i, '');   // the device adds .bin / .md5
+function fwUrlHint(v) {
+  const u = fwUrlClean(v);
+  if (!u) return { cls: '', text: tr.fwUrlEmpty };
+  if (!FW_URL_RE.test(u)) return { cls: 'bad', text: tr.fwUrlBad };
+  if (u.length > 255) return { cls: 'bad', text: tr.fwUrlLong };
+  const tail = u.slice(u.lastIndexOf('/') + 1) || u;
+  return { cls: 'good', text: tr.fwUrlFiles(`${tail}.bin`, `${tail}.md5`) };
+}
+const fwUrlOk = (v) => fwUrlHint(v).cls === 'good';
+// The first bytes tell the app image (0xE9) from the "Factory format": bootloader + partition table, whose
+// entries at 0x8000 and 0x8020 start with AA 50 (on the ESP32 the file starts with 0xFF before the bootloader).
+async function fwPick(file) {
+  let problem = '';
+  try {
+    if (!file.size) problem = 'fwEmpty';
+    else {
+      const b = new Uint8Array(await file.slice(0, 0x8022).arrayBuffer());
+      const pt = (o) => b[o] === 0xAA && b[o + 1] === 0x50;
+      problem = pt(0x8000) && pt(0x8020) ? 'fwFactory' : b[0] !== 0xE9 ? 'fwNotImage' : '';
+    }
+  } catch (e) { problem = ''; }   // not readable here: the device checks the image itself
+  FW.file = { f: file, name: file.name, size: file.size, problem };
+  FW.result = null;
+  schedule();
+}
+function fwPhase(phase) {
+  FW.phase = phase; FW.phaseAt = Date.now();
+  clearTimeout(FW.timer);
+  FW.timer = setTimeout(() => { if (FW.phase) fwEnd(false, 'fwNoAnswer'); }, 5 * 60000);
+  schedule();
+}
+function fwEnd(ok, key, arg) {
+  clearTimeout(FW.timer);
+  FW.phase = null; FW.pct = 0;
+  FW.result = { ok, key, arg };
+  toast(fwText(FW.result));
+  schedule();
+}
+function fwUpload() {
+  const file = FW.file && FW.file.f;
+  if (!file || FW.phase) return;
+  Object.assign(FW, { pct: 0, at: Date.now(), result: null });
+  fwPhase('upload');
+  const x = new XMLHttpRequest();
+  x.open('POST', '/update');
+  x.upload.onprogress = (e) => { if (e.lengthComputable && e.total) { FW.pct = Math.min(100, Math.round((e.loaded * 100) / e.total)); schedule(); } };
+  x.onload = () => {
+    const t = x.responseText || '';
+    if (x.status === 200 && /Successful/i.test(t)) { FW.file = null; FW.pct = 100; fwPhase('reboot'); return; }
+    fwEnd(false, /in progress/i.test(t) ? 'fwBusy' : x.status === 200 ? 'fwRejected' : 'fwFailed', `HTTP ${x.status}`);
+  };
+  // All bytes sent but no answer (the restart can cut it off): the next ping decides.
+  x.onerror = () => { if (FW.phase !== 'upload') return; if (FW.pct >= 100) fwPhase('reboot'); else fwEnd(false, 'fwBroken'); };
+  x.onabort = x.onerror;
+  const fd = new FormData();
+  fd.append('update', file, file.name);
+  x.send(fd);
+}
+function fwFlashUrl(url) {
+  if (FW.phase) return;
+  Object.assign(FW, { pct: 0, at: Date.now(), result: null });
+  fwPhase('url');
+  (async () => {
+    if (url !== st(N.fwUrl)) { await post(N.fwUrl, 'set', { value: url }); await sleep(300); }
+    await press(N.bFwUpdate);
+  })().catch((e) => { if (FW.phase === 'url') fwEnd(false, 'fwFailed', e.message); });
+}
+function fwPing(up) {
+  if (FW.phase !== 'url' && FW.phase !== 'reboot') return;
+  if (up <= (Date.now() - FW.at) / 1000 + 1) fwEnd(true, 'fwDone');
+  else if (Date.now() - FW.phaseAt > 8000) fwEnd(false, 'fwNoRestart');
+}
+// Log lines of http_request while the device loads the firmware: progress, errors.
+function fwLog(line) {
+  const m = /\[([EWID])\]\[(http_request[^\]:]*)[^\]]*\]:?\s*(.*)$/.exec(line);
+  if (!m) return;
+  const p = /^Progress: ([\d.]+)%/.exec(m[3]);
+  if (p) { FW.pct = Math.min(100, Math.round(+p[1])); schedule(); }
+  else if (m[1] === 'E' || (m[1] === 'W' && m[2] === 'http_request.ota')) fwEnd(false, 'fwFailed', m[3].trim());
+}
+function renderFirmwareCard() {
+  const busy = !!FW.phase;
+  const f = FW.file;
+  const url = FW.urlDraft != null ? FW.urlDraft : st(N.fwUrl);
+  const h = fwUrlHint(url);
+  const status = FW.phase === 'upload' ? tr.fwUploading(FW.pct)
+    : FW.phase === 'reboot' || (FW.phase === 'url' && FW.pct >= 100) ? tr.fwRebooting
+      : FW.phase === 'url' ? tr.fwDownloading(FW.pct) : '';
+  const bar = FW.phase === 'upload' || (FW.phase === 'url' && FW.pct < 100);
+  return `<section class="card" data-card="firmware" aria-label="${tr.firmware}">
+    <div class="card-head"><h2>${tr.firmware}</h2><span class="tag">ESP</span></div>
+    ${F.fwUpload() ? `<div class="field"><span class="label">${tr.fwFile}</span>
+      <div class="row"><button class="btn sm" data-a="fwPick" ${busy ? 'disabled' : ''}>${ico('upload', 18)} ${tr.fwChoose}</button>
+        <span class="counter grow" style="overflow-wrap:anywhere">${f ? `${esc(f.name)} · ${mb(f.size)}` : tr.fwNoFile}</span></div>
+      ${f && f.problem ? `<span class="counter bad">${tr[f.problem]}</span>` : ''}</div>
+    <button class="btn primary" data-a="fwInstall" ${!f || f.problem || busy ? 'disabled' : ''}>${tr.fwInstall}</button>
+    <p class="hint">${tr.fwFileHint}</p>` : ''}
+    ${F.fwUrl() ? `<div class="field"><label for="fw-url">${tr.fwUrl}</label><input id="fw-url" class="input mono" type="url" value="${esc(url)}" placeholder="https://…" maxlength="259" autocomplete="off" spellcheck="false" ${busy ? 'disabled' : ''}>
+      <span class="counter ${h.cls}" id="fw-url-state">${esc(h.text)}</span></div>
+    <button class="btn" data-a="fwUrlFlash" ${!fwUrlOk(url) || busy ? 'disabled' : ''}>${tr.fwFromUrl}</button>` : ''}
+    ${busy ? `${bar ? `<div class="fp-progress"><i style="width:${Math.max(3, FW.pct)}%"></i></div>` : ''}<p class="hint" role="status">${status}</p>` : ''}
+    ${!busy && FW.result ? `<div class="note ${FW.result.ok ? 'ok' : 'danger'}">${ico(FW.result.ok ? 'shield' : 'warn', 20)}<p>${esc(fwText(FW.result))}</p></div>` : ''}
+  </section>`;
+}
+
+/* ---------- User sheet ---------- */
+function nameState(name) {
+  const b = bytes(name.trim());
+  if (!name.trim()) return { ok: false, msg: tr.nameEmpty, b };
+  if (b > 20) return { ok: false, msg: tr.nameLong, b };
+  return { ok: true, msg: '', b };
+}
+function openUser(slot) {
+  const u = users().find((x) => x.slot === slot);
+  if (!u) return;
+  const p = PROGRAMS[slot];
+  // The editor writes a whole week, so it starts only from the lock's current week: a read that
+  // arrives while the sheet is open, or the week this page just saved (its read-back is pending).
+  const justSaved = savingNow() && savePending.slot === slot && p && p.week;
+  S.sheet = { slot, orig: u, name: u.name, rights: u.rights, confirmRemove: false,
+    days: p && p.week ? copyWeek(p.week) : emptyWeek(), daysDirty: false, known: !!justSaved, sel: [0, 1, 2, 3, 4],
+    tmpl: [[8 * 60, 17 * 60]], tmplTouched: false, err: '', confirmEmpty: false };
+  S.sheet.tmpl = defaultTmpl(S.sheet.days);
+  if (u.rights === 'TIMED' && !justSaved && F.access()) enqueueRead(slot);
+  renderSheet();
+}
+function accessEditor(sh) {
+  const tooMany = sh.days.some((ps) => ps.length > 3);
+  const p = PROGRAMS[sh.slot];
+  const busy = reading(sh.slot); const noAdmin = adminKnownNo();
+  const D = tr.days;
+  // Same structure in every state: a read changes only the status words, the values and whether the
+  // editor is enabled - nothing jumps. Editing starts only from the lock's week ("Save" replaces
+  // all days).
+  const status = noAdmin ? tr.stNoAdmin
+    : busy ? tr.stReading
+    : !sh.known ? tr.stNotRead
+    : p && p.unconfirmed ? tr.stSent
+    : tr.stRead;
+  return `<div class="access" id="access">
+      <div class="card-head"><span class="label">${tr.accessTimes}</span>
+        <button class="btn sm" data-a="readProgram" ${busy || noAdmin ? 'disabled' : ''}>${ico('refresh', 16)} ${tr.read}</button></div>
+      <p class="hint access-state">${status}</p>
+      ${p && p.truncated ? `<p class="err">${tr.tooManyBlocked}</p>` : ''}
+      ${weekGrid(sh.days)}
+      <fieldset class="access-edit" ${sh.known ? '' : 'disabled'}>
+      ${tooMany ? `<p class="err">${tr.fourPeriods}</p>` : ''}
+      ${!tooMany && dayErrors(sh.days) ? `<p class="err">${esc(tr.setDayAgain(dayErrors(sh.days)))}</p>` : ''}
+      <span class="label">${tr.editDays}</span>
+      <div class="days">${D.map((d, i) => `<button data-a="day" data-i="${i}" aria-pressed="${sh.sel.includes(i)}">${d}</button>`).join('')}</div>
+      <div class="quick"><button data-a="quick" data-v="wd">${D[0]}–${D[4]}</button><button data-a="quick" data-v="we">${D[5]}+${D[6]}</button><button data-a="quick" data-v="all">${tr.daily}</button></div>
+      <span class="label">${tr.periods}</span>
+      ${sh.tmpl.map((q, k) => `<div class="period">
+        <input class="input mono" type="time" step="300" value="${fmt(q[0])}" data-k="${k}" data-f="0" aria-label="${tr.periodFrom(k + 1)}">
+        <span class="hint">${tr.to}</span>
+        <input class="input mono" type="time" step="300" value="${fmt(q[1] % 1440)}" data-k="${k}" data-f="1" aria-label="${tr.periodUntil(k + 1)}">
+        <button class="icon-btn" data-a="delPeriod" data-k="${k}" aria-label="${tr.periodDelete(k + 1)}">${ico('trash', 18)}</button></div>`).join('')}
+      ${sh.tmpl.length < 3 ? `<button class="btn ghost sm" data-a="addPeriod">${ico('plus', 16)} ${tr.period}</button>` : ''}
+      ${sh.err ? `<p class="err">${esc(sh.err)}</p>` : ''}
+      <button class="btn" data-a="apply" ${sh.sel.length ? '' : 'disabled'}>${sh.sel.length ? tr.applyTo(dayLabel(sh.sel)) : tr.chooseDays}</button>
+      <p class="hint">${tr.applyHint}</p>
+      </fieldset>
+    </div>`;
+}
+// First day whose periods the component would reject (e.g. stored by another tool), as a message.
+function dayErrors(days) {
+  for (let i = 0; i < 7; i++) {
+    if (!days[i].length) continue;
+    const r = validPeriods(days[i]);
+    if (r.err) return `${tr.days[i]}: ${r.err}`;
+  }
+  return '';
+}
+const programBlocked = (sh) => !sh.known || sh.days.some((ps) => ps.length > 3) || !!dayErrors(sh.days) ||
+  !!(PROGRAMS[sh.slot] && PROGRAMS[sh.slot].truncated);
+function sheetHtml(sh) {
+  const own = sh.slot === ownSlot();
+  const ns = nameState(sh.name);
+  const saving = !!SAVES[`user${sh.slot}`];
+  return `<div class="sheet-head"><div><h3 id="sh-t">${esc(sh.orig.name || tr.noName)}</h3><span class="hint">${tr.slot(sh.slot)}${own ? ` · ${tr.thisDevice}` : ''}</span></div>
+        <button class="icon-btn" data-a="close" aria-label="${tr.close}">${ico('x', 18)}</button></div>
+      <fieldset class="sheet-form" ${saving ? 'disabled' : ''}>
+      <div class="field"><label for="sh-name">${tr.name}</label><input id="sh-name" class="input" value="${esc(sh.name)}" autocomplete="off">
+        <span class="counter ${ns.ok ? '' : 'bad'}" id="sh-count">${ns.ok ? tr.bytes(ns.b) : esc(ns.msg)}</span></div>
+      <div class="field"><span class="label">${tr.rightsLabel}</span>
+        <div class="seg" role="group" aria-label="${tr.rightsLabel}">${Object.keys(RIGHTS).map((k) => `<button data-a="rights" data-v="${k}" aria-pressed="${sh.rights === k}" ${own ? 'disabled' : ''}>${tr.rights[k].label}</button>`).join('')}</div>
+        <p class="hint">${tr.rights[sh.rights].desc}</p></div>
+      ${own ? `<div class="note info">${ico('shield', 20)}<p>${tr.ownNote}</p></div>` : ''}
+      ${sh.rights === 'TIMED' && F.access() ? accessEditor(sh) : ''}
+      ${sh.confirmEmpty ? `<div class="note danger">${ico('warn', 20)}<p>${tr.noAccessConfirm(esc(sh.orig.name || tr.thisUser))}</p></div>` : ''}
+      </fieldset>
+      ${saveButton(`user${sh.slot}`, 'btn primary', `data-a="saveUser" id="sh-save" ${ns.ok && !(sh.rights === 'TIMED' && sh.daysDirty && programBlocked(sh)) ? '' : 'disabled'}`, sh.confirmEmpty ? tr.saveAnyway : tr.save)}
+      ${own || saving ? '' : sh.confirmRemove
+        ? `<div class="note danger">${ico('warn', 20)}<p>${tr.removeWarn}</p></div>
+           <div class="row"><button class="btn grow" data-a="cancelRemove">${tr.cancel}</button><button class="btn danger solid grow" data-a="remove">${tr.removeForever}</button></div>`
+        : `<button class="btn danger" data-a="remove">${ico('trash', 18)} ${tr.removeUser}</button>`}`;
+}
+// Updates of an open sheet (read results, edits) replace only its content: the overlay and the sheet
+// stay, so the slide-in animation does not replay and the scroll position is kept (no flicker).
+function renderSheet() {
+  const box = document.getElementById('sheet');
+  const sh = S.sheet;
+  if (!sh) { box.innerHTML = ''; delete box.dataset.slot; return; }
+  const el = box.querySelector('.sheet');
+  if (el && box.dataset.slot === String(sh.slot)) {
+    const top = el.scrollTop;
+    el.innerHTML = sheetHtml(sh);
+    el.scrollTop = top;
+    return;
+  }
+  box.dataset.slot = String(sh.slot);
+  box.innerHTML = `<div class="overlay" data-a="closeBg">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sh-t">${sheetHtml(sh)}</div></div>`;
+}
+
+/* ---------- Pairing ---------- */
+// Only the card goes to the ESP: the component pairs with the card's MAC and on_pair_success stores
+// MAC, user id and user key once the lock confirms.
+function startPairing(card) {
+  if (S.wizard && S.wizard.step === 'pair') {
+    Object.assign(S.wizard, { pairingSince: Date.now(), lateShown: false, started: false, found: false, refused: false,
+      cardMac: (parseCard(card) || {}).mac || '' });
+    wizardChanged();
+  }
+  run(tr.pairStartedToast, async () => {
+    await post(N.card, 'set', { value: card });
+    await sleep(300); await press(N.bPair);
+  });
+}
+// Confirm dialogs: reset the connection; the card belongs to another lock than the stored MAC.
+function renderDialog() {
+  const box = document.getElementById('dialog');
+  if (FW.confirm) {   // install firmware (file or URL)
+    const c = FW.confirm;
+    box.innerHTML = `<div class="overlay" data-a="fwCancelBg">
+    <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="fd-t">
+      <div class="sheet-head"><h3 id="fd-t">${tr.fwConfirmTitle}</h3>
+        <button class="icon-btn" data-a="fwCancel" aria-label="${tr.cancel}">${ico('x', 18)}</button></div>
+      <p>${c.kind === 'file' ? tr.fwConfirmFile(esc(c.name)) : tr.fwConfirmUrl(esc(c.name))}</p>
+      <div class="note warn">${ico('warn', 20)}<p>${tr.fwConfirmWarn}</p></div>
+      <div class="row"><button class="btn grow" data-a="fwCancel" id="fd-cancel">${tr.cancel}</button><button class="btn primary grow" data-a="fwConfirm">${tr.fwInstall}</button></div>
+    </div></div>`;
+    document.getElementById('fd-cancel').focus();
+    return;
+  }
+  if (S.resetConfirm) {
+    box.innerHTML = `<div class="overlay" data-a="resetCancelBg">
+    <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="rd-t">
+      <div class="sheet-head"><h3 id="rd-t">${tr.resetTitle}</h3>
+        <button class="icon-btn" data-a="resetCancel" aria-label="${tr.cancel}">${ico('x', 18)}</button></div>
+      <p>${tr.resetText}</p>
+      <div class="note warn">${ico('warn', 20)}<p>${tr.resetWarn}</p></div>
+      <div class="row"><button class="btn grow" data-a="resetCancel" id="rd-cancel">${tr.cancel}</button><button class="btn danger solid grow" data-a="resetConfirm">${tr.reset}</button></div>
+    </div></div>`;
+    document.getElementById('rd-cancel').focus();
+    return;
+  }
+  const d = S.pairConfirm;
+  if (!d) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="overlay" data-a="pairCancelBg">
+    <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="pd-t">
+      <div class="sheet-head"><h3 id="pd-t">${tr.pairOtherTitle}</h3>
+        <button class="icon-btn" data-a="pairCancel" aria-label="${tr.cancel}">${ico('x', 18)}</button></div>
+      <p>${tr.pairOtherText(esc(d.cardMac), esc(d.stored))}</p>
+      <div class="note warn">${ico('warn', 20)}<p>${tr.pairOtherWarn}</p></div>
+      <div class="row"><button class="btn grow" data-a="pairCancel" id="pd-cancel">${tr.cancel}</button><button class="btn primary grow" data-a="pairConfirm">${tr.pair}</button></div>
+    </div></div>`;
+  document.getElementById('pd-cancel').focus();   // keyboard: Enter/Space cancels, Escape closes
+}
+
+/* ---------- Setup wizard ----------
+   Opens by itself when the page starts without user key or user id (after the state listing): pair with
+   the key card, then the mounting values, then the door sensor - the last two only when the YAML has
+   them. "Later" hides it until the next reload. */
+const WIZ_ORDER = ['pair', 'mount', 'door'];
+const wizSteps = () => WIZ_ORDER.filter((s) => (s === 'pair' ? true : s === 'mount' ? F.mount() : known(N.shellyMac)));
+const wizNext = (cur) => { const l = wizSteps(); return l[l.indexOf(cur) + 1] || null; };
+const WIZ_PAIR_MS = 90000;
+const needsPairing = () => F.pairing() && known(N.userKey) && known(N.userId) && (!st(N.userKey).trim() || num(N.userId) === null);
+function maybeStartWizard() {
+  if (S.wizard || S.wizardDismissed || !meta.online) return;
+  if (meta.listingUntil && Date.now() < meta.listingUntil) return;
+  if (needsPairing()) { S.wizard = { step: 'pair', pairingSince: 0 }; renderWizard(); }
+}
+function onWizardState() {
+  const w = S.wizard;
+  if (!w) { maybeStartWizard(); return; }
+  if (w.step === 'pair' && w.pairingSince && !needsPairing()) {   // on_pair_success stored key and id
+    const next = wizNext('pair');
+    if (next) { w.step = next; w.pairingSince = 0; } else { S.wizard = null; S.wizardDismissed = true; }
+    toast(tr.paired);
+  }
+  wizardChanged();
+}
+// Re-render the wizard, but not while one of its inputs is being edited (on blur instead).
+function wizardChanged() {
+  const a = document.activeElement;
+  if (S.wizard && a && a.tagName === 'INPUT' && a.closest('#wizard')) { S.wizard.needsRender = true; return; }
+  renderWizard();
+}
+function wizardBody(w) {
+  if (w.step === 'pair') {
+    const card = st(N.card);
+    const elapsed = w.pairingSince ? Date.now() - w.pairingSince : 0;
+    const waiting = w.pairingSince && elapsed < WIZ_PAIR_MS && !w.refused;
+    const late = w.pairingSince && elapsed >= WIZ_PAIR_MS;
+    const ble = st(N.bleState);
+    const found = w.found || ['DISCOVERED', 'READY_TO_CONNECT', 'CONNECTING', 'CONNECTED', 'ESTABLISHED'].includes(ble);
+    const connected = BLE_CONNECTED.includes(ble);
+    const notFound = waiting && !found && elapsed > 20000;
+    const stepCls = (done, active) => (done ? 'done' : active ? 'active' : '');
+    const progress = !w.pairingSince ? '' : `<ol class="pair-steps" aria-live="polite">
+        <li class="${stepCls(true, false)}">${tr.pStarted(w.cardMac ? esc(w.cardMac) : '')}</li>
+        <li class="${stepCls(found, !found)}">${found ? tr.pFound : tr.pSearching}</li>
+        <li class="${stepCls(connected, found && !connected)}">${connected ? tr.pConnected : tr.pConnect}</li>
+        <li class="${stepCls(false, connected && waiting)}">${tr.pConfirm}</li>
+      </ol>
+      ${waiting ? `<div class="pair-bar"><span class="save-bar" style="animation-duration:${WIZ_PAIR_MS}ms;animation-delay:-${elapsed}ms"></span></div>
+        <p class="hint">${tr.pElapsed(Math.round(elapsed / 1000), WIZ_PAIR_MS / 1000)}</p>` : ''}
+      ${notFound ? `<div class="note warn">${ico('warn', 20)}<p>${tr.pNotFound}</p></div>` : ''}
+      ${w.refused ? `<div class="note warn">${ico('warn', 20)}<p>${tr.pRefused}</p></div>` : ''}`;
+    return `<p class="hint">${tr.notPaired}</p>
+      <ol class="steps"><li>${tr.wiz1}</li><li>${tr.wiz2}</li><li>${tr.wiz3}</li></ol>
+      <div class="field"><label for="w-card">${tr.cardKey}</label><input id="w-card" class="input mono" data-ent="card" value="${esc(card)}" placeholder="M001A22…K…" autocomplete="off" spellcheck="false">
+        <span class="counter ${cardClass(card)}" id="w-card-state">${esc(cardHint(card, st(N.mac)))}</span></div>
+      ${progress}
+      ${late ? `<div class="note warn">${ico('warn', 20)}<p>${tr.pNoConfirm}</p></div>` : ''}
+      <button class="btn primary" data-a="pair" data-src="w-card" ${waiting && !notFound ? 'disabled' : ''}>${waiting && !notFound ? tr.pairing : w.pairingSince ? tr.tryAgain : tr.pair}</button>`;
+  }
+  if (w.step === 'mount') {
+    const next = wizNext('mount');
+    const go = next ? `data-a="wizardNext" data-v="${next}"` : 'data-a="wizardDone"';
+    return `<p class="hint">${tr.mountIntro}</p>
+      ${mountFields(mount())}
+      <div class="note warn">${ico('warn', 20)}<p>${tr.mountWarn}</p></div>
+      ${saveButton('mount', 'btn', 'data-a="saveMount"', tr.saveToLock)}
+      <div class="row"><button class="btn grow" ${go}>${tr.skip}</button><button class="btn primary grow" ${go}>${next ? tr.next : tr.done}</button></div>`;
+  }
+  const smac = S.smacDraft != null ? S.smacDraft : st(N.shellyMac);
+  return `<p class="hint">${tr.doorIntro}</p>
+      <div class="field"><label for="w-smac">${tr.doorMacWiz}</label><input id="w-smac" class="input mono" data-ent="shellyMac" value="${esc(smac)}" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" spellcheck="false">
+        <span class="counter ${macClass(smac)}" id="w-smac-state">${esc(macHint(smac))}</span></div>
+      ${doorKv()}
+      <button class="btn primary" data-a="wizardDone">${tr.done}</button>`;
+}
+function renderWizard() {
+  const box = document.getElementById('wizard');
+  const w = S.wizard;
+  if (!w) { box.innerHTML = ''; return; }
+  const steps = wizSteps();
+  const html = `<div class="sheet-head"><div><h3 id="wz-t">${tr.setup}</h3><span class="hint">${tr.stepOf(steps.indexOf(w.step) + 1, steps.length, tr.wizSteps[w.step])}</span></div>
+      <button class="btn sm" data-a="wizardClose">${tr.laterBtn}</button></div>
+    ${wizardBody(w)}`;
+  const el = box.querySelector('.sheet');
+  if (el) { const top = el.scrollTop; el.innerHTML = html; el.scrollTop = top; return; }   // in place: no replayed animation
+  box.innerHTML = `<div class="overlay"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="wz-t">${html}</div></div>`;
+}
+// Pairing timeout of the wizard: show the hint when no confirmation came.
+setInterval(() => { if (S.wizard && S.wizard.step === 'pair' && S.wizard.pairingSince) wizardChanged(); }, 1000);
+// Pairing progress from the ESP log stream (all levels arrive): pairing start, lock seen by the scanner, refusal.
+function wizardLog(line) {
+  const w = S.wizard;
+  if (!w || w.step !== 'pair' || !w.pairingSince) return;
+  let x;
+  if (/\[eqiva_key_ble[^\]]*\]:?\s*Pairing with lock/.test(line)) w.started = true;
+  else if ((x = /Found Eqiva device \(MAC: ([0-9A-Fa-f:]{17})\)/.exec(line)) && normMac(x[1]) === w.cardMac) w.found = true;
+  else if (/Lock answered NOT OK without session/.test(line)) w.refused = true;
+  else return;
+  wizardChanged();
+}
+
+/* ---------- Render ---------- */
+let appEl;
+function render() {
+  appEl.dataset.state = lockStatus();
+  appEl.dataset.mode = S.mode;
+  const tab = currentTab();
+  document.getElementById('top').innerHTML = renderTop();
+  const nav = document.getElementById('nav');
+  nav.innerHTML = renderNav(); nav.setAttribute('aria-label', tr.navLabel);
+  document.getElementById('main').innerHTML =
+    tab === 'benutzer' ? renderBenutzer() : tab === 'zeitplan' ? renderZeitplan() : tab === 'einstellungen' ? renderEinstellungen() : renderSchloss();
+  mountScene();
+  if (S.wizard) wizardChanged();   // save progress, door state, mounting values
+}
+// Batched re-render; while an input in the page has focus the render waits for blur.
+let queued = false; let waiting = false;
+const editing = () => { const a = document.activeElement; return !!(a && a.tagName === 'INPUT' && a.closest('#main')); };
+function schedule() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => { queued = false; if (editing()) { waiting = true; return; } render(); });
+}
+function tick() {
+  const t = new Date(); const c = document.getElementById('clock');
+  if (c) c.textContent = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+  document.querySelectorAll('[data-ago]').forEach((el) => { el.textContent = ago(+el.dataset.ago); });
+}
+
+/* ---------- Events from the ESP ---------- */
+let lastLogToast = 0;
+// [W]/[E] lines of eqiva_key_ble come from the ESP, not from the lock: known ones get a short text,
+// Bluetooth transport warnings one summary per minute, background log reads none.
+const TRANSPORT = Symbol('transport');
+const LOG_TOASTS = [
+  [/refused: this ESP is not an admin/, () => tr.tNotAdmin],
+  [/Lock answered NOT OK/, () => tr.tRefused],
+  [/Pending (open|unlock) dropped: lock not reachable/, (x) => tr.tDropped(x[1] === 'open')],
+  [/writes not sent within/, () => tr.tNotSent],
+  [/Log read dropped/, () => null],
+  [/Write timeout|No fragment ack|Incomplete frame|Unexpected fragment|Write failed|Nonce timeout|No nonce answer/, () => TRANSPORT],
+];
+let lastTransportToast = 0;
+function onLog(raw) {
+  const line = String(raw).replace(/\x1b\[[0-9;]*m/g, '');
+  wizardLog(line);
+  if (FW.phase === 'url') fwLog(line);
+  const m = /\[(E|W)\]\[eqiva_key_ble[^\]]*\]:?\s*(.*)$/.exec(line);
+  if (!m) return;
+  const text = m[2].trim();
+  let msg = tr.espReports(text);
+  for (const [re, f] of LOG_TOASTS) { const x = re.exec(text); if (x) { msg = f(x); break; } }
+  const now = Date.now();
+  if (msg === null || now - lastLogToast < 4000) return;
+  if (msg === TRANSPORT) {
+    if (now - lastTransportToast < 60000) return;
+    lastTransportToast = now;
+    msg = tr.transport;
+  }
+  lastLogToast = now;
+  toast(msg);
+}
+/* The ESP sends "retry: 30000" with every connect, so the browser would wait 30 s after a drop
+   (tab in the background, phone locked). The page reconnects itself instead: right away when it
+   becomes visible again, otherwise after 1, 2, 4 … max 10 s. While hidden the stream is closed,
+   which also frees one of the ESP's few web server sockets. */
+let es = null; let retryTimer = 0; let retryDelay = 1000;
+function closeEvents() {
+  clearTimeout(retryTimer);
+  if (es) { es.close(); es = null; }
+}
+function connectEvents() {
+  closeEvents();
+  if (document.visibilityState === 'hidden') return;
+  meta.connectingSince = Date.now();
+  setTimeout(schedule, RECONNECT_QUIET_MS + 100);  // show the banner if it takes longer
+  const src = new EventSource('/events');
+  es = src;
+  src.addEventListener('open', () => {
+    if (es !== src) return;
+    retryDelay = 1000; meta.online = true; meta.everOnline = true; meta.connectingSince = 0;
+    // ESPHome first lists all states to the new client and drops live updates until that is done:
+    // program reads start 2 s later; a read cut off by the reconnect, and the read-back of a running
+    // save, are asked again.
+    meta.listingUntil = Date.now() + 2000;
+    if (readQ.current !== null) { readQ.list.unshift(readQ.current); readQ.current = null; clearTimeout(readQ.timer); }
+    if (savePending) enqueueRead(savePending.slot);
+    setTimeout(pumpReads, 2100);
+    // An output cut off by the reconnect is asked again from the cache (no Bluetooth).
+    const logCut = LOG.reading && !(LOG.fresh && LOG.pages.length === 0);   // a fresh read publishes only at its end
+    if (logCut) { LOG.reading = false; clearTimeout(LOG.timer); }
+    if (logCut) setTimeout(() => readLog(false), 2100);   // only an output that was asked for
+    setTimeout(() => { meta.listed = true; schedule(); }, 2100);   // optional parts missing in the YAML are hidden from now on
+    setTimeout(maybeStartWizard, 2100);   // after the state listing: no user key / id -> setup wizard
+    schedule();
+  });
+  src.addEventListener('ping', (ev) => {
+    if (es !== src) return;
+    meta.online = true; meta.everOnline = true; meta.connectingSince = 0;
+    try {
+      const d = JSON.parse(ev.data);
+      if (d && d.title) { meta.title = d.title; document.title = displayName(); }
+      if (d && typeof d.ota === 'boolean') meta.ota = d.ota;   // only in the first ping of a connection
+      if (d && typeof d.uptime === 'number') { meta.uptimeRef = { up: d.uptime, at: Date.now() }; fwPing(d.uptime); }
+    } catch (e) { /* keep-alive ping without JSON */ }
+    schedule();
+  });
+  src.addEventListener('state', (ev) => {
+    let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
+    if (!d || !d.id) return;
+    E[d.id] = Object.assign(E[d.id] || {}, d, { at: Date.now() });
+    if (d.id === N.uptime && num(N.uptime) !== null) meta.uptimeRef = { up: num(N.uptime), at: Date.now() };
+    if (d.id === N.lockState || d.id === N.dir || d.id === N.pos || d.id === N.turns) onLockChange();
+    if (d.id === N.program && S.draft && !S.draftDirty) S.draft = null;
+    // The state listing at every (re)connect carries name/domain; live updates carry only id/value/state.
+    if (d.id === N.userProgram) onUserProgram('name' in d || 'domain' in d);
+    if (d.id === N.users && S.tab === 'zeitplan') readTimedPrograms(false);
+    if (d.id === N.lockLog) onLockLog('name' in d || 'domain' in d);
+    if (d.id === N.lastLogEntry) onLastLogEntry('name' in d || 'domain' in d);
+    if (d.id === N.fpEvent) onFingerEvent('name' in d || 'domain' in d);
+    if (d.id === N.fpNames && FP.sheet && !(document.activeElement && document.activeElement.id === 'fs-name')) renderFingerSheet();
+    checkSaves();
+    if (S.wizard || ((d.id === N.userKey || d.id === N.userId) && !('name' in d || 'domain' in d))) onWizardState();
+    if (d.id === N.shellyMac) S.smacDraft = null;   // a new value from the device replaces an unsaved entry
+    if (d.id === N.fwUrl) FW.urlDraft = null;
+    if (d.id === N.door && !('name' in d || 'domain' in d)) S.doorUnknown = false;   // a live report of the (new) sensor
+    schedule();
+  });
+  src.addEventListener('log', (ev) => onLog(ev.data));
+  src.onerror = () => {
+    if (es !== src) return;
+    meta.online = false; meta.connectingSince = 0;
+    closeEvents();
+    if (document.visibilityState !== 'hidden') {
+      retryTimer = setTimeout(connectEvents, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 10000);
+    }
+    schedule();
+  };
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {   // no stream while hidden; pages of a running output are lost
+    closeEvents(); meta.online = false;
+    if (LOG.reading) { LOG.reading = false; clearTimeout(LOG.timer); }
+    return;
+  }
+  retryDelay = 1000; meta.online = false;
+  connectEvents(); schedule();
+});
+window.addEventListener('pageshow', (ev) => { if (ev.persisted) { retryDelay = 1000; connectEvents(); } });  // back/forward cache
+window.addEventListener('online', () => { if (!meta.online) { retryDelay = 1000; connectEvents(); } });
+
+/* ---------- User input ---------- */
+function bindEvents() {
+  appEl.addEventListener('click', (ev) => {
+    const el = ev.target.closest('[data-a]');
+    if (!el || el.disabled || el.matches(':disabled')) return;   // also controls disabled through a fieldset
+    const a = el.dataset.a; const v = el.dataset.v; const sh = S.sheet;
+    if ((a === 'closeBg' || a === 'pairCancelBg' || a === 'resetCancelBg' || a === 'fpCloseBg' || a === 'fwCancelBg') && ev.target !== el) return;
+    switch (a) {
+      case 'tab': if (location.hash !== `#${v}`) location.hash = v; else { S.tab = v; render(); } return;
+      case 'mode': S.mode = v; try { localStorage.setItem('eqiva-ui-mode', v); } catch (e) { /* no storage */ } render(); return;
+      case 'lang': setLang(v); return;
+      case 'refresh': run(tr.reqStatus, () => press(N.bStatus)); return;
+      case 'cmd': {
+        if (v === 'open' && !S.confirmOpen) { S.confirmOpen = true; clearTimeout(T.open); T.open = setTimeout(() => { S.confirmOpen = false; schedule(); }, 4000); render(); return; }
+        S.confirmOpen = false; clearTimeout(T.open);
+        const target = { lock: 'LOCKED', unlock: 'UNLOCKED', open: 'OPENED' }[v];
+        S.pending = { target, at: Date.now() };
+        render();
+        run(tr.sent[v], () => post(N.lock, v));
+        return;
+      }
+      case 'refreshUsers': run(tr.readingUsers, () => press(N.bUsers)); return;
+      case 'editUser': openUser(+el.dataset.slot); return;
+      case 'close': case 'closeBg': S.sheet = null; renderSheet(); return;
+      case 'rights':
+        sh.rights = v;
+        if (v === 'TIMED' && !sh.known && F.access()) enqueueRead(sh.slot);   // the editor needs this user's current week
+        renderSheet(); return;
+      case 'readProgram': enqueueRead(sh.slot); renderSheet(); return;
+      case 'saveUser': {
+        const name = sh.name.trim(); const slot = sh.slot;
+        const newName = name !== sh.orig.name ? name : null;
+        const newRights = sh.rights !== sh.orig.rights ? sh.rights : null;
+        const cached = PROGRAMS[slot] && PROGRAMS[slot].week ? programText(PROGRAMS[slot].week) : null;
+        const text = programText(sh.days);
+        const newProgram = sh.rights === 'TIMED' && sh.daysDirty && text !== cached ? text : null;
+        if (newProgram === 'none' && !sh.confirmEmpty) { sh.confirmEmpty = true; renderSheet(); return; }
+        if (newName === null && newRights === null && newProgram === null) { S.sheet = null; renderSheet(); toast(tr.nothingChanged); return; }
+        const key = `user${slot}`; if (SAVES[key]) return;
+        sh.confirmEmpty = false;
+        let prevEntry;
+        if (newProgram !== null) {
+          // skip: a read of this slot is already under way; its answer predates the save (see onUserProgram)
+          savePending = { slot, until: Date.now() + 15000, skip: readQ.current === slot };
+          prevEntry = PROGRAMS[slot];
+          // Reopening starts from what was sent; "unconfirmed" until the lock's read-back arrives.
+          PROGRAMS[slot] = { week: copyWeek(sh.days), truncated: false, unconfirmed: true };
+          setTimeout(() => { if (PROGRAMS[slot] && PROGRAMS[slot].unconfirmed) enqueueRead(slot); }, 15500);
+        }
+        // Confirmed when the lock's read-backs (user list, program) show what was sent.
+        const entry = () => users().find((x) => x.slot === slot);
+        const parts = [
+          newName !== null && [() => tr.partName, () => !!entry() && entry().name === newName],
+          newRights !== null && [() => tr.partRights, () => !!entry() && entry().rights === newRights],
+          newProgram !== null && [() => tr.partAccess, () => !!(PROGRAMS[slot] && PROGRAMS[slot].week && !PROGRAMS[slot].unconfirmed && programText(PROGRAMS[slot].week) === newProgram)],
+        ].filter(Boolean);
+        watchSave(key, { ms: 30000, ok: () => parts.every(([, ok]) => ok()),
+          fail: () => tr.notConfirmed(parts.filter(([, ok]) => !ok()).map(([w]) => w()).join(', ')),
+          done: (ok) => { if (ok && S.sheet && S.sheet.slot === slot) S.sheet = null; renderSheet(); } });
+        renderSheet();
+        const restore = () => {   // a POST failed: the save may or may not have reached the ESP
+          if (newProgram !== null && PROGRAMS[slot] && PROGRAMS[slot].unconfirmed) {
+            // previous week, marked "last read" so that the Zeitplan tab reads it again
+            if (prevEntry) PROGRAMS[slot] = Object.assign({}, prevEntry, { stale: true, unconfirmed: false }); else delete PROGRAMS[slot];
+            savePending = null;
+          }
+          schedule();
+        };
+        exclusive(async () => {
+          await post(N.adminSlot, 'set', { value: slot });
+          let previous = false;   // one administration action at a time
+          if (newName !== null) { await post(N.adminName, 'set', { value: newName }); await sleep(300); await press(N.bRename); previous = true; }
+          if (newRights !== null) {
+            if (previous) await sleep(2500);
+            await post(N.adminRights, 'set', { option: RIGHTS[newRights].opt }); await sleep(300); await press(N.bRights); previous = true;
+          }
+          if (newProgram !== null) {
+            if (previous) await sleep(2500);
+            await post(N.userProgText, 'set', { value: newProgram }); await sleep(300); await press(N.bUserProgSave);
+          }
+        }).catch((e) => { restore(); failSave(key, e); });
+        return;
+      }
+      case 'remove': {
+        if (!sh.confirmRemove) { sh.confirmRemove = true; renderSheet(); return; }
+        const slot = sh.slot; S.sheet = null; renderSheet();
+        run(tr.clearing(slot), () => exclusive(async () => {
+          await post(N.adminSlot, 'set', { value: slot });
+          await post(N.removeArmed, 'turn_on'); await sleep(300); await press(N.bRemove);
+        }));
+        return;
+      }
+      case 'day': { const i = +el.dataset.i; sh.sel = sh.sel.includes(i) ? sh.sel.filter((x) => x !== i) : [...sh.sel, i].sort(); renderSheet(); return; }
+      case 'quick': sh.sel = v === 'wd' ? [0, 1, 2, 3, 4] : v === 'we' ? [5, 6] : [0, 1, 2, 3, 4, 5, 6]; renderSheet(); return;
+      case 'addPeriod': {
+        const last = sh.tmpl[sh.tmpl.length - 1];
+        const f = last ? Math.min((last[1] % 1440) + 60, 22 * 60) : 8 * 60;
+        sh.tmpl.push([f, Math.min(f + 120, 23 * 60 + 55)]); sh.tmplTouched = true; renderSheet(); return;
+      }
+      case 'delPeriod': sh.tmpl.splice(+el.dataset.k, 1); sh.tmplTouched = true; sh.err = ''; renderSheet(); return;
+      case 'apply': {
+        const r = validPeriods(sh.tmpl);
+        if (r.err) { sh.err = r.err; renderSheet(); return; }
+        sh.err = ''; sh.confirmEmpty = false; sh.daysDirty = true;
+        sh.sel.forEach((i) => { sh.days[i] = r.ps.map((p) => p.slice()); });
+        renderSheet(); return;
+      }
+      case 'readAllPrograms':
+        if (adminKnownNo()) { toast(tr.noAdminRead); return; }
+        readTimedPrograms(true);
+        toast(savingNow() ? tr.saveThenRead : tr.readingAccess);
+        return;
+      case 'cancelRemove': sh.confirmRemove = false; renderSheet(); return;
+      case 'nightToggle': {
+        const on = isOn(N.nightOn);
+        run(tr.nightSwitched(!on), () => post(N.nightOn, on ? 'turn_off' : 'turn_on'));
+        return;
+      }
+      case 'relockMode':   // only chosen here; sent with "Save to lock"
+        if (S.draft) { S.draft.mode = v === relockMode() ? null : v; S.draftDirty = true; schedule(); }
+        return;
+      case 'logAutoToggle': {
+        const on = isOn(N.logAuto);
+        run(tr.logAutoSwitched(!on), () => post(N.logAuto, on ? 'turn_off' : 'turn_on'));
+        return;
+      }
+      case 'logShow': readLog(false); return;
+      case 'logRead': readLog(true); return;
+      case 'logMore': LOG.expanded = !LOG.expanded; schedule(); return;
+      case 'step': { const f = el.dataset.f; S.draft[f] = (S.draft[f] + +el.dataset.d + 1440) % 1440; S.draftDirty = true; render(); return; }
+      case 'refreshProgram': S.draftDirty = false; S.draft = null; run(tr.readingWindow, () => press(N.bProgRefresh)); return;
+      case 'saveProgram': {
+        const d = S.draft; if (!d || SAVES.relock) return;
+        const rm = relockMode(); const sw = windowOf(st(N.program));
+        const wantMode = d.mode || rm;
+        const modeChanged = !!(d.mode && d.mode !== rm);
+        const winChanged = !sw || d.from !== sw[0] || d.until !== sw[1];
+        if (!modeChanged && !winChanged) return;
+        const { from, until } = d;
+        // the component's text: "22:00-24:00" for an end at midnight, "always" for from == until
+        const expected = from === until ? 'always' : `${fmt(from)}-${until === 0 ? '24:00' : fmt(until)}`;
+        const winOk = () => !winChanged || st(N.program) === expected;
+        const modeOk = () => !modeChanged || relockMode() === wantMode;
+        watchSave('relock', { ms: 20000, ok: () => winOk() && modeOk(),
+          fail: () => tr.relockFail([!modeOk() && tr.failMode(relockMode() ? tr.relock[relockMode()].label : '–'),
+            !winOk() && tr.failWindow(st(N.program) || '–')].filter(Boolean)),
+          done: (ok) => { if (ok) { S.draft = null; S.draftDirty = false; } } });
+        (async () => {
+          if (winChanged) {
+            await post(N.relockFrom, 'set', { value: `${fmt(from)}:00` });
+            await post(N.relockUntil, 'set', { value: `${fmt(until)}:00` });
+            await sleep(300); await press(N.bProgSave);
+            if (modeChanged) await waitUntil(winOk, 8000);   // the lock takes one change at a time
+          }
+          if (modeChanged) await post(N.relockMode, 'set', { option: RELOCK[wantMode].opt });
+        })().catch((e) => failSave('relock', e));
+        return;
+      }
+      case 'mount': {
+        const k = el.dataset.k;
+        const opt = k === 'dir' ? DIR_OPT[v] : k === 'pos' ? POS_OPT[v] : v;
+        run('', () => post({ dir: N.dir, pos: N.pos, turns: N.turns }[k], 'set', { option: opt }));
+        return;
+      }
+      case 'saveMount': {
+        if (SAVES.mount) return;
+        const m = mount(); const want = { dir: m.dir, pos: m.pos, turns: m.turns };
+        watchSave('mount', { ms: 15000,
+          ok: () => { const lm = lockMount(); return !!lm && lm.dir === want.dir && lm.pos === want.pos && lm.turns === want.turns; },
+          fail: () => { const lm = lockMount(); return tr.mountFail(lm ? `${tr.dir[lm.dir]}, ${tr.pos[lm.pos]}, ${lm.turns}` : ''); },
+          okText: tr.mountOk });
+        press(N.bMount).catch((e) => failSave('mount', e));
+        return;
+      }
+      case 'showKey': S.showKey = !S.showKey; render(); return;
+      case 'connect':
+        run(tr.connecting, async () => {
+          await post(N.mac, 'set', { value: document.getElementById('f-mac').value.trim() });
+          await post(N.userId, 'set', { value: document.getElementById('f-uid').value });
+          await post(N.userKey, 'set', { value: document.getElementById('f-key').value.trim() });
+          await sleep(300); await press(N.bConnect);
+        });
+        return;
+      case 'disconnect': run(tr.disconnecting, () => press(N.bDisconnect)); return;
+      case 'pair': {
+        const src = el.dataset.src || 'f-card';
+        const card = (document.getElementById(src) || { value: '' }).value.trim();
+        if (!card) { toast(tr.pasteCard); return; }
+        const c = parseCard(card);
+        if (!c) { toast(tr.cardUnknown); return; }
+        const macEl = src === 'f-card' ? document.getElementById('f-mac') : null;   // the field the hint compares with (may be unsaved)
+        const stored = normMac(macEl ? macEl.value : st(N.mac));
+        if (stored && stored !== c.mac) { S.pairConfirm = { card, cardMac: c.mac, stored }; renderDialog(); return; }
+        startPairing(card);
+        return;
+      }
+      case 'pairCancel': case 'pairCancelBg': S.pairConfirm = null; renderDialog(); return;
+      case 'resetLock': S.resetConfirm = true; renderDialog(); return;
+      case 'resetCancel': case 'resetCancelBg': S.resetConfirm = false; renderDialog(); return;
+      case 'resetConfirm':
+        S.resetConfirm = false; renderDialog();
+        press(N.bReset).then(() => {
+          toast(tr.resetDone);
+          if (F.pairing()) { S.wizardDismissed = false; S.wizard = { step: 'pair', pairingSince: 0 }; renderWizard(); }
+        }).catch((e) => toast(tr.error(e.message)));
+        return;
+      case 'wizardClose': case 'wizardDone': S.wizard = null; S.wizardDismissed = true; renderWizard(); schedule(); return;
+      case 'wizardNext': if (S.wizard) { S.wizard.step = v; renderWizard(); } return;
+      case 'pairConfirm': { const card = S.pairConfirm && S.pairConfirm.card; S.pairConfirm = null; renderDialog(); if (card) startPairing(card); return; }
+      // --- Fingerprint sensor ---
+      case 'fpOpen': FP.sheet = { id: +el.dataset.id, confirmDelete: false }; renderFingerSheet(); return;
+      case 'fpClose': case 'fpCloseBg': FP.sheet = null; renderFingerSheet(); return;
+      case 'fpSaveName': {
+        const id = FP.sheet.id; const name = cleanFingerName((document.getElementById('fs-name') || { value: '' }).value);
+        const m = fingerNames(); if (name) m.set(id, name); else m.delete(id);
+        FP.sheet = null; renderFingerSheet();
+        run(tr.fpNameSaved, () => saveFingerNames(m));
+        return;
+      }
+      case 'fpDelete': {
+        if (!FP.sheet.confirmDelete) { FP.sheet.confirmDelete = true; renderFingerSheet(); return; }
+        const id = FP.sheet.id; const label = fpNameOf(id) || tr.fpIdName(id);
+        FP.sheet = null; renderFingerSheet();
+        run(tr.fpDeleted(label), async () => {
+          await post(N.fpId, 'set', { value: id }); await sleep(300); await press(N.bFpDelete);
+          const m = fingerNames(); if (m.delete(id) && known(N.fpNames)) await saveFingerNames(m);
+        });
+        return;
+      }
+      case 'fpDeleteCancel': FP.sheet.confirmDelete = false; renderFingerSheet(); return;
+      case 'fpEnroll': {
+        const g = (i) => document.getElementById(i);
+        const id = parseInt(g('fp-id').value, 10); const scans = parseInt(g('fp-scans').value, 10);
+        if (!Number.isInteger(id) || id < 0 || id > fpMaxId()) { toast(tr.fpIdRange(fpMaxId())); return; }
+        const n = Number.isInteger(scans) ? Math.min(10, Math.max(1, scans)) : 3;
+        // The name is stored when the sensor reports "enrolled:<id>" (see onFingerEvent).
+        FP.pending = known(N.fpNames) ? { id, name: cleanFingerName(g('fp-name') ? g('fp-name').value : '') || tr.fpIdName(id) } : null;
+        FP.form = null;
+        run(tr.fpEnrollStarted, async () => {
+          await post(N.fpId, 'set', { value: id }); await post(N.fpScans, 'set', { value: n });
+          await sleep(300); await press(N.bFpEnroll);
+        });
+        return;
+      }
+      case 'fpCancel': run(tr.fpCancelled, async () => { await press(N.bFpCancel); FP.enroll = null; FP.pending = null; schedule(); }); return;
+      case 'fpDeleteAll':
+        if (!FP.confirmAll) { FP.confirmAll = true; clearTimeout(T.fpAll); T.fpAll = setTimeout(() => { FP.confirmAll = false; schedule(); }, 10000); render(); return; }
+        FP.confirmAll = false; clearTimeout(T.fpAll);
+        run(tr.fpAllDeleted, async () => { await press(N.bFpDeleteAll); if (known(N.fpNames)) await post(N.fpNames, 'set', { value: '' }); });
+        render(); return;
+      case 'fpDeleteAllCancel': FP.confirmAll = false; clearTimeout(T.fpAll); render(); return;
+      case 'fpColor': run('', async () => { await post(N.fpLedColor, 'set', { option: v }); await sleep(200); await press(N.bFpLed); }); return;
+      // --- Firmware ---
+      case 'fwPick': if (fwFileEl) fwFileEl.click(); return;
+      case 'fwInstall': if (FW.file && !FW.file.problem && !FW.phase) { FW.confirm = { kind: 'file', name: FW.file.name }; renderDialog(); } return;
+      case 'fwUrlFlash': {
+        const inp = document.getElementById('fw-url');
+        const url = fwUrlClean(inp ? inp.value : st(N.fwUrl));
+        if (!fwUrlOk(url) || FW.phase) return;
+        FW.confirm = { kind: 'url', name: `${url}.bin`, url }; renderDialog();
+        return;
+      }
+      case 'fwCancel': case 'fwCancelBg': FW.confirm = null; renderDialog(); return;
+      case 'fwConfirm': {
+        const c = FW.confirm; FW.confirm = null; renderDialog();
+        if (c && c.kind === 'file') fwUpload(); else if (c) fwFlashUrl(c.url);
+        return;
+      }
+      default:
+    }
+  });
+  appEl.addEventListener('input', (ev) => {
+    const t = ev.target;
+    if (t.id === 'sh-name' && S.sheet) {
+      S.sheet.name = t.value;
+      const ns = nameState(t.value); const c = document.getElementById('sh-count');
+      c.textContent = ns.ok ? tr.bytes(ns.b) : ns.msg; c.classList.toggle('bad', !ns.ok);
+      const sh = S.sheet;
+      document.getElementById('sh-save').disabled = !ns.ok || (sh.rights === 'TIMED' && sh.daysDirty && programBlocked(sh));
+    } else if (t.id === 'f-card' || t.id === 'f-mac') {   // the hint compares the card's MAC with the field
+      const cardEl = document.getElementById('f-card'); const macEl = document.getElementById('f-mac');
+      const s = document.getElementById('card-state');
+      if (cardEl && s) { s.textContent = cardHint(cardEl.value, macEl ? macEl.value : st(N.mac)); s.className = `counter ${cardClass(cardEl.value)}`; }
+    } else if (t.id === 'f-smac' || t.id === 'w-smac') {
+      const s = document.getElementById(t.id === 'f-smac' ? 'smac-state' : 'w-smac-state'); s.textContent = macHint(t.value); s.className = `counter ${macClass(t.value)}`;
+    } else if (t.id === 'fp-name' || t.id === 'fp-id' || t.id === 'fp-scans') {   // the enroll form survives re-renders
+      const g = (i) => document.getElementById(i);
+      FP.form = { name: g('fp-name') ? g('fp-name').value : '', id: g('fp-id').value, scans: g('fp-scans').value };
+      if (t.id === 'fp-id') { const h = g('fp-id-hint'); if (h) h.innerHTML = fpIdHint(parseInt(t.value, 10), fingerNames()); }
+    } else if (t.id === 'w-card') {
+      const s = document.getElementById('w-card-state'); s.textContent = cardHint(t.value, st(N.mac)); s.className = `counter ${cardClass(t.value)}`;
+    } else if (t.id === 'fw-url') {
+      const h = fwUrlHint(t.value); const s = document.getElementById('fw-url-state');
+      if (s) { s.textContent = h.text; s.className = `counter ${h.cls}`; }
+      const b = appEl.querySelector('[data-a="fwUrlFlash"]'); if (b) b.disabled = h.cls !== 'good' || !!FW.phase;
+    }
+  });
+  appEl.addEventListener('change', (ev) => {
+    const t = ev.target;
+    if (S.sheet && t.type === 'time' && t.dataset.k !== undefined) {   // period inputs of the access editor
+      const m = parseHm(t.value);
+      if (m !== null && S.sheet.tmpl[+t.dataset.k]) { S.sheet.tmpl[+t.dataset.k][+t.dataset.f] = m; S.sheet.tmplTouched = true; }
+      return;
+    }
+    if (t.dataset.night) {
+      const m = parseHm(t.value);
+      if (m !== null) run(tr.savedTime(t.dataset.night === 'nightFrom', fmt(m)), () => post(N[t.dataset.night], 'set', { value: `${fmt(m)}:00` }));
+    } else if (t.id === 'f-smac' || t.id === 'w-smac') {
+      const v = t.value.trim().toUpperCase();
+      if (v && !MAC_RE.test(v)) { S.smacDraft = t.value; return; }   // not sent; stays with its hint
+      S.smacDraft = null;
+      S.doorUnknown = true;   // the ESP resets the door state; web_server reports binary sensors only as ON/OFF
+      run(v ? tr.doorMacSaved(v) : tr.doorOff, () => post(N.shellyMac, 'set', { value: v }));
+    } else if (t.id === 'n-delay') {
+      const n = parseFloat(t.value); const cur = num(N.nightDelay);
+      if (!Number.isFinite(n)) { t.value = cur !== null ? Math.round(cur) : 30; return; }   // empty: keep the stored value
+      const x = Math.min(600, Math.max(5, Math.round(n / 5) * 5));   // the number's range and step
+      t.value = x;
+      run(tr.delay(x), () => post(N.nightDelay, 'set', { value: x }));
+    } else if (t.id === 'fw-url') {   // saved without .bin / .md5; an invalid entry is not sent and stays with its hint
+      const v = fwUrlClean(t.value);
+      if (v && !fwUrlOk(v)) { FW.urlDraft = t.value; return; }
+      FW.urlDraft = null; t.value = v;
+      if (v !== st(N.fwUrl)) run(tr.fwUrlSaved, () => post(N.fwUrl, 'set', { value: v }));
+    } else if (t.id === 'fp-mode') {   // fingerprint LED when idle
+      run('', async () => { await post(N.fpLedState, 'set', { option: t.value }); await sleep(200); await press(N.bFpLed); });
+    } else if (t.dataset.ent) {
+      const key = t.dataset.ent;
+      run('', () => post(N[key], 'set', { value: key === 'userId' ? t.value : t.value.trim() }));
+    }
+  });
+  document.addEventListener('focusout', () => {
+    if (waiting) { waiting = false; setTimeout(schedule, 0); }
+    if (S.sheet && S.sheet.needsRender) { S.sheet.needsRender = false; setTimeout(sheetChanged, 0); }
+    if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; setTimeout(renderWizard, 0); }
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    if (FW.confirm) { FW.confirm = null; renderDialog(); return; }
+    if (FP.sheet) { FP.sheet = null; renderFingerSheet(); return; }
+    if (S.resetConfirm) { S.resetConfirm = false; renderDialog(); return; }
+    if (S.pairConfirm) { S.pairConfirm = null; renderDialog(); return; }
+    if (S.sheet) { S.sheet = null; renderSheet(); }
+  });
+}
+
+/* ---------- Start ---------- */
+function route() {
+  const h = location.hash.slice(1); S.tab = TABS.includes(h) ? h : 'schloss';
+  if (S.tab !== 'zeitplan') { S.draft = null; S.draftDirty = false; } else readTimedPrograms(false);
+  S.smacDraft = null; FW.urlDraft = null;   // an unsaved invalid entry does not outlive the tab
+  if (S.pairConfirm) { S.pairConfirm = null; renderDialog(); }
+  render(); window.scrollTo(0, 0);
+}
+// Language chosen under Settings -> Device ("auto" = browser); everything open is drawn again.
+function setLang(pref) {
+  langPref = pref;
+  try { localStorage.setItem('eqiva-ui-lang', pref); } catch (e) { /* no storage */ }
+  applyLang();
+  render(); renderSheet(); renderWizard(); renderFingerSheet();
+  if (S.resetConfirm || S.pairConfirm || FW.confirm) renderDialog();
+}
+function start() {
+  document.head.insertAdjacentHTML('beforeend',
+    `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>eqiva</title><style>${CSS}</style>`);
+  const old = document.querySelector('esp-app');
+  if (old) old.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div class="app" id="app" data-mode="auto" data-state="UNKNOWN">
+    <header class="top" id="top"></header><main class="wrap" id="main"></main><nav class="nav" id="nav" aria-label="${tr.navLabel}"></nav>
+    <div id="sheet"></div><div id="fsheet"></div><div id="wizard"></div><div id="dialog"></div><div class="toast" id="toast" role="status" aria-live="polite" hidden></div></div>`);
+  appEl = document.getElementById('app'); toastEl = document.getElementById('toast');
+  fwFileEl = document.createElement('input');
+  Object.assign(fwFileEl, { type: 'file', hidden: true, tabIndex: -1 });
+  fwFileEl.addEventListener('change', () => { const f = fwFileEl.files && fwFileEl.files[0]; if (f) fwPick(f); fwFileEl.value = ''; });
+  document.body.appendChild(fwFileEl);
+  bindEvents();
+  // No pinch zoom on iOS (Safari ignores user-scalable=no since iOS 10; it honours a cancelled gesture).
+  document.addEventListener('gesturestart', (ev) => ev.preventDefault(), { passive: false });
+  window.addEventListener('hashchange', route);
+  window.addEventListener('languagechange', () => { if (langPref === 'auto') setLang('auto'); });
+  route();
+  connectEvents();
+  setInterval(() => { tick(); }, 15000);
+  setInterval(() => { if (S.tab === 'zeitplan' || S.tab === 'schloss') schedule(); }, 60000);  // "now" marker, night status
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
