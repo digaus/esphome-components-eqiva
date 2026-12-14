@@ -10,6 +10,8 @@
 # - User programs (access times of "timed" users): "Mo-Fr 0700-0800,1300-1900; Sa,Su 0900-2100", "none" = no access.
 #   Days not listed have no access. Read one user with lock_read_user_program, the sensor shows "<user>: <program>".
 # - Call the actions in Home Assistant under Developer tools -> Actions ("ESPHome: ...").
+# - The lock log is read only when asked: lock_read_log, or every 5 minutes while "Lock Log Auto Read" is on
+#   (interval: below). New entries update "Lock Last Log Entry" and fire on_log_entry.
 
 esphome:
   name: esphome-eqiva-admin
@@ -179,6 +181,27 @@ button:
     on_press:
       - eqiva_key_ble.request_user_list:
           id: key_ble
+
+switch:
+  - platform: template
+    id: log_auto_read
+    name: "Lock Log Auto Read"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+# Check the lock log for new entries while "Lock Log Auto Read" is on. publish: false skips the
+# "Lock Log" pages; an unchanged first page ends the check after one request. The first read after
+# boot only takes the current state (no on_log_entry for older entries).
+interval:
+  - interval: 5min
+    then:
+      - if:
+          condition:
+            switch.is_on: log_auto_read
+          then:
+            - eqiva_key_ble.request_log:
+                id: key_ble
+                publish: false
 
 text:
   - platform: template

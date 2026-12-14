@@ -150,8 +150,6 @@ class EqivaKeyBle : public BLEClientBase {
     static constexpr uint8_t LOG_PAGE_RETRIES = 2;
     static constexpr uint8_t LOG_MAX_RESTARTS = 3;          // after a failed consistency check
     static constexpr uint32_t LOG_READ_TIMEOUT_MS = 90000;  // read dropped after this long without a page
-    static constexpr uint32_t LOG_RETRY_AFTER_MS = 60000;   // automatic read again after a dropped one
-    static constexpr uint8_t LOG_DROP_RETRIES = 3;          // ... at most this often in a row
     int8_t logPage{-1};              // page being read, -1 = no read running
     bool logVerifying{false};        // logPage 0 is the consistency check after the last page
     bool logPageSent{false};         // request for logPage sent, its answer not received yet
@@ -165,13 +163,9 @@ class EqivaKeyBle : public BLEClientBase {
     bool logReadAgain{false};        // another read was asked for while this one ran
     bool logReadAgainPublish{false};
     bool logBaseline{false};         // logKnown holds a complete read
-    bool logAutoRead{false};         // read after boot and after movements (last_log_entry / on_log_entry used)
-    int8_t lastFinalLockStatus{-1};  // last UNLOCKED/LOCKED/OPENED status (2/3/4), -1 = none yet
+    bool logKnownNewestFirst{false}; // order of logKnown (the quick check needs newest first)
+    bool logUserNames{false};        // last_log_entry / on_log_entry configured: read the user names at connect
     int8_t logPublishNext{-1};       // next lock_log page to publish (one per watchdog tick), -1 = none
-    uint8_t logDropRetries{0};
-    bool logRetryDue{false};         // read again LOG_RETRY_AFTER_MS after a dropped read
-    bool logRetryPublish{false};     // ... and publish it (the dropped read was asked to)
-    uint32_t logDroppedAt{0};
     std::vector<eq3admin::LogEntry> logRead;   // entries of the running read
     std::vector<eq3admin::LogEntry> logKnown;  // entries of the last complete read
     CallbackManager<void(int, std::string, std::string, std::string, std::string, std::string)> logEntryCallback;
@@ -287,16 +281,18 @@ class EqivaKeyBle : public BLEClientBase {
         void set_user_program_sensor(text_sensor::TextSensor *user_program_sensor) { this->user_program_sensor_ = user_program_sensor; }
         void set_user_list_sensor(text_sensor::TextSensor *user_list_sensor) { this->user_list_sensor_ = user_list_sensor; }
         void set_auto_relock_program_sensor(text_sensor::TextSensor *auto_relock_program_sensor) { this->auto_relock_program_sensor_ = auto_relock_program_sensor; }
-        void requestLog();
+        // Reads the log when asked (no automatic reads: poll from the YAML, e.g. interval:). Reports new
+        // entries (last_log_entry, on_log_entry); publishPages also publishes all pages to lock_log.
+        void requestLog(bool publishPages);
         void publishLog();
         void set_lock_log_sensor(text_sensor::TextSensor *lock_log_sensor) { this->lock_log_sensor_ = lock_log_sensor; }
         void set_last_log_entry_sensor(text_sensor::TextSensor *last_log_entry_sensor) {
           this->last_log_entry_sensor_ = last_log_entry_sensor;
-          this->logAutoRead = true;
+          this->logUserNames = true;
         }
         template<typename F> void add_on_log_entry_callback(F &&callback) {
           this->logEntryCallback.add(std::forward<F>(callback));
-          this->logAutoRead = true;
+          this->logUserNames = true;
         }
 #endif
 
@@ -517,8 +513,9 @@ class EqivaSetUserProgram : public Action<Ts...>, public Parented<EqivaKeyBle> {
 
 template<typename... Ts>
 class EqivaRequestLog : public Action<Ts...>, public Parented<EqivaKeyBle> {
+  TEMPLATABLE_VALUE(bool, publish)
  public:
-  void play(const Ts &...x) override { this->parent_->requestLog(); }
+  void play(const Ts &...x) override { this->parent_->requestLog(this->publish_.value(x...)); }
 };
 
 template<typename... Ts>

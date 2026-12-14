@@ -413,21 +413,10 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
               if (adminRefreshDue) {
                 adminRefreshDue = false;
                 uint8_t what = 0;
-                if (this->user_list_sensor_ != nullptr || logAutoRead) what |= REFRESH_USERS;  // names for the log
+                if (this->user_list_sensor_ != nullptr || logUserNames) what |= REFRESH_USERS;  // names for the log
                 if (this->auto_relock_program_sensor_ != nullptr) what |= REFRESH_PROGRAM;
                 if (this->mount_options_sensor_ != nullptr) what |= REFRESH_MOUNT;
-                if (logAutoRead) what |= REFRESH_LOG;
                 if (what != 0) scheduleRefresh(what);
-              }
-              {
-                // Read the log after every lock movement (final state changed) to report its new entries.
-                const int8_t lockState = (int8_t) message.getLockStatus();
-                if (lockState >= 2 && lockState <= 4) {
-                  if (logAutoRead && lastFinalLockStatus >= 0 && lockState != lastFinalLockStatus && ownRights == 3) {
-                    startLogRead(false, false);
-                  }
-                  lastFinalLockStatus = lockState;
-                }
               }
 #endif
               {
@@ -589,10 +578,6 @@ void EqivaKeyBle::identityChanged() {
   logRead.clear();
   logKnown.clear();
   logBaseline = false;        // the new lock's first read is a baseline again (no on_log_entry)
-  logRetryDue = false;
-  logRetryPublish = false;
-  logDropRetries = 0;
-  lastFinalLockStatus = -1;
   adminRefreshDue = true;  // load the admin sensors again after the new lock's first status
 #endif
 }
@@ -985,14 +970,6 @@ void EqivaKeyBle::watchdog() {
     } else if (now - logActivityAt > LOG_READ_TIMEOUT_MS) {
       dropLogRead("no progress");
     }
-  } else if (logRetryDue && now - logDroppedAt > LOG_RETRY_AFTER_MS) {
-    logRetryDue = false;
-    const bool publishPages = logRetryPublish;
-    logRetryPublish = false;
-    if (ownRights < 0 || ownRights == 3) {
-      ESP_LOGD(TAG, "Reading the log again after a dropped read");
-      startLogRead(publishPages, false);
-    }
   }
   if (logPublishNext >= 0) {
     publishNextLogPage();
@@ -1181,9 +1158,7 @@ void EqivaKeyBle::runRefresh() {
     requestStatus();
   } else if (refreshDue & REFRESH_LOG) {  // last: a running read lets the other reads (read-backs) go first
     refreshDue &= ~REFRESH_LOG;
-    if (logPage < 0) {
-      if (adminAllowed("Log read")) startLogRead(false, true);  // automatic read (boot baseline)
-    } else if (!logPageSent) {
+    if (logPage >= 0 && !logPageSent) {
       sendLogPage();  // page of the running read held back by sendLogPage() or a lost link
     }
   }
@@ -1384,9 +1359,9 @@ void EqivaKeyBle::sendNextProgramWrite(uint32_t now) {
   }
 }
 
-void EqivaKeyBle::requestLog() {
+void EqivaKeyBle::requestLog(bool publishPages) {
   if (!adminAllowed("Log request")) return;
-  startLogRead(true, true);
+  startLogRead(publishPages, true);
 }
 
 // lock_log from the last complete read, without BLE traffic; reads first if there is none yet.
@@ -1399,7 +1374,7 @@ void EqivaKeyBle::publishLog() {
     if (logPage >= 0) {
       logPublishPages = true;  // the first read is running: publish it when it is complete
     } else {
-      requestLog();
+      requestLog(true);
     }
     return;
   }
@@ -1427,7 +1402,7 @@ void EqivaKeyBle::startLogRead(bool publishPages, bool sendNow) {
   if (sendNow) {
     sendLogPage();
   } else {
-    scheduleRefresh(REFRESH_LOG);  // after a movement: ADMIN_REFRESH_DELAY_MS for the lock to write its entry
+    scheduleRefresh(REFRESH_LOG);  // a read asked for during the previous one: runRefresh() sends it
   }
 }
 
@@ -1486,6 +1461,17 @@ void EqivaKeyBle::handleLogPage(const std::string &payload) {
   ESP_LOGD(TAG, "Log page %d: %u entries%s", page, (unsigned) entries.size(), end ? ", end of log" : "");
   if (page == 0) {
     logFirstPageCount = (uint8_t) entries.size();
+    // Quick check of a read that publishes nothing (polling): newest first, an unchanged page 0 means no
+    // entry was written since the last complete read, so the other pages are unchanged too (1 request
+    // instead of all pages + check). A read that publishes the pages (asked for in the UI) reads them all.
+    const size_t knownFirstPage = std::min(logKnown.size(), (size_t) eq3admin::LOG_PAGE_ENTRIES);
+    if (!logPublishPages && logBaseline && logKnownNewestFirst &&
+        eq3admin::logFirstPageUnchanged(logKnown, knownFirstPage, entries)) {
+      ESP_LOGD(TAG, "Log page 0 unchanged, no new entries");
+      logRead = logKnown;
+      finishLogRead();
+      return;
+    }
   }
   logRead.insert(logRead.end(), entries.begin(), entries.end());
   if (!end) {
@@ -1517,12 +1503,10 @@ void EqivaKeyBle::finishLogRead() {
   logKnown.swap(logRead);
   logRead.clear();
   logBaseline = true;
+  logKnownNewestFirst = newestFirst;
   logPage = -1;
   logVerifying = false;
   logPageSent = false;
-  logDropRetries = 0;
-  logRetryDue = false;
-  logRetryPublish = false;
   if (this->lock_log_sensor_ != nullptr && (logPublishPages || logPublishNext >= 0)) {
     logPublishNext = 0;  // asked for, or a publish of the previous read was still running: start over
   }
@@ -1565,12 +1549,6 @@ void EqivaKeyBle::dropLogRead(const char *why) {
     logReadAgain = false;
     logReadAgainPublish = false;
     startLogRead(publishPages, false);
-  } else if (logAutoRead && logDropRetries < LOG_DROP_RETRIES) {
-    // Without a baseline the next read would report nothing; a later movement could be hours away.
-    logDropRetries++;
-    logRetryDue = true;
-    logRetryPublish = logRetryPublish || logPublishPages;  // a publish_log / request_log is not lost
-    logDroppedAt = millis();
   }
 }
 

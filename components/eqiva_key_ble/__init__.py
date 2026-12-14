@@ -26,6 +26,7 @@ CONF_BALANCED_INTERVAL = "balanced_interval"
 CONF_IDLE_TIMEOUT = "idle_timeout"
 CONF_ECO_STATUS_INTERVAL = "eco_status_interval"
 CONF_ON_LOG_ENTRY = "on_log_entry"
+CONF_PUBLISH = "publish"
 
 POWER_MODES = {"fast": 0, "balanced": 1, "eco": 2}
 
@@ -175,7 +176,8 @@ CONFIG_SCHEMA = cv.ensure_list(
 )
 
 
-# on_log_entry: one call per new lock log entry, oldest first (administration code).
+# on_log_entry: one call per new lock log entry, oldest first, found by eqiva_key_ble.request_log
+# (administration code). The first read after boot only takes the current state.
 _LOG_AUTOMATIONS = (
     automation.CallbackAutomation(
         CONF_ON_LOG_ENTRY,
@@ -468,9 +470,18 @@ async def eqiva_key_ble_request_mount_options_to_code(config, action_id, templat
     return await _admin_action(config, action_id, template_arg)
 
 
-@automation.register_action("eqiva_key_ble.request_log", EqivaRequestLog, ADMIN_ID_SCHEMA, synchronous=False)
+# Reads the log (the component never reads it on its own: poll with interval: if new entries matter).
+# publish: false only reports new entries (last_log_entry, on_log_entry), without the lock_log pages.
+@automation.register_action(
+    "eqiva_key_ble.request_log",
+    EqivaRequestLog,
+    ADMIN_ID_SCHEMA.extend({cv.Optional(CONF_PUBLISH, default=True): cv.templatable(cv.boolean)}),
+    synchronous=False,
+)
 async def eqiva_key_ble_request_log_to_code(config, action_id, template_arg, args):
-    return await _admin_action(config, action_id, template_arg)
+    var = await _admin_action(config, action_id, template_arg)
+    cg.add(var.set_publish(await cg.templatable(config[CONF_PUBLISH], args, bool)))
+    return var
 
 
 @automation.register_action("eqiva_key_ble.publish_log", EqivaPublishLog, ADMIN_ID_SCHEMA, synchronous=False)
