@@ -89,6 +89,11 @@ eqiva_ble:
 
 eqiva_key_ble:
   id: key_ble
+  # After a confirmed pairing: keep MAC, user id and user key for the next connects.
+  on_pair_success:
+    - text.set: {id: mac_address, value: !lambda 'return mac;'}
+    - number.set: {id: user_id, value: !lambda 'return user_id;'}
+    - text.set: {id: user_key, value: !lambda 'return user_key;'}
   # Optional (defaults shown):
   # command_timeout: 20s        # pending open/unlock are dropped after this, 0s = never
   # power_mode: fast            # fast | balanced | eco, see example_*.yaml
@@ -142,7 +147,6 @@ button:
     on_press:
       - eqiva_key_ble.pair:
           card_key: !lambda 'return id(card_key).state;'
-          mac_address: !lambda 'return id(mac_address).state;' 
 
 
   - platform: template

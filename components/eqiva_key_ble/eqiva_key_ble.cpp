@@ -263,6 +263,8 @@ bool EqivaKeyBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
             clientState.card_key.clear();
             publish(this->user_key_sensor_, string_to_hex(clientState.user_key));
             publish(this->user_id_sensor_, std::to_string((uint8_t) clientState.user_id));
+            this->pairSuccessCallback.call((int) (uint8_t) clientState.user_id, string_to_hex(clientState.user_key),
+                                           std::string(this->address_str()));
           }
           msgdata = decrypted;
           ESP_LOGD(TAG, "# Decrypted: ");
@@ -631,6 +633,10 @@ void EqivaKeyBle::finishPair() {
           extra.append(23 - extra.length(), 0);
       std::string auth_value = compute_auth_value(extra, 0x04, clientState.remote_session_nonce, clientState.local_security_counter, cardKey);
       message->data.append(auth_value);
+      // The pairing request uses up this counter value like a secure message (the app counts it too,
+      // docs/protocol/eqiva_app_1.3.8_analysis_A.md:112); sendMessage() only advances it for secure types.
+      // Reusing it for the next message makes the lock refuse that one (NOT OK 0x81) and drop the link.
+      clientState.local_security_counter++;
       sendMessage(message, false);
     } else {
       requestPair = true;

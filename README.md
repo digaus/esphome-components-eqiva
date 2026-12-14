@@ -90,6 +90,11 @@ eqiva_ble:
 
 eqiva_key_ble:
   id: key_ble
+  # After a confirmed pairing: keep MAC, user id and user key for the next connects.
+  on_pair_success:
+    - text.set: {id: mac_address, value: !lambda 'return mac;'}
+    - number.set: {id: user_id, value: !lambda 'return user_id;'}
+    - text.set: {id: user_key, value: !lambda 'return user_key;'}
 
 time:
   - platform: sntp
@@ -134,8 +139,7 @@ button:
     icon: "mdi:access-point-plus"
     on_press:
       - eqiva_key_ble.pair:
-          card_key: !lambda 'return id(card_key).state;'
-          mac_address: !lambda 'return id(mac_address).state;' 
+          card_key: !lambda 'return id(card_key).state;'   # the lock MAC is taken from the card key
 
 
   - platform: template
@@ -302,13 +306,17 @@ sensor:
 # Initial Pairing:
 Please do previous steps first!
 
-For connecting and controlling a lock we need the mac_address (see eqiva_ble:), the user_id and the user_key
-The user_id and user_key can only be retrieved while pairing for which we need the card_key.
+For connecting and controlling a lock we need the mac_address, the user_id and the user_key.
+The user_id and user_key can only be retrieved while pairing, for which we need the card_key (the content of the QR code
+on the key card: `M` + 12 hex digits lock MAC + `K` + 32 hex digits key). Pairing takes the lock MAC from the card key.
 
-1. Get the mac_address
-2. Enter mac_address via UI
-3. Start pairing on the lock (hold open button for 5 seconds)
-4. Enter card_key (need to scan QR code of the card and copy the result) in the input
-5. Press Pair Button on UI
-6. ESP should pair and display the user_key and user_id via UI
-7. Copy the values to the respective inputs
+1. Start pairing on the lock (hold open button for 5 seconds)
+2. Enter card_key (scan the QR code of the card and copy the result) in the input
+3. Press Pair Button on UI
+4. ESP pairs; `on_pair_success` (see above) stores mac_address, user_id and user_key for the next connects.
+   Without `on_pair_success`: copy the values shown by the Mac Address, user_id and user_key text sensors to the
+   respective inputs. If a pairing fails, press Connect to continue with the stored lock.
+
+Configs from before this version that pass `mac_address:` to `eqiva_key_ble.pair` keep working: the option is
+deprecated (warning at validation) and only used when the card key contains no MAC; the card's MAC takes precedence
+over it.
