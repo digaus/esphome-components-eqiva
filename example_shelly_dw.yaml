@@ -47,7 +47,7 @@ esp32_ble_tracker:
 
 shelly_dw:
   - id: door_sensor
-    mac_address: 3C:2E:F5:BA:3A:F3   # boot default; optional, can be set at runtime
+    mac_address: AA:BB:CC:DD:EE:FF   # boot default; optional, can be set at runtime
     door:
       name: "Door"                   # ON = open
     battery:
@@ -62,7 +62,7 @@ text:
     pattern: '^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})?$'   # checked by Home Assistant
     optimistic: true
     restore_value: true
-    initial_value: "3C:2E:F5:BA:3A:F3"
+    initial_value: "AA:BB:CC:DD:EE:FF"
     on_value:
       - shelly_dw.set_mac_address:
           id: door_sensor

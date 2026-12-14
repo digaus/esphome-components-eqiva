@@ -1,0 +1,1262 @@
+# Complete example for the web UI (web_ui/eqiva-ui.js): eqiva lock with pairing by key card, lock
+# administration (users, rights, access times, auto-relock), lock log, Shelly BLU Door/Window door sensor
+# with a night lock run by the ESP, firmware updates from the UI - and an optional fingerprint sensor.
+#
+# - Web UI: copy web_ui/eqiva-ui.js next to this YAML (Home Assistant: /config/esphome/eqiva-ui.js).
+#   ESPHome embeds it gzip-compressed (about 56 KB of flash) and serves it instead of its own table.
+# - The web UI finds every part by the entity NAME: ESPHome's web server identifies entities by
+#   domain and name only. Do not rename the entities below, otherwise that part disappears from the UI
+#   (the README section "Web UI" lists all names). Parts whose entities are missing are simply hidden.
+# - secrets.yaml needs: wifi_ssid, wifi_password, ap_password, api_encryption_key, web_username,
+#   web_password.
+# - Pairing: open the web UI; the setup wizard asks for the key card (content of its QR code) and pairs.
+#   on_pair_success stores lock MAC, user id and user key for the next connects.
+# - Administration (users, rights, access times, auto-relock, log): the ESP's own user on the lock needs
+#   admin rights ("ESP Rights" = ADMIN). Changes are made on the lock itself.
+# - Door sensor (optional): Shelly BLU Door/Window with BTHome encryption switched off. Set its MAC in the
+#   web UI (Settings -> Door sensor). Without a sensor keep the shelly_dw: block and leave "Shelly MAC"
+#   empty: the night lock lambdas use id(door_status).
+# - Night lock (ESP): between "Night Lock From" and "Night Lock Until" the ESP locks the door
+#   "Night Lock Delay" seconds after it was closed; at "Night Lock From" it also locks a closed door.
+#   From == Until means all day. Without a door sensor it only locks once at "From" (pure time lock).
+# - Firmware: upload a .bin in the web UI (Settings -> Firmware, ota platform web_server) or press
+#   "Firmware Update" to load "<Firmware URL>.bin" checked against "<Firmware URL>.md5" (a file with the
+#   32-character MD5 hash; ota platform http_request). The .bin contains your Wi-Fi credentials: do not
+#   host it publicly.
+# - Optional fingerprint sensor (fingerprint_grow, e.g. R503): every enrolled finger opens the door. Without
+#   a sensor remove uart:, fingerprint_grow:, the "- script.execute: set_color" line in wifi: on_connect and
+#   every part below a "--- Fingerprint sensor (optional) ---" line (buttons, text, numbers, selects,
+#   text sensor, sensors, script, sorting groups).
+
+esphome:
+  name: eqiva-lock
+  friendly_name: Front Door   # shown in Home Assistant and in the header of the web UI
+  on_boot:
+    priority: -100
+    then:
+      # Apply the restored "Shelly MAC" (a restored empty text fires no on_value).
+      - shelly_dw.set_mac_address:
+          id: door_sensor
+          mac_address: !lambda 'return id(shelly_mac).state;'
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  # Native OTA ("Install wirelessly") encrypted with the API key: an empty encryption block takes over the
+  # key of api: (recommended by ESPHome over an OTA password, which costs flash and RAM).
+  - platform: esphome
+    encryption: {}
+  # Firmware upload from the web UI (Settings -> Firmware). Not covered by the OTA encryption above: it is
+  # protected by the web server login (web_server: auth:).
+  - platform: web_server
+  # Firmware download from "Firmware URL" ("Firmware Update" button).
+  - platform: http_request
+
+http_request:
+
+web_server:
+  port: 80
+  version: 3
+  # Only the web UI: js_include embeds eqiva-ui.js, js_url "" loads nothing from the internet, and
+  # local: false keeps ESPHome's own interface (about 78 KB of flash) out of the firmware.
+  local: false
+  js_url: ""
+  js_include: eqiva-ui.js
+  # Login for the web page - recommended, the page can open the door. Home Assistant's API is not affected.
+  auth:
+    username: !secret web_username
+    password: !secret web_password
+    type: digest
+  # The sorting groups only matter for ESPHome's own table (e.g. without js_include).
+  sorting_groups:
+    - id: sorting_group_lock_mac
+      name: "Lock Mac Address"
+      sorting_weight: -10
+    - id: sorting_group_lock_pair
+      name: "Lock Pair"
+      sorting_weight: -9
+    - id: sorting_group_lock_connect
+      name: "Lock Connect"
+      sorting_weight: -8
+    - id: sorting_group_lock_state
+      name: "Lock State"
+      sorting_weight: -7
+    - id: sorting_group_lock_settings
+      name: "Lock Settings"
+      sorting_weight: -6
+    - id: sorting_group_lock_users
+      name: "Lock Users"
+      sorting_weight: -5
+    - id: sorting_group_lock_relock
+      name: "Lock Auto-Relock"
+      sorting_weight: -4
+    - id: sorting_group_night
+      name: "Night Lock"
+      sorting_weight: -3
+    - id: sorting_group_shelly_dw
+      name: "Shelly D/W"
+      sorting_weight: 1
+    - id: sorting_group_firmware
+      name: "Firmware"
+      sorting_weight: 2
+    # --- Fingerprint sensor (optional) ---
+    - id: sorting_group_fingerprint_settings
+      name: "Fingerprint Settings"
+      sorting_weight: -2
+    - id: sorting_group_fingerprint_led
+      name: "Fingerprint LED"
+      sorting_weight: -1
+    - id: sorting_group_fingerprint_state
+      name: "Fingerprint State"
+      sorting_weight: 0
+
+safe_mode:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Fallback hotspot (captive portal) when the Wi-Fi connection fails.
+  ap:
+    ssid: "Eqiva-Lock"
+    password: !secret ap_password
+  on_connect:
+    - esp32_ble_tracker.start_scan:
+        continuous: true
+    - eqiva_key_ble.connect:
+        mac_address: !lambda 'return id(mac_address).state;'
+        user_id: !lambda 'return id(user_id).state;'
+        user_key: !lambda 'return id(user_key).state;'
+    - script.execute: set_color   # fingerprint sensor (optional)
+  on_disconnect:
+    - esp32_ble_tracker.stop_scan:
+
+captive_portal:
+
+external_components:
+  - source: github://digaus/esphome-components-eqiva
+    refresh: 1d   # 0s: fetch the newest version on every build
+
+esp32_ble_tracker:
+  id: ble_tracker
+  scan_parameters:
+    window: 300ms
+    continuous: false
+
+eqiva_ble:
+
+eqiva_key_ble:
+  id: key_ble
+  # After a confirmed pairing: keep MAC, user id and user key for the next connects.
+  on_pair_success:
+    - text.set: {id: mac_address, value: !lambda 'return mac;'}
+    - number.set: {id: user_id, value: !lambda 'return user_id;'}
+    - text.set: {id: user_key, value: !lambda 'return user_key;'}
+  # Every new lock log entry (oldest first) as a Home Assistant event "esphome.eqiva_log" and in the log.
+  on_log_entry:
+    - homeassistant.event:
+        event: esphome.eqiva_log
+        data:
+          user: !lambda 'return std::to_string(user);'
+          name: !lambda 'return name;'
+          source: !lambda 'return source;'
+          action: !lambda 'return action;'
+          result: !lambda 'return result;'
+          timestamp: !lambda 'return timestamp;'
+    - logger.log:
+        format: "Lock log: %s %s %s %s"
+        args: ['timestamp.c_str()', 'name.c_str()', 'action.c_str()', 'result.c_str()']
+        level: INFO
+
+globals:
+  - id: previous_lock_state
+    type: std::string
+    restore_value: true
+    initial_value: '"UNKNOWN"'
+
+time:
+  # One SNTP instance for all schedules (several sntp platforms re-initialise the same SNTP client).
+  - platform: sntp
+    id: sntp_time
+    on_time:
+      # Lock status every 3 minutes
+      - seconds: 0
+        minutes: /3
+        then:
+          - eqiva_key_ble.status:
+      # Night lock start: every minute, compare with "Night Lock From". At the start time the door is
+      # locked if it is closed or its state is unknown (no sensor / MAC just changed / no frame since boot:
+      # then it is a pure time lock) - unless it was closed only shortly before: then night_lock_after_close
+      # locks it after the delay (once).
+      - seconds: 0
+        then:
+          - if:
+              condition:
+                lambda: |-
+                  auto now = id(sntp_time).now();
+                  return id(night_lock_enabled).state && id(night_from).has_state() &&
+                         now.hour == id(night_from).hour && now.minute == id(night_from).minute;
+              then:
+                - if:
+                    condition:
+                      and:
+                        - lambda: 'return !id(door_status).has_state() || !id(door_status).state;'
+                        - not:
+                            script.is_running: night_lock_after_close
+                    then:
+                      - eqiva_key_ble.lock:
+
+button:
+  - platform: template
+    id: ble_connect
+    name: Connect
+    icon: "mdi:access-point-check"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_lock_connect
+    on_press:
+      - eqiva_key_ble.connect:
+          mac_address: !lambda 'return id(mac_address).state;'
+          user_id: !lambda 'return id(user_id).state;'
+          user_key: !lambda 'return id(user_key).state;'
+  - platform: template
+    id: ble_disconnect
+    name: Disconnect
+    icon: "mdi:access-point-off"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_lock_connect
+    on_press:
+      - eqiva_key_ble.disconnect:
+  # Forget the lock: disconnect and clear MAC, user key and card key (then pair again).
+  # The user stays registered in the lock (remove it in the eqiva app or as another admin).
+  - platform: template
+    id: lock_reset
+    name: Reset Lock Connection
+    icon: "mdi:link-off"
+    web_server:
+      sorting_weight: 0
+      sorting_group_id: sorting_group_lock_connect
+    on_press:
+      - eqiva_key_ble.disconnect:
+      - text.set: {id: mac_address, value: ""}
+      - text.set: {id: user_key, value: ""}
+      - text.set: {id: card_key, value: ""}
+      - logger.log:
+          format: "Lock connection reset: MAC, user key and card key cleared, pair again"
+          level: INFO
+  - platform: template
+    id: lock_status_request
+    name: Request Status
+    icon: "mdi:refresh"
+    web_server:
+      sorting_group_id: sorting_group_lock_state
+    on_press:
+      - eqiva_key_ble.status:
+  - platform: template
+    id: ble_pair
+    name: Pair
+    icon: "mdi:access-point-plus"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_lock_pair
+    on_press:
+      # The scan stops on every Wi-Fi drop (on_disconnect); without it the lock is never found.
+      - esp32_ble_tracker.start_scan:
+          continuous: true
+      - eqiva_key_ble.pair:
+          card_key: !lambda 'return id(card_key).state;'   # the lock MAC is taken from the card key
+  # Mounting: writes the three selects below to the lock.
+  - platform: template
+    id: lock_settings
+    name: Save
+    icon: "mdi:check-underline"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_lock_settings
+    on_press:
+      - eqiva_key_ble.settings:
+          turn_left: !lambda 'return id(direction).current_option() == "Left";'
+          key_horizontal: !lambda 'return id(position).current_option() == "Horizontal";'
+          lock_turns: !lambda 'return id(turns).has_state() ? atoi(id(turns).current_option().c_str()) : 0;'
+
+  # --- Firmware --------------------------------------------------------------
+  # Downloads <Firmware URL>.bin, checks it against <Firmware URL>.md5, flashes and reboots.
+  - platform: template
+    id: update_firmware
+    name: Firmware Update
+    icon: "mdi:update"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_firmware
+    on_press:
+      - if:
+          condition:
+            lambda: 'return !id(firmware_url).state.empty();'
+          then:
+            - ota.http_request.flash:
+                md5_url: !lambda 'return id(firmware_url).state + ".md5";'
+                url: !lambda 'return id(firmware_url).state + ".bin";'
+          else:
+            - logger.log:
+                format: "Firmware Update: enter the Firmware URL first (without .bin)"
+                level: WARN
+
+  # --- Users ---------------------------------------------------------------
+  - platform: template
+    id: admin_refresh_users
+    name: Refresh Users
+    icon: "mdi:account-sync"
+    web_server:
+      sorting_weight: 1
+      sorting_group_id: sorting_group_lock_users
+    on_press:
+      - eqiva_key_ble.request_user_list:
+  - platform: template
+    id: admin_rename_user
+    name: Rename User
+    icon: "mdi:account-edit"
+    web_server:
+      sorting_weight: 11
+      sorting_group_id: sorting_group_lock_users
+    on_press:
+      - if:
+          condition:
+            lambda: 'return !id(admin_user_name).state.empty();'
+          then:
+            - eqiva_key_ble.set_user_name:
+                user_id: !lambda 'return (int) id(admin_user_slot).state;'
+                name: !lambda 'return id(admin_user_name).state;'
+          else:
+            - logger.log:
+                format: "Rename User: enter a name first"
+                level: WARN
+  - platform: template
+    id: admin_set_rights
+    name: Set User Rights
+    icon: "mdi:account-key"
+    web_server:
+      sorting_weight: 13
+      sorting_group_id: sorting_group_lock_users
+    on_press:
+      - if:
+          condition:
+            lambda: 'return id(admin_user_rights).has_state();'
+          then:
+            - eqiva_key_ble.set_user_rights:
+                user_id: !lambda 'return (int) id(admin_user_slot).state;'
+                rights: !lambda 'return id(admin_user_rights).current_option().str();'
+          else:
+            - logger.log:
+                format: "Set User Rights: choose the rights first"
+                level: WARN
+  - platform: template
+    id: admin_remove_user
+    name: Remove User
+    icon: "mdi:account-remove"
+    web_server:
+      sorting_weight: 15
+      sorting_group_id: sorting_group_lock_users
+    on_press:
+      - if:
+          condition:
+            switch.is_on: admin_remove_armed
+          then:
+            - switch.turn_off: admin_remove_armed
+            - eqiva_key_ble.remove_user:
+                user_id: !lambda 'return (int) id(admin_user_slot).state;'
+          else:
+            - logger.log:
+                format: "Remove User: switch on 'Confirm Remove User' first (30 s)"
+                level: WARN
+
+  # --- Auto-relock program -------------------------------------------------
+  - platform: template
+    id: admin_refresh_program
+    name: Refresh Auto-Relock Program
+    icon: "mdi:calendar-sync"
+    web_server:
+      sorting_weight: 3
+      sorting_group_id: sorting_group_lock_relock
+    on_press:
+      - eqiva_key_ble.request_auto_relock_program:
+  - platform: template
+    id: admin_save_program
+    name: Save Auto-Relock Program
+    icon: "mdi:calendar-check"
+    web_server:
+      sorting_weight: 12
+      sorting_group_id: sorting_group_lock_relock
+    on_press:
+      - if:
+          condition:
+            lambda: |-
+              return id(relock_from).has_state() && id(relock_until).has_state() &&
+                     id(relock_from).minute % 15 == 0 && id(relock_until).minute % 15 == 0;
+          then:
+            - eqiva_key_ble.set_auto_relock_program:
+                from: !lambda 'return str_sprintf("%02d:%02d", id(relock_from).hour, id(relock_from).minute);'
+                until: !lambda 'return str_sprintf("%02d:%02d", id(relock_until).hour, id(relock_until).minute);'
+          else:
+            - logger.log:
+                format: "Save Auto-Relock Program: times must be set in 15-minute steps (e.g. 22:00, 06:15)"
+                level: WARN
+
+  # --- User access programs (Mo-Su) ------------------------------------------
+  - platform: template
+    id: admin_read_user_program
+    name: Read User Program
+    icon: "mdi:calendar-account"
+    web_server:
+      sorting_weight: 20
+      sorting_group_id: sorting_group_lock_users
+    on_press:
+      - eqiva_key_ble.request_user_program:
+          user_id: !lambda 'return (int) id(admin_user_slot).state;'
+  - platform: template
+    id: admin_save_user_program
+    name: Save User Program
+    icon: "mdi:calendar-edit"
+    web_server:
+      sorting_weight: 22
+      sorting_group_id: sorting_group_lock_users
+    on_press:
+      - if:
+          condition:
+            lambda: 'return !id(admin_user_program_text).state.empty();'
+          then:
+            - eqiva_key_ble.set_user_program:
+                user_id: !lambda 'return (int) id(admin_user_slot).state;'
+                program: !lambda 'return id(admin_user_program_text).state;'
+          else:
+            - logger.log:
+                format: "Save User Program: enter a program first ('none' removes all times)"
+                level: WARN
+
+  # --- Lock log ------------------------------------------------------------------
+  - platform: template
+    id: admin_read_log
+    name: Read Log
+    icon: "mdi:history"
+    web_server:
+      sorting_weight: 32
+      sorting_group_id: sorting_group_lock_users
+    on_press:
+      - eqiva_key_ble.request_log:
+          id: key_ble
+  - platform: template
+    id: admin_show_log
+    name: Show Log
+    icon: "mdi:history"
+    web_server:
+      sorting_weight: 33
+      sorting_group_id: sorting_group_lock_users
+    on_press:
+      - eqiva_key_ble.publish_log:   # last complete read, no Bluetooth traffic
+          id: key_ble
+
+  # --- Fingerprint sensor (optional) ---------------------------------------------
+  - platform: template
+    id: fingerprint_color
+    name: Set Color
+    icon: "mdi:palette"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_fingerprint_led
+    on_press:
+      - script.execute: set_color
+  - platform: template
+    id: fingerprint_remove_all
+    name: Remove all
+    icon: "mdi:account-multiple-remove-outline"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_fingerprint_settings
+    on_press:
+      - fingerprint_grow.delete_all:
+      - text_sensor.template.publish:
+          id: fingerprint_state
+          state: "deleted_all"
+  - platform: template
+    id: fingerprint_remove_finger
+    name: Remove finger
+    icon: "mdi:account-remove-outline"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_fingerprint_settings
+    on_press:
+      - fingerprint_grow.delete:
+          finger_id: !lambda 'return id(finger_id).state;'
+      - text_sensor.template.publish:
+          id: fingerprint_state
+          state: !lambda 'return "deleted:" + std::to_string((int) id(finger_id).state);'
+  - platform: template
+    id: fingerprint_cancel_enroll
+    name: Cancel enroll
+    icon: "mdi:account-cancel-outline"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_fingerprint_settings
+    on_press:
+      - fingerprint_grow.cancel_enroll:
+      - text_sensor.template.publish:
+          id: fingerprint_state
+          state: "enroll_cancelled"
+      - script.execute: set_color
+  - platform: template
+    id: fingerprint_enroll
+    name: Enroll
+    icon: "mdi:account-plus-outline"
+    web_server:
+      sorting_weight: -1
+      sorting_group_id: sorting_group_fingerprint_settings
+    on_press:
+      - text_sensor.template.publish:
+          id: fingerprint_state
+          state: !lambda 'return "enroll_started:" + std::to_string((int) id(finger_id).state) + ":" + std::to_string((int) id(num_scans).state);'
+      - fingerprint_grow.aura_led_control:
+          state: BREATHING
+          speed: 25
+          color: PURPLE
+          count: 0
+      - fingerprint_grow.enroll:
+          finger_id: !lambda 'return id(finger_id).state;'
+          num_scans: !lambda 'return id(num_scans).state;'
+
+switch:
+  # Night lock on/off (kept across reboots).
+  - platform: template
+    id: night_lock_enabled
+    name: Night Lock
+    icon: "mdi:weather-night"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    web_server:
+      sorting_weight: 1
+      sorting_group_id: sorting_group_night
+  # Safety catch for "Remove User": armed for 30 s, consumed by one removal.
+  - platform: template
+    id: admin_remove_armed
+    name: Confirm Remove User
+    icon: "mdi:shield-alert"
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    web_server:
+      sorting_weight: 14
+      sorting_group_id: sorting_group_lock_users
+    on_turn_on:
+      - delay: 30s
+      - switch.turn_off: admin_remove_armed
+  # Lock log: check for new entries every 5 minutes (interval: below), off by default, kept across reboots.
+  - platform: template
+    id: log_auto_read
+    name: Log Auto Read
+    icon: "mdi:history"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    web_server:
+      sorting_weight: 34
+      sorting_group_id: sorting_group_lock_users
+
+# The component reads the lock log only when asked. While "Log Auto Read" is on: every 5 minutes, without
+# the "Lock Log" pages (publish: false); an unchanged first page ends the check after one request.
+interval:
+  - interval: 5min
+    then:
+      - if:
+          condition:
+            switch.is_on: log_auto_read
+          then:
+            - eqiva_key_ble.request_log:
+                id: key_ble
+                publish: false
+
+text:
+  # Door sensor MAC (Shelly BLU Door/Window); empty = no door sensor. Applied via on_value.
+  - platform: template
+    id: shelly_mac
+    name: Shelly MAC
+    icon: "mdi:bluetooth"
+    mode: text
+    max_length: 17
+    pattern: '^([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})?$'   # checked by Home Assistant
+    optimistic: true
+    restore_value: true
+    initial_value: ""
+    web_server:
+      sorting_group_id: sorting_group_shelly_dw
+    on_value:
+      - shelly_dw.set_mac_address:
+          id: door_sensor
+          mac_address: !lambda 'return x;'
+  # Firmware base URL without extension: <url>.bin and <url>.md5 (kept across reboots).
+  - platform: template
+    id: firmware_url
+    name: Firmware URL
+    icon: "mdi:web"
+    mode: text
+    max_length: 255
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_firmware
+  # Lock connection (filled by on_pair_success).
+  - platform: template
+    id: user_key
+    name: User Key
+    mode: text
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_lock_connect
+  - platform: template
+    id: mac_address
+    name: Mac Address
+    mode: text
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_lock_mac
+  # Content of the key card's QR code: M + 12 hex digits lock MAC + K + 32 hex digits card key.
+  - platform: template
+    id: card_key
+    name: Pairing Card Key
+    mode: text
+    optimistic: true
+    web_server:
+      sorting_group_id: sorting_group_lock_pair
+  # --- Users ---------------------------------------------------------------
+  - platform: template
+    id: admin_user_name
+    name: New User Name
+    icon: "mdi:form-textbox"
+    mode: text
+    max_length: 20   # the lock stores 20 bytes; umlauts count twice, longer names are cut
+    optimistic: true
+    web_server:
+      sorting_weight: 10
+      sorting_group_id: sorting_group_lock_users
+  - platform: template
+    id: admin_user_program_text
+    name: User Program Text           # e.g. "Mo-Fr 0700-0800,1300-1900; Sa,Su 0900-2100" or "none"
+    icon: "mdi:calendar-text"
+    mode: text
+    max_length: 255
+    optimistic: true
+    web_server:
+      sorting_weight: 21
+      sorting_group_id: sorting_group_lock_users
+  # --- Fingerprint sensor (optional) -------------------------------------------
+  # Names of the enrolled fingers, "id:name;id:name" (kept by the web UI, kept across reboots).
+  - platform: template
+    id: finger_names
+    name: Finger Names
+    icon: "mdi:fingerprint"
+    mode: text
+    max_length: 255
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_fingerprint_settings
+
+number:
+  # Night lock: seconds the door must be closed before the ESP locks.
+  - platform: template
+    id: night_close_delay
+    name: Night Lock Delay
+    icon: "mdi:timer-lock-outline"
+    unit_of_measurement: s
+    mode: box
+    min_value: 5
+    max_value: 600
+    step: 5
+    initial_value: 30
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_night
+  - platform: template
+    id: user_id
+    name: User ID
+    mode: box
+    min_value: 0
+    max_value: 7
+    step: 1
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_lock_connect
+  # --- Users ---------------------------------------------------------------
+  - platform: template
+    id: admin_user_slot
+    name: Admin User Slot
+    icon: "mdi:numeric"
+    mode: box
+    min_value: 0
+    max_value: 7
+    step: 1
+    optimistic: true
+    web_server:
+      sorting_weight: 5
+      sorting_group_id: sorting_group_lock_users
+  # --- Fingerprint sensor (optional) -------------------------------------------
+  - platform: template
+    id: finger_id
+    name: Finger ID
+    icon: "mdi:numeric"
+    mode: box
+    min_value: 0
+    max_value: 150
+    step: 1
+    optimistic: true
+    web_server:
+      sorting_group_id: sorting_group_fingerprint_settings
+  - platform: template
+    id: num_scans
+    name: Num Scans
+    icon: "mdi:numeric"
+    mode: box
+    min_value: 1
+    max_value: 10
+    step: 1
+    initial_value: 3
+    optimistic: true
+    web_server:
+      sorting_group_id: sorting_group_fingerprint_settings
+  - platform: template
+    id: fingerprint_led_speed
+    name: Speed
+    icon: "mdi:speedometer"
+    mode: box
+    min_value: 0
+    max_value: 255
+    step: 1
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_fingerprint_led
+  - platform: template
+    id: fingerprint_led_count
+    name: Count (0 = infinite)
+    icon: "mdi:counter"
+    mode: box
+    min_value: 0
+    max_value: 255
+    step: 1
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_fingerprint_led
+
+select:
+  # Mounting (the web UI draws the lock from these three values; "Save" writes them to the lock).
+  - platform: template
+    id: direction
+    name: Close Direction
+    options:
+      - "Left"
+      - "Right"
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_lock_settings
+  - platform: template
+    id: position
+    name: Key Position
+    options:
+      - "Vertical"
+      - "Horizontal"
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_lock_settings
+  - platform: template
+    id: turns
+    name: Turns
+    options:
+      - "1"
+      - "2"
+      - "3"
+      - "4"
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_lock_settings
+  # --- Users ---------------------------------------------------------------
+  - platform: template
+    id: admin_user_rights
+    name: New User Rights
+    icon: "mdi:shield-account"
+    options:
+      - "Blocked"
+      - "Timed"
+      - "Permanent"
+      - "Admin"
+    optimistic: true
+    web_server:
+      sorting_weight: 12
+      sorting_group_id: sorting_group_lock_users
+  # --- Auto-relock mode: shows the lock's real mode, choosing an option sets it ---
+  - platform: template
+    id: relock_mode_select
+    name: Auto-Relock Mode
+    icon: "mdi:lock-clock"
+    options:
+      - "Normal"
+      - "Always"
+      - "Program"
+    # Re-read only when the lock reports a different mode (auto_relock_mode on_value below).
+    update_interval: never
+    lambda: |-
+      const std::string &mode = id(relock_mode_sensor).state;
+      if (mode == "NORMAL") return std::string("Normal");
+      if (mode == "ALWAYS") return std::string("Always");
+      if (mode == "PROGRAM") return std::string("Program");
+      return {};
+    set_action:
+      - eqiva_key_ble.set_auto_relock_mode:
+          mode: !lambda 'return x.str();'
+    web_server:
+      sorting_weight: 1
+      sorting_group_id: sorting_group_lock_relock
+  # --- Fingerprint sensor (optional): LED when idle ("Set Color") ---------------
+  - platform: template
+    id: fingerprint_led_state
+    name: State
+    icon: "mdi:led-on"
+    options:
+      - "BREATHING"
+      - "FLASHING"
+      - "ALWAYS_ON"
+      - "ALWAYS_OFF"
+      - "GRADUAL_ON"
+      - "GRADUAL_OFF"
+    initial_option: "ALWAYS_OFF"
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_fingerprint_led
+  - platform: template
+    id: fingerprint_led_color
+    name: Color
+    icon: "mdi:palette"
+    options:
+      - "RED"
+      - "BLUE"
+      - "PURPLE"
+      - "GREEN"
+      - "YELLOW"
+      - "CYAN"
+      - "WHITE"
+    optimistic: true
+    restore_value: true
+    web_server:
+      sorting_group_id: sorting_group_fingerprint_led
+
+datetime:
+  # --- Night lock window of the ESP (any minute, may cross midnight; From == Until = all day) ---
+  - platform: template
+    type: time
+    id: night_from
+    name: Night Lock From
+    icon: "mdi:clock-start"
+    optimistic: true
+    restore_value: true
+    initial_value: "22:00:00"
+    web_server:
+      sorting_weight: 2
+      sorting_group_id: sorting_group_night
+  - platform: template
+    type: time
+    id: night_until
+    name: Night Lock Until
+    icon: "mdi:clock-end"
+    optimistic: true
+    restore_value: true
+    initial_value: "06:00:00"
+    web_server:
+      sorting_weight: 3
+      sorting_group_id: sorting_group_night
+  # --- Auto-relock program window of the lock (15-minute steps, may cross midnight) ---
+  - platform: template
+    type: time
+    id: relock_from
+    name: Auto-Relock From
+    icon: "mdi:clock-start"
+    optimistic: true
+    restore_value: true
+    initial_value: "22:00:00"
+    web_server:
+      sorting_weight: 10
+      sorting_group_id: sorting_group_lock_relock
+  - platform: template
+    type: time
+    id: relock_until
+    name: Auto-Relock Until
+    icon: "mdi:clock-end"
+    optimistic: true
+    restore_value: true
+    initial_value: "06:00:00"
+    web_server:
+      sorting_weight: 11
+      sorting_group_id: sorting_group_lock_relock
+
+# --- Fingerprint sensor (optional): UART and fingerprint_grow ---------------------
+uart:
+  rx_pin: GPIO16
+  tx_pin: GPIO17
+  baud_rate: 57600
+
+fingerprint_grow:
+  # sensing_pin: GPIO4   # optional: the sensor's touch output; without it the sensor is polled
+  on_finger_scan_matched:
+    - eqiva_key_ble.open:
+    - fingerprint_grow.aura_led_control:
+        state: BREATHING
+        speed: 25
+        color: GREEN
+        count: 2
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: !lambda 'return "matched:" + std::to_string(finger_id) + ":" + std::to_string(confidence);'
+    - script.execute: set_color
+    - delay: 1s
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: "ready"
+  on_finger_scan_start:
+    - fingerprint_grow.aura_led_control:
+        state: BREATHING
+        speed: 25
+        color: BLUE
+        count: 2
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: "scanning"
+    - script.execute: set_color
+  on_finger_scan_misplaced:
+    - fingerprint_grow.aura_led_control:
+        state: FLASHING
+        speed: 25
+        color: YELLOW
+        count: 2
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: "misplaced"
+    - script.execute: set_color
+    - delay: 1s
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: "ready"
+  on_finger_scan_unmatched:
+    - fingerprint_grow.aura_led_control:
+        state: FLASHING
+        speed: 25
+        color: RED
+        count: 2
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: "unmatched"
+    - script.execute: set_color
+    - delay: 1s
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: "ready"
+  on_enrollment_scan:
+    - fingerprint_grow.aura_led_control:
+        state: FLASHING
+        speed: 25
+        color: BLUE
+        count: 2
+    - fingerprint_grow.aura_led_control:
+        state: ALWAYS_ON
+        speed: 0
+        color: PURPLE
+        count: 0
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: !lambda 'return "enroll_scan:" + std::to_string(finger_id) + ":" + std::to_string(scan_num);'
+  on_enrollment_done:
+    - fingerprint_grow.aura_led_control:
+        state: BREATHING
+        speed: 100
+        color: GREEN
+        count: 2
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: !lambda 'return "enrolled:" + std::to_string(finger_id);'
+    - script.execute: set_color
+  on_enrollment_failed:
+    - fingerprint_grow.aura_led_control:
+        state: FLASHING
+        speed: 25
+        color: RED
+        count: 4
+    - text_sensor.template.publish:
+        id: fingerprint_state
+        state: !lambda 'return "enroll_failed:" + std::to_string(finger_id);'
+    - script.execute: set_color
+
+text_sensor:
+  - platform: eqiva_key_ble
+    mac_address:
+      name: "Mac Address"
+      icon: "mdi:information-outline"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    lock_status:
+      id: lock_state
+      name: "Lock State"
+      icon: "mdi:lock-question"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+      on_value:
+        # Remember the uptime of every status answer ("updated x min ago" in the web UI).
+        - component.update: lock_status_uptime
+    low_battery:
+      name: "Low Battery"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    lock_ble_state:
+      name: "Lock BLE State"
+      icon: "mdi:bluetooth-settings"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    user_id:
+      name: "Current User ID"
+      icon: "mdi:information-outline"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    user_key:
+      name: "Current User Key"
+      icon: "mdi:information-outline"
+      web_server:
+        sorting_group_id: sorting_group_lock_state
+    # --- Administration ----------------------------------------------------
+    user_rights:
+      name: "ESP Rights"                 # rights of this ESP on the lock, must be ADMIN
+      icon: "mdi:shield-account"
+      web_server:
+        sorting_weight: 0
+        sorting_group_id: sorting_group_lock_users
+    user_list:
+      name: "Users"                      # e.g. 0:Alex(A), 2:Cleaning(T) - A admin, P permanent, T timed, B blocked
+      icon: "mdi:account-group"
+      web_server:
+        sorting_weight: 0
+        sorting_group_id: sorting_group_lock_users
+    auto_relock_mode:
+      id: relock_mode_sensor             # shown via the "Auto-Relock Mode" select
+      internal: true
+      on_value:
+        - component.update: relock_mode_select
+    auto_relock_program:
+      name: "Auto-Relock Program"        # e.g. 22:00-06:00
+      icon: "mdi:calendar-clock"
+      web_server:
+        sorting_weight: 2
+        sorting_group_id: sorting_group_lock_relock
+    mount_options:
+      id: mount_options
+      name: "Mount Options"              # e.g. LEFT,VERTICAL,2 as stored in the lock
+      icon: "mdi:cog-transfer"
+      web_server:
+        sorting_group_id: sorting_group_lock_settings
+      on_value:
+        # Lock values -> the three mounting selects (no write to the lock; "Save" writes them).
+        - lambda: |-
+            const size_t a = x.find(','), b = (a == std::string::npos) ? a : x.find(',', a + 1);
+            if (b == std::string::npos) return;
+            id(direction).make_call().set_option(x.substr(0, a) == "LEFT" ? "Left" : "Right").perform();
+            id(position).make_call().set_option(x.substr(a + 1, b - a - 1) == "HORIZONTAL" ? "Horizontal" : "Vertical").perform();
+            const std::string t = x.substr(b + 1);  // not "turns": that would shadow id(turns)
+            if (id(turns).has_option(t)) id(turns).make_call().set_option(t).perform();
+    user_program:
+      name: "User Program"               # last read user, e.g. 2: Tu,Fr 0800-1200
+      icon: "mdi:calendar-account"
+      web_server:
+        sorting_weight: 20
+        sorting_group_id: sorting_group_lock_users
+    lock_log:
+      name: "Lock Log"                   # pages of the last read, on request
+      icon: "mdi:history"
+      web_server:
+        sorting_weight: 30
+        sorting_group_id: sorting_group_lock_users
+    last_log_entry:
+      name: "Last Log Entry"             # e.g. 2026-12-12 18:30 Alex: unlock
+      icon: "mdi:history"
+      web_server:
+        sorting_weight: 31
+        sorting_group_id: sorting_group_lock_users
+  # --- Fingerprint sensor (optional): what the sensor does, for the web UI and Home Assistant ---
+  # ready | scanning | matched:<id>:<confidence> | unmatched | misplaced | enroll_started:<id>:<scans> |
+  # enroll_scan:<id>:<n> | enrolled:<id> | enroll_failed:<id> | enroll_cancelled | deleted:<id> | deleted_all
+  - platform: template
+    id: fingerprint_state
+    name: "Finger Event"
+    icon: "mdi:fingerprint"
+    web_server:
+      sorting_group_id: sorting_group_fingerprint_settings
+
+lock:
+  - platform: template
+    name: "Lock"
+    icon: "mdi:lock"
+    web_server:
+      sorting_group_id: sorting_group_lock_state
+    lambda: |-
+      std::string current_state = id(lock_state).state;
+      if (current_state == "LOCKED") {
+        id(previous_lock_state) = current_state;
+        return LOCK_STATE_LOCKED;
+      } else if (current_state == "UNLOCKED" || current_state == "OPENED") {
+        id(previous_lock_state) = current_state;
+        return LOCK_STATE_UNLOCKED;
+      } else if (current_state == "MOVING") {
+        // The previous state decides whether it is locking or unlocking.
+        if (id(previous_lock_state) == "LOCKED") return LOCK_STATE_UNLOCKING;
+        return LOCK_STATE_LOCKING;
+      } else if (current_state == "UNKNOWN") {
+        id(previous_lock_state) = current_state;
+        return LOCK_STATE_JAMMED;
+      }
+      id(previous_lock_state) = current_state;
+      return LOCK_STATE_LOCKED;
+    lock_action:
+      - eqiva_key_ble.lock:
+    unlock_action:
+      - eqiva_key_ble.unlock:   # use eqiva_key_ble.open: here if "unlock" should also pull the latch
+    open_action:
+      - eqiva_key_ble.open:
+
+sensor:
+  - platform: uptime
+    name: Uptime Sensor
+  # Uptime (s) of the last status answer of the lock; updated only by lock_state on_value.
+  - platform: template
+    id: lock_status_uptime
+    name: Lock Status Uptime
+    unit_of_measurement: s
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    update_interval: never
+    lambda: 'return static_cast<float>(millis_64() / 1000);'
+  # --- Fingerprint sensor (optional) ---------------------------------------------
+  - platform: fingerprint_grow
+    fingerprint_count:
+      name: "Fingerprint Count"
+      web_server:
+        sorting_group_id: sorting_group_fingerprint_state
+    last_finger_id:
+      name: "Fingerprint Last Finger ID"
+      web_server:
+        sorting_group_id: sorting_group_fingerprint_state
+    last_confidence:
+      name: "Fingerprint Last Confidence"
+      web_server:
+        sorting_group_id: sorting_group_fingerprint_state
+    status:
+      name: "Fingerprint State"
+      web_server:
+        sorting_group_id: sorting_group_fingerprint_state
+    capacity:
+      name: "Fingerprint Capacity"
+      web_server:
+        sorting_group_id: sorting_group_fingerprint_state
+    security_level:
+      name: "Fingerprint Security Level"
+      web_server:
+        sorting_group_id: sorting_group_fingerprint_state
+
+binary_sensor:
+  # ON inside the night lock window (computed, so it is right again right after a reboot).
+  # From == Until means the whole day. No state until the time is valid.
+  - platform: template
+    id: close_hours
+    name: Night Lock Active
+    icon: "mdi:weather-night"
+    web_server:
+      sorting_weight: 4
+      sorting_group_id: sorting_group_night
+    lambda: |-
+      if (!id(night_lock_enabled).state) return false;
+      auto now = id(sntp_time).now();
+      if (!now.is_valid() || !id(night_from).has_state() || !id(night_until).has_state()) return {};
+      const int m = now.hour * 60 + now.minute;
+      const int f = id(night_from).hour * 60 + id(night_from).minute;
+      const int u = id(night_until).hour * 60 + id(night_until).minute;
+      if (f == u) return true;
+      return f < u ? (m >= f && m < u) : (m >= f || m < u);
+
+# Shelly BLU Door/Window (unencrypted BTHome v2, component of this repository). No MAC here: it comes from
+# "Shelly MAC" (web UI: Settings -> Door sensor). Keep this block without a sensor (empty "Shelly MAC").
+# "Status" reports the door right away; the night lock waits in night_lock_after_close.
+shelly_dw:
+  - id: door_sensor
+    door:
+      id: door_status                # "shelly_dw" is taken by the component name
+      name: Status
+      device_class: window
+      icon: mdi:door
+      # The first report after a restart counts as a change too: a door closed during the night
+      # window then still starts night_lock_after_close.
+      trigger_on_initial_state: true
+      web_server:
+        sorting_group_id: sorting_group_shelly_dw
+      on_press:
+        - script.stop: night_lock_after_close
+      on_release:
+        - script.execute: night_lock_after_close
+    battery:
+      name: Shelly Battery
+      icon: mdi:battery
+      web_server:
+        sorting_group_id: sorting_group_shelly_dw
+
+script:
+  # Door closed during the night lock window: lock after "Night Lock Delay" seconds, if it is still
+  # closed then. Opening the door stops it (restart on the next closing).
+  - id: night_lock_after_close
+    mode: restart
+    then:
+      - delay: !lambda 'return (uint32_t) (id(night_close_delay).state * 1000);'
+      - if:
+          condition:
+            and:
+              - lambda: 'return !id(door_status).has_state() || !id(door_status).state;'   # closed or unknown
+              - binary_sensor.is_on: close_hours
+          then:
+            - eqiva_key_ble.lock:
+  # --- Fingerprint sensor (optional): LED when idle ("State", "Color", "Speed", "Count") ---
+  - id: set_color
+    then:
+      - fingerprint_grow.aura_led_control:
+          state: !lambda |-
+            const auto s = id(fingerprint_led_state).current_option();
+            if (s == "BREATHING") return 1;
+            if (s == "FLASHING") return 2;
+            if (s == "ALWAYS_ON") return 3;
+            if (s == "ALWAYS_OFF") return 4;
+            if (s == "GRADUAL_ON") return 5;
+            if (s == "GRADUAL_OFF") return 6;
+            return 7;
+          speed: !lambda 'return id(fingerprint_led_speed).state;'
+          color: !lambda |-
+            const auto c = id(fingerprint_led_color).current_option();
+            if (c == "RED") return 1;
+            if (c == "BLUE") return 2;
+            if (c == "PURPLE") return 3;
+            if (c == "GREEN") return 4;
+            if (c == "YELLOW") return 5;
+            if (c == "CYAN") return 6;
+            return 7;
+          count: !lambda 'return id(fingerprint_led_count).state;'

@@ -48,7 +48,7 @@ web_server:
 
 ota:
   - platform: esphome
-    password: "7ff7838674a21d7be6b41f404c399bd7"
+    password: !secret ota_password
     
 safe_mode:
 
@@ -59,7 +59,7 @@ wifi:
   # Enable fallback hotspot (captive portal) in case wifi connection fails
   ap:
     ssid: "Esphome-Eqiva-Lock"
-    password: "12345678"
+    password: !secret ap_password
   # Activate scan only after wifi connect, see https://github.com/esphome/issues/issues/2941#issuecomment-1842369092
   on_connect:
     - esp32_ble_tracker.start_scan:
