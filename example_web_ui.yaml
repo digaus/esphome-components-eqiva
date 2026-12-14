@@ -18,7 +18,7 @@
 #   empty: the night lock lambdas use id(door_status).
 # - Night lock (ESP): between "Night Lock From" and "Night Lock Until" the ESP locks the door
 #   "Night Lock Delay" seconds after it was closed; at "Night Lock From" it also locks a closed door.
-#   Both automatic locks are skipped when the lock already reports LOCKED (e.g. after a restart, when the
+#   Both automatic locks are skipped when the lock is connected and reports LOCKED (e.g. after a restart, when the
 #   door's first report counts as a closing); a lock command from the web UI or Home Assistant is always sent.
 #   From == Until means all day. Without a door sensor it only locks once at "From" (pure time lock).
 # - Firmware: upload a .bin in the web UI (Settings -> Firmware, ota platform web_server) or press
@@ -196,7 +196,7 @@ time:
           - eqiva_key_ble.status:
       # Night lock start: every minute, compare with "Night Lock From". At the start time the door is
       # locked if it is closed or its state is unknown (no sensor / MAC just changed / no frame since boot:
-      # then it is a pure time lock) and the lock does not report LOCKED already - unless it was closed only
+      # then it is a pure time lock) and the lock is not known to be locked (connected and LOCKED) - unless it was closed only
       # shortly before: then night_lock_after_close locks it after the delay (once).
       - seconds: 0
         then:
@@ -211,7 +211,7 @@ time:
                     condition:
                       and:
                         - lambda: 'return !id(door_status).has_state() || !id(door_status).state;'
-                        - lambda: 'return id(lock_state).state != "LOCKED";'   # already locked: no second lock command
+                        - lambda: 'return !(id(lock_ble_state).state == "ESTABLISHED" && id(lock_state).state == "LOCKED");'   # connected and locked: no second lock command
                         - not:
                             script.is_running: night_lock_after_close
                     then:
@@ -1029,6 +1029,7 @@ text_sensor:
       web_server:
         sorting_group_id: sorting_group_lock_state
     lock_ble_state:
+      id: lock_ble_state             # ESTABLISHED = connected (night lock check)
       name: "Lock BLE State"
       icon: "mdi:bluetooth-settings"
       web_server:
@@ -1227,7 +1228,7 @@ shelly_dw:
 
 script:
   # Door closed during the night lock window: lock after "Night Lock Delay" seconds, if it is still
-  # closed then and the lock does not report LOCKED already (e.g. after a restart, when the door's first report
+  # closed then and the lock is not known to be locked (connected and LOCKED; e.g. after a restart, when the door's first report
   # counts as a closing). Opening the door stops it (restart on the next closing).
   - id: night_lock_after_close
     mode: restart
@@ -1237,7 +1238,7 @@ script:
           condition:
             and:
               - lambda: 'return !id(door_status).has_state() || !id(door_status).state;'   # closed or unknown
-              - lambda: 'return id(lock_state).state != "LOCKED";'   # already locked: no second lock command
+              - lambda: 'return !(id(lock_ble_state).state == "ESTABLISHED" && id(lock_state).state == "LOCKED");'   # connected and locked: no second lock command
               - binary_sensor.is_on: close_hours
           then:
             - eqiva_key_ble.lock:

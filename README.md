@@ -139,7 +139,7 @@ simply shows no door sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contai
 
 The night lock is run by the ESP: between "Night Lock From" and "Night Lock Until" it locks the door "Night
 Lock Delay" seconds after the door was closed, and at "Night Lock From" it also locks a closed door
-(From == Until means all day). Both automatic locks are skipped when the lock already reports LOCKED; a lock
+(From == Until means all day). Both automatic locks are skipped when the lock is connected and reports LOCKED; a lock
 command from the web UI or Home Assistant is always sent. Without a door sensor keep the `shelly_dw:` block of the example and leave
 "Shelly MAC" empty: the ESP then only locks once at "Night Lock From".
 
