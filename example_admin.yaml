@@ -10,6 +10,8 @@
 # - User programs (access times of "timed" users): "Mo-Fr 0700-0800,1300-1900; Sa,Su 0900-2100", "none" = no access.
 #   Days not listed have no access. Read one user with lock_read_user_program, the sensor shows "<user>: <program>".
 # - Call the actions in Home Assistant under Developer tools -> Actions ("ESPHome: ...").
+# - The lock log is read only when asked: lock_read_log, or every 5 minutes while "Lock Log Auto Read" is on
+#   (interval: below). New entries update "Lock Last Log Entry" and fire on_log_entry.
 
 esphome:
   name: esphome-eqiva-admin
@@ -101,6 +103,14 @@ api:
       then:
         - eqiva_key_ble.request_mount_options:
             id: key_ble
+    - action: lock_read_log
+      then:
+        - eqiva_key_ble.request_log:
+            id: key_ble
+    - action: lock_show_log
+      then:
+        - eqiva_key_ble.publish_log:   # last complete read, no Bluetooth traffic
+            id: key_ble
 
 ota:
   - platform: esphome
@@ -134,6 +144,17 @@ eqiva_ble:
 
 eqiva_key_ble:
   id: key_ble
+  # Every new lock log entry (oldest first) as a Home Assistant event "esphome.eqiva_log".
+  on_log_entry:
+    - homeassistant.event:
+        event: esphome.eqiva_log
+        data:
+          user: !lambda 'return std::to_string(user);'
+          name: !lambda 'return name;'
+          source: !lambda 'return source;'
+          action: !lambda 'return action;'
+          result: !lambda 'return result;'
+          timestamp: !lambda 'return timestamp;'
 
 time:
   - platform: sntp
@@ -160,6 +181,27 @@ button:
     on_press:
       - eqiva_key_ble.request_user_list:
           id: key_ble
+
+switch:
+  - platform: template
+    id: log_auto_read
+    name: "Lock Log Auto Read"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+# Check the lock log for new entries while "Lock Log Auto Read" is on. publish: false skips the
+# "Lock Log" pages; an unchanged first page ends the check after one request. The first read after
+# boot only takes the current state (no on_log_entry for older entries).
+interval:
+  - interval: 5min
+    then:
+      - if:
+          condition:
+            switch.is_on: log_auto_read
+          then:
+            - eqiva_key_ble.request_log:
+                id: key_ble
+                publish: false
 
 text:
   - platform: template
@@ -210,6 +252,10 @@ text_sensor:
       name: "Lock Mount Options"        # e.g. LEFT,VERTICAL,2 (direction, key position, turns)
     user_program:
       name: "Lock User Program"         # last read user, e.g. 2: Tu,Fr 0800-1200
+    lock_log:
+      name: "Lock Log"                  # pages of the last read, e.g. 0:26121218303U,...;end (on request)
+    last_log_entry:
+      name: "Lock Last Log Entry"       # e.g. 2026-12-12 18:30 Dirk: unlock
 
 lock:
   - platform: template

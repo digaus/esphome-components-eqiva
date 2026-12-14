@@ -40,9 +40,10 @@ class EqivaKeyBle : public BLEClientBase {
     void ecoRequestConnect();
     void applyBalancedParams();
     void requestStatus();
-    // Read requests (status, user list, auto-relock program, mount options, user program) never replace a pending message.
+    // Read requests (status, user list, auto-relock program, mount options, user program, log page) never replace a pending message.
     static bool isReadRequest(char id) {
-        return id == (char) 0x82 || id == (char) 0x8B || id == (char) 0x95 || id == (char) 0x84 || id == (char) 0x92;
+        return id == (char) 0x82 || id == (char) 0x8B || id == (char) 0x95 || id == (char) 0x84 || id == (char) 0x92 ||
+               id == (char) 0x98;
     }
 
     // All text sensors are optional in the YAML schema, so every publish must be null-safe.
@@ -141,6 +142,39 @@ class EqivaKeyBle : public BLEClientBase {
     bool programAwaitingAnswer{false};
     uint8_t programReadMask{0};   // users whose program read is pending (bit n = user n), read one at a time
     void sendNextProgramWrite(uint32_t now);
+    // Lock log (0x98/0x99): read page by page like the app, then page 0 again - if it changed, an entry
+    // was written during the read (the pages shift) and the read starts again. New entries = difference
+    // to the last complete read.
+    static constexpr uint8_t REFRESH_LOG = 32;
+    static constexpr uint32_t LOG_PAGE_RETRY_MS = 4000;     // page request repeated without an answer
+    static constexpr uint8_t LOG_PAGE_RETRIES = 2;
+    static constexpr uint8_t LOG_MAX_RESTARTS = 3;          // after a failed consistency check
+    static constexpr uint32_t LOG_READ_TIMEOUT_MS = 90000;  // read dropped after this long without a page
+    int8_t logPage{-1};              // page being read, -1 = no read running
+    bool logVerifying{false};        // logPage 0 is the consistency check after the last page
+    bool logPageSent{false};         // request for logPage sent, its answer not received yet
+    bool logPageAsked{false};        // a request for logPage went out in this read (a late answer still counts)
+    uint32_t logPageSentAt{0};
+    uint8_t logPageRetries{0};
+    uint8_t logRestarts{0};
+    uint8_t logFirstPageCount{0};    // entries of the read's first page 0 (compared by the check)
+    uint32_t logActivityAt{0};       // start of the read or last page received
+    bool logPublishPages{false};     // publish the pages when this read is complete (request_log)
+    bool logReadAgain{false};        // another read was asked for while this one ran
+    bool logReadAgainPublish{false};
+    bool logBaseline{false};         // logKnown holds a complete read
+    bool logKnownNewestFirst{false}; // order of logKnown (the quick check needs newest first)
+    bool logUserNames{false};        // last_log_entry / on_log_entry configured: read the user names at connect
+    int8_t logPublishNext{-1};       // next lock_log page to publish (one per watchdog tick), -1 = none
+    std::vector<eq3admin::LogEntry> logRead;   // entries of the running read
+    std::vector<eq3admin::LogEntry> logKnown;  // entries of the last complete read
+    CallbackManager<void(int, std::string, std::string, std::string, std::string, std::string)> logEntryCallback;
+    void startLogRead(bool publishPages, bool sendNow);
+    void sendLogPage();
+    void handleLogPage(const std::string &payload);
+    void finishLogRead();
+    void dropLogRead(const char *why);
+    void publishNextLogPage();
 #endif
     eQ3Message::Message *currentMsg{nullptr};
     bool requestPair{false};
@@ -247,6 +281,19 @@ class EqivaKeyBle : public BLEClientBase {
         void set_user_program_sensor(text_sensor::TextSensor *user_program_sensor) { this->user_program_sensor_ = user_program_sensor; }
         void set_user_list_sensor(text_sensor::TextSensor *user_list_sensor) { this->user_list_sensor_ = user_list_sensor; }
         void set_auto_relock_program_sensor(text_sensor::TextSensor *auto_relock_program_sensor) { this->auto_relock_program_sensor_ = auto_relock_program_sensor; }
+        // Reads the log when asked (no automatic reads: poll from the YAML, e.g. interval:). Reports new
+        // entries (last_log_entry, on_log_entry); publishPages also publishes all pages to lock_log.
+        void requestLog(bool publishPages);
+        void publishLog();
+        void set_lock_log_sensor(text_sensor::TextSensor *lock_log_sensor) { this->lock_log_sensor_ = lock_log_sensor; }
+        void set_last_log_entry_sensor(text_sensor::TextSensor *last_log_entry_sensor) {
+          this->last_log_entry_sensor_ = last_log_entry_sensor;
+          this->logUserNames = true;
+        }
+        template<typename F> void add_on_log_entry_callback(F &&callback) {
+          this->logEntryCallback.add(std::forward<F>(callback));
+          this->logUserNames = true;
+        }
 #endif
 
         void set_state(esphome::esp32_ble_tracker::ClientState st) {
@@ -278,6 +325,8 @@ class EqivaKeyBle : public BLEClientBase {
         text_sensor::TextSensor *auto_relock_program_sensor_{nullptr};
         text_sensor::TextSensor *mount_options_sensor_{nullptr};
         text_sensor::TextSensor *user_program_sensor_{nullptr};
+        text_sensor::TextSensor *lock_log_sensor_{nullptr};
+        text_sensor::TextSensor *last_log_entry_sensor_{nullptr};
 #endif
 
 };
@@ -460,6 +509,19 @@ class EqivaSetUserProgram : public Action<Ts...>, public Parented<EqivaKeyBle> {
   TEMPLATABLE_VALUE(std::string, program)
  public:
   void play(const Ts &...x) override { this->parent_->setUserProgram(this->user_id_.value(x...), this->program_.value(x...)); }
+};
+
+template<typename... Ts>
+class EqivaRequestLog : public Action<Ts...>, public Parented<EqivaKeyBle> {
+  TEMPLATABLE_VALUE(bool, publish)
+ public:
+  void play(const Ts &...x) override { this->parent_->requestLog(this->publish_.value(x...)); }
+};
+
+template<typename... Ts>
+class EqivaPublishLog : public Action<Ts...>, public Parented<EqivaKeyBle> {
+ public:
+  void play(const Ts &...x) override { this->parent_->publishLog(); }
 };
 #endif
 
