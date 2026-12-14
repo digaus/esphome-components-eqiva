@@ -21,6 +21,8 @@ CONF_USER_RIGHTS = "user_rights"
 CONF_AUTO_RELOCK_MODE = "auto_relock_mode"
 CONF_USER_LIST = "user_list"
 CONF_AUTO_RELOCK_PROGRAM = "auto_relock_program"
+CONF_MOUNT_OPTIONS = "mount_options"
+CONF_USER_PROGRAM = "user_program"
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -56,6 +58,12 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_AUTO_RELOCK_PROGRAM): text_sensor.text_sensor_schema(
             entity_category=ENTITY_CATEGORY_NONE,
         ),
+        cv.Optional(CONF_MOUNT_OPTIONS): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_NONE,
+        ),
+        cv.Optional(CONF_USER_PROGRAM): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_NONE,
+        ),
     }
 )
 
@@ -64,7 +72,7 @@ async def to_code(config):
     hub = await cg.get_variable(config[CONF_EQIVA_KEY_BLE_ID])
 
     # These sensors need the administration code.
-    if CONF_USER_LIST in config or CONF_AUTO_RELOCK_PROGRAM in config:
+    if any(k in config for k in (CONF_USER_LIST, CONF_AUTO_RELOCK_PROGRAM, CONF_MOUNT_OPTIONS, CONF_USER_PROGRAM)):
         cg.add_define(ADMIN_DEFINE)
 
     for key in [
@@ -78,6 +86,8 @@ async def to_code(config):
         CONF_AUTO_RELOCK_MODE,
         CONF_USER_LIST,
         CONF_AUTO_RELOCK_PROGRAM,
+        CONF_MOUNT_OPTIONS,
+        CONF_USER_PROGRAM,
     ]:
         if key not in config:
             continue

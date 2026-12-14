@@ -30,9 +30,12 @@ POWER_MODES = {"fast": 0, "balanced": 1, "eco": 2}
 
 CONF_RIGHTS = "rights"
 CONF_UNTIL = "until"
+CONF_PROGRAM = "program"
 ADMIN_DEFINE = "USE_EQIVA_KEY_BLE_ADMIN"
 USER_RIGHTS = ["blocked", "timed", "permanent", "admin"]
 RELOCK_MODES = ["normal", "always", "program"]
+DAY_NAMES = ["mo", "tu", "we", "th", "fr", "sa", "su"]
+WHITESPACE = " \t\n\r\f\v"  # the C isspace() set in the C locale, as trimmed by eq3admin
 
 
 def validate_quarter_hour(value):
@@ -47,6 +50,63 @@ def validate_user_name(value):
     value = cv.string_strict(value)
     if len(value.encode("utf-8")) > 20:
         raise cv.Invalid("User names are limited to 20 bytes (UTF-8)")
+    return value
+
+
+def _parse_clock(text):
+    """HHMM or HH:MM in 5-minute steps, 00:00-24:00 -> minutes, else None."""
+    text = text.strip(WHITESPACE)
+    if len(text) == 5 and text[2] == ":":
+        text = text[:2] + text[3:]
+    if len(text) != 4 or not all(c in "0123456789" for c in text):  # ASCII only, like the C++ parser
+        return None
+    hours, minutes = int(text[:2]), int(text[2:])
+    if minutes > 59 or minutes % 5:
+        return None
+    value = hours * 60 + minutes
+    return value if value <= 1440 else None
+
+
+def validate_user_program(value):
+    """Same grammar as eq3admin::parseUserProgram (keep both in sync)."""
+    value = cv.string_strict(value)
+    text = value.strip(WHITESPACE)
+    if not text:
+        raise cv.Invalid("Empty program; use 'none' to remove all access times")
+    if text.lower() == "none":
+        return value
+    seen = set()
+    for group in text.split(";"):
+        group = group.strip(WHITESPACE)
+        pos = next((i for i, c in enumerate(group) if c in "0123456789"), -1)
+        if pos <= 0:
+            raise cv.Invalid(f"'{group}': expected '<days> <periods>', e.g. 'Mo-Fr 0700-0800,1300-1900'")
+        days = set()
+        for item in group[:pos].split(","):
+            first, sep, last = item.strip(WHITESPACE).lower().partition("-")
+            first, last = first.strip(WHITESPACE), last.strip(WHITESPACE)
+            if sep and not last:
+                raise cv.Invalid(f"Unknown day or range '{item.strip(WHITESPACE)}' (Mo Tu We Th Fr Sa Su)")
+            last = last or first
+            if first not in DAY_NAMES or last not in DAY_NAMES or DAY_NAMES.index(last) < DAY_NAMES.index(first):
+                raise cv.Invalid(f"Unknown day or range '{item.strip(WHITESPACE)}' (Mo Tu We Th Fr Sa Su)")
+            days.update(range(DAY_NAMES.index(first), DAY_NAMES.index(last) + 1))
+        previous_until, count = -1, 0
+        for period in group[pos:].split(","):
+            start_text, sep, end_text = period.strip(WHITESPACE).partition("-")
+            start, end = _parse_clock(start_text), _parse_clock(end_text)
+            if not sep or start is None or end is None or start >= end:
+                raise cv.Invalid(
+                    f"Period '{period.strip(WHITESPACE)}': expected HHMM-HHMM in 5-minute steps, from before until"
+                )
+            if start <= previous_until:
+                raise cv.Invalid(f"Periods in '{group}' must be ascending and must not overlap or touch")
+            previous_until, count = end, count + 1
+        if count > 3:
+            raise cv.Invalid(f"At most 3 periods per day ('{group}')")
+        if days & seen:
+            raise cv.Invalid(f"'{group}': a day appears twice")
+        seen |= days
     return value
 
 
@@ -79,6 +139,9 @@ EqivaRemoveUser = eqiva_key_ble_ns.class_("EqivaRemoveUser", automation.Action)
 EqivaSetAutoRelockMode = eqiva_key_ble_ns.class_("EqivaSetAutoRelockMode", automation.Action)
 EqivaRequestAutoRelockProgram = eqiva_key_ble_ns.class_("EqivaRequestAutoRelockProgram", automation.Action)
 EqivaSetAutoRelockProgram = eqiva_key_ble_ns.class_("EqivaSetAutoRelockProgram", automation.Action)
+EqivaRequestMountOptions = eqiva_key_ble_ns.class_("EqivaRequestMountOptions", automation.Action)
+EqivaRequestUserProgram = eqiva_key_ble_ns.class_("EqivaRequestUserProgram", automation.Action)
+EqivaSetUserProgram = eqiva_key_ble_ns.class_("EqivaSetUserProgram", automation.Action)
 
 CONFIG_SCHEMA = cv.ensure_list(
     cv.All(
@@ -371,4 +434,41 @@ async def eqiva_key_ble_set_auto_relock_program_to_code(config, action_id, templ
     var = await _admin_action(config, action_id, template_arg)
     cg.add(var.set_from(await cg.templatable(config[CONF_FROM], args, cg.std_string)))
     cg.add(var.set_until(await cg.templatable(config[CONF_UNTIL], args, cg.std_string)))
+    return var
+
+
+@automation.register_action(
+    "eqiva_key_ble.request_mount_options", EqivaRequestMountOptions, ADMIN_ID_SCHEMA, synchronous=False
+)
+async def eqiva_key_ble_request_mount_options_to_code(config, action_id, template_arg, args):
+    return await _admin_action(config, action_id, template_arg)
+
+
+@automation.register_action(
+    "eqiva_key_ble.request_user_program",
+    EqivaRequestUserProgram,
+    ADMIN_ID_SCHEMA.extend({cv.Required(CONF_USER_ID): USER_ID_VALUE}),
+    synchronous=False,
+)
+async def eqiva_key_ble_request_user_program_to_code(config, action_id, template_arg, args):
+    var = await _admin_action(config, action_id, template_arg)
+    cg.add(var.set_user_id(await cg.templatable(config[CONF_USER_ID], args, cg.int_)))
+    return var
+
+
+@automation.register_action(
+    "eqiva_key_ble.set_user_program",
+    EqivaSetUserProgram,
+    ADMIN_ID_SCHEMA.extend(
+        {
+            cv.Required(CONF_USER_ID): USER_ID_VALUE,
+            cv.Required(CONF_PROGRAM): cv.templatable(validate_user_program),
+        }
+    ),
+    synchronous=False,
+)
+async def eqiva_key_ble_set_user_program_to_code(config, action_id, template_arg, args):
+    var = await _admin_action(config, action_id, template_arg)
+    cg.add(var.set_user_id(await cg.templatable(config[CONF_USER_ID], args, cg.int_)))
+    cg.add(var.set_program(await cg.templatable(config[CONF_PROGRAM], args, cg.std_string)))
     return var

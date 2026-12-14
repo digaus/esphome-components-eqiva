@@ -8,6 +8,7 @@
 #include "esphome/core/defines.h"
 
 #include <ctime>
+#include <deque>
 #include <queue>
 #include "eQ3_constants.h"
 #include "eQ3_message.h"
@@ -39,8 +40,10 @@ class EqivaKeyBle : public BLEClientBase {
     void ecoRequestConnect();
     void applyBalancedParams();
     void requestStatus();
-    // Read requests (status, user list, auto-relock program) never replace a pending message.
-    static bool isReadRequest(char id) { return id == (char) 0x82 || id == (char) 0x8B || id == (char) 0x95; }
+    // Read requests (status, user list, auto-relock program, mount options, user program) never replace a pending message.
+    static bool isReadRequest(char id) {
+        return id == (char) 0x82 || id == (char) 0x8B || id == (char) 0x95 || id == (char) 0x84 || id == (char) 0x92;
+    }
 
     // All text sensors are optional in the YAML schema, so every publish must be null-safe.
     static void publish(text_sensor::TextSensor *sensor, const std::string &value) {
@@ -113,6 +116,8 @@ class EqivaKeyBle : public BLEClientBase {
     static constexpr uint8_t REFRESH_USERS = 1;
     static constexpr uint8_t REFRESH_PROGRAM = 2;
     static constexpr uint8_t REFRESH_STATUS = 4;
+    static constexpr uint8_t REFRESH_MOUNT = 8;
+    static constexpr uint8_t REFRESH_USER_PROGRAM = 16;
     static constexpr uint32_t ADMIN_REFRESH_DELAY_MS = 2000;
     eq3admin::UserEntry users[eq3admin::MAX_USERS];
     uint8_t refreshDue{0};        // REFRESH_* bits, handled one at a time by watchdog()
@@ -125,6 +130,17 @@ class EqivaKeyBle : public BLEClientBase {
     void publishUserList();
     void scheduleRefresh(uint8_t what);
     void runRefresh();
+    // User program writes (0x94): one per group of identical days, sent one at a time by watchdog().
+    static constexpr uint32_t PROGRAM_WRITE_MIN_MS = 500;       // between two writes
+    static constexpr uint32_t PROGRAM_ANSWER_TIMEOUT_MS = 3000; // next write without an answer after this
+    static constexpr uint32_t PROGRAM_QUEUE_TIMEOUT_MS = 60000; // unsent rest dropped after this
+    std::deque<std::string> programWrites;
+    int8_t programWriteUser{-1};
+    uint32_t programQueuedAt{0};
+    uint32_t programSentAt{0};
+    bool programAwaitingAnswer{false};
+    uint8_t programReadMask{0};   // users whose program read is pending (bit n = user n), read one at a time
+    void sendNextProgramWrite(uint32_t now);
 #endif
     eQ3Message::Message *currentMsg{nullptr};
     bool requestPair{false};
@@ -224,6 +240,11 @@ class EqivaKeyBle : public BLEClientBase {
         void setAutoRelockMode(const std::string &mode);
         void requestAutoRelockProgram();
         void setAutoRelockProgram(const std::string &from, const std::string &until);
+        void requestMountOptions();
+        void requestUserProgram(int user);
+        void setUserProgram(int user, const std::string &program);
+        void set_mount_options_sensor(text_sensor::TextSensor *mount_options_sensor) { this->mount_options_sensor_ = mount_options_sensor; }
+        void set_user_program_sensor(text_sensor::TextSensor *user_program_sensor) { this->user_program_sensor_ = user_program_sensor; }
         void set_user_list_sensor(text_sensor::TextSensor *user_list_sensor) { this->user_list_sensor_ = user_list_sensor; }
         void set_auto_relock_program_sensor(text_sensor::TextSensor *auto_relock_program_sensor) { this->auto_relock_program_sensor_ = auto_relock_program_sensor; }
 #endif
@@ -255,6 +276,8 @@ class EqivaKeyBle : public BLEClientBase {
 #ifdef USE_EQIVA_KEY_BLE_ADMIN
         text_sensor::TextSensor *user_list_sensor_{nullptr};
         text_sensor::TextSensor *auto_relock_program_sensor_{nullptr};
+        text_sensor::TextSensor *mount_options_sensor_{nullptr};
+        text_sensor::TextSensor *user_program_sensor_{nullptr};
 #endif
 
 };
@@ -416,6 +439,27 @@ class EqivaSetAutoRelockProgram : public Action<Ts...>, public Parented<EqivaKey
   TEMPLATABLE_VALUE(std::string, until)
  public:
   void play(const Ts &...x) override { this->parent_->setAutoRelockProgram(this->from_.value(x...), this->until_.value(x...)); }
+};
+
+template<typename... Ts>
+class EqivaRequestMountOptions : public Action<Ts...>, public Parented<EqivaKeyBle> {
+ public:
+  void play(const Ts &...x) override { this->parent_->requestMountOptions(); }
+};
+
+template<typename... Ts>
+class EqivaRequestUserProgram : public Action<Ts...>, public Parented<EqivaKeyBle> {
+  TEMPLATABLE_VALUE(int, user_id)
+ public:
+  void play(const Ts &...x) override { this->parent_->requestUserProgram(this->user_id_.value(x...)); }
+};
+
+template<typename... Ts>
+class EqivaSetUserProgram : public Action<Ts...>, public Parented<EqivaKeyBle> {
+  TEMPLATABLE_VALUE(int, user_id)
+  TEMPLATABLE_VALUE(std::string, program)
+ public:
+  void play(const Ts &...x) override { this->parent_->setUserProgram(this->user_id_.value(x...), this->program_.value(x...)); }
 };
 #endif
 
