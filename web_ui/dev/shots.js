@@ -1,0 +1,49 @@
+/* Screenshot driver for screenshots.sh: appended after eqiva-ui.js and a line `window.__SHOT = '<name>';`,
+   served by mock_esp.py as /0.js. Runs the steps of one shot and logs "SHOT <name> ready h=<page height>",
+   or "SHOT <name> MISSING <selector>" when an element is not there. A "crop" step logs
+   "SHOT <name> crop=<top>,<height>" of the element's card (CSS px): headless Chrome captures the page from
+   the top even after scrolling, so screenshots.sh shoots the whole page and cuts that card out. */
+(() => {
+  // Holds the page's load event: Chrome's --screenshot then captures after the steps below.
+  const img = new Image(); img.src = '/delay?ms=6000'; document.body.appendChild(img);
+  const SHOTS = {
+    'lock': [{ hash: 'schloss' }],
+    'lock-dark': [{ hash: 'schloss' }, { click: '[data-a=mode][data-v=dark]' }],
+    'lock-de': [{ hash: 'einstellungen' }, { click: '[data-a=lang][data-v=de]' }, { hash: 'schloss' }],
+    'users': [{ hash: 'benutzer' }],
+    'user-editor': [{ hash: 'benutzer' }, { click: '[data-a=editUser][data-slot="2"]' }],
+    'fingerprint': [{ hash: 'benutzer' }, { click: '[data-a=fpOpen][data-id="1"]' }],
+    'schedule': [{ hash: 'zeitplan' }],
+    'settings': [{ hash: 'einstellungen' }],
+    'log': [{ hash: 'einstellungen' }, { click: '[data-a=logShow]' }, { crop: '[data-a=logShow]', wait: 2500 }],
+    'firmware': [{ hash: 'einstellungen' }, { crop: '[data-card=firmware]' }],
+    'pairing': [{ hash: 'schloss' }],   // mock mode "unpaired": the setup wizard opens by itself
+  };
+  const READY = { pairing: '#wizard' };   // the element that shows the page is rendered (default: the tab bar)
+  const name = window.__SHOT; const steps = SHOTS[name];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = async (sel, ms) => {
+    for (let t = 0; t < ms; t += 100) { const e = document.querySelector(sel); if (e) return e; await sleep(100); }
+    return null;
+  };
+  (async () => {
+    if (!steps) { console.log(`SHOT ${name} MISSING definition`); return; }
+    const ready = READY[name] || '[data-a=tab]';
+    if (!(await waitFor(ready, 4000))) { console.log(`SHOT ${name} MISSING ${ready}`); return; }
+    for (const s of steps) {
+      // hashchange is async and route() renders then (and scrolls to the top): wait after every step.
+      if (s.hash) { location.hash = s.hash; await sleep(400); continue; }
+      const sel = s.click || s.crop; const e = await waitFor(sel, 2000);
+      if (!e) { console.log(`SHOT ${name} MISSING ${sel}`); return; }
+      if (s.click) { e.click(); await sleep(400); continue; }
+      await sleep(s.wait || 600);   // let the card finish rendering (the log pages arrive one by one)
+      // Query again: a re-render replaces the elements, and a detached one measures 0.
+      const cur = document.querySelector(sel); const box = cur && (cur.closest('section') || cur);
+      const r = box ? box.getBoundingClientRect() : { height: 0 };
+      if (!r.height) { console.log(`SHOT ${name} MISSING ${sel} (not rendered)`); return; }
+      console.log(`SHOT ${name} crop=${Math.round(r.top + window.scrollY)},${Math.round(r.height)}`);
+    }
+    await sleep(300);
+    console.log(`SHOT ${name} ready h=${document.documentElement.scrollHeight}`);
+  })();
+})();
