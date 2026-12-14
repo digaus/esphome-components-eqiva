@@ -1,322 +1,270 @@
+# ESPHome components for eQ-3 eqiva Bluetooth Smart locks
+
+Control an eQ-3 eqiva Bluetooth Smart door lock from an ESP32 with [ESPHome](https://esphome.io): lock, unlock
+and open it, pair it with its key card, manage its users and schedules, read its log - from Home Assistant or
+from a web UI that runs on the ESP itself. A Shelly BLU Door/Window sensor can tell the ESP whether the door is
+closed (night lock), and an optional fingerprint sensor can open the door.
+
 Big thanks to previous work done by:  [@MariusSchiffer](https://github.com/MariusSchiffer/esp32-keyble), [@tc-maxx](https://github.com/tc-maxx/esp32-keyble), [@lumokitho](https://github.com/lumokitho/esp32-keyble) and the original creator [@oyooyo](https://github.com/oyooyo/keyble)
 
+## Features
 
-# Example yaml:
+- **Lock control:** lock, unlock, open (pull the latch), status with battery warning; pending open/unlock
+  commands expire after `command_timeout`.
+- **Pairing with the key card:** the lock's MAC address is taken from the card's QR code; `on_pair_success`
+  stores MAC, user id and user key for the next connects.
+- **Power modes** `fast` / `balanced` / `eco` to save the lock's battery, switchable at runtime.
+- **Lock administration:** user list, rename users, set their rights (blocked / timed / permanent / admin),
+  remove users, per-user access times (week programs), auto-relock mode and program, mounting options.
+- **Lock log:** read the log on request, `on_log_entry` for every new entry (e.g. as a Home Assistant event),
+  text sensors with the last entry and the log pages.
+- **Door sensor:** `shelly_dw` reads a Shelly BLU Door/Window (BTHome v2, unencrypted), MAC changeable at runtime.
+- **Web UI** ([`web_ui/eqiva-ui.js`](web_ui/eqiva-ui.js)) embedded in the firmware: lock control with an animated
+  lock, pairing wizard, users and access times, schedules (night lock of the ESP, auto-relock of the lock),
+  log, door sensor, mounting, fingerprints and firmware updates. English and German, light and dark mode.
 
-```
-esphome:
-  name: esphome-eqiva-lock
-  friendly_name: esphome-eqiva-lock
+## Screenshots
 
-esp32:
-  variant: ESP32S3
-  board: seeed_xiao_esp32s3
-  flash_size: 8MB
-  framework:
-    type: esp-idf
-    sdkconfig_options:
-      CONFIG_BOOTLOADER_WDT_TIME_MS: "60000"
+| Lock | Users | Schedule | Settings |
+|---|---|---|---|
+| <img src="web_ui/screenshots/lock.png" width="200" alt="Lock tab"> | <img src="web_ui/screenshots/users.png" width="200" alt="Users tab"> | <img src="web_ui/screenshots/schedule.png" width="200" alt="Schedule tab"> | <img src="web_ui/screenshots/settings.png" width="200" alt="Settings tab"> |
 
-# Enable logging
-logger:
-  hardware_uart: USB_SERIAL_JTAG
+| User and access times | Fingerprint | Log | Firmware update |
+|---|---|---|---|
+| <img src="web_ui/screenshots/user-editor.png" width="200" alt="User editor with access times"> | <img src="web_ui/screenshots/fingerprint.png" width="200" alt="Fingerprint details"> | <img src="web_ui/screenshots/log.png" width="200" alt="Lock log"> | <img src="web_ui/screenshots/firmware.png" width="200" alt="Firmware update"> |
 
-# Enable Home Assistant API
-api:
-  encryption:
-    key: "44535345342523452354235dfasgfgdfatre="
-        
+| Pairing wizard | Dark mode | German |
+|---|---|---|
+| <img src="web_ui/screenshots/pairing.png" width="200" alt="Pairing wizard"> | <img src="web_ui/screenshots/lock-dark.png" width="200" alt="Lock tab in dark mode"> | <img src="web_ui/screenshots/lock-de.png" width="200" alt="Lock tab in German"> |
+
+The screenshots show demo data from the development mock ([`web_ui/dev/`](web_ui/dev)).
+
+## Requirements
+
+- ESP32 with Bluetooth LE. Each lock needs one BLE connection slot of the ESP.
+- ESPHome (tested with 2026.11) with the ESP-IDF framework.
+- An eQ-3 eqiva Bluetooth Smart lock and its key card (for pairing).
+- Optional: Shelly BLU Door/Window with BTHome encryption switched off.
+- Optional: a fingerprint sensor supported by ESPHome's
+  [`fingerprint_grow`](https://esphome.io/components/fingerprint_grow/) (e.g. R503).
+
+## Quick start
+
+1. Add the components to your YAML:
+   ```yaml
+   external_components:
+     - source: github://digaus/esphome-components-eqiva
+   ```
+2. Start from one of the examples: [`example.yaml`](example.yaml) (lock control and pairing) or
+   [`example_web_ui.yaml`](example_web_ui.yaml) (everything, with the web UI). Put the secrets they use into
+   your `secrets.yaml` and flash the ESP.
+3. Pair the lock (next section).
+
+### Pairing
+
+For connecting we need the lock's MAC address, a user id and a user key. User id and user key are created by
+the lock while pairing, for which we need the **card key**: the content of the QR code on the key card,
+`M` + 12 hex digits lock MAC + `K` + 32 hex digits key. Pairing takes the lock MAC from the card key.
+
+With the web UI: open the ESP's web page; the setup wizard asks for the card key and guides through pairing.
+
+Without the web UI:
+1. Start pairing on the lock (hold the open button for 5 seconds).
+2. Enter the card key (scan the QR code of the card and copy the result) into "Pairing Card Key".
+3. Press "Pair".
+4. The ESP pairs; `on_pair_success` stores MAC, user id and user key for the next connects. Without
+   `on_pair_success`: copy the values shown by the "Mac Address", "Current User ID" and "Current User Key"
+   text sensors to the respective inputs.
+
+If a pairing fails, press "Connect" to continue with the stored lock. Configs from before the card-key pairing
+that pass `mac_address:` to `eqiva_key_ble.pair` keep working: the option is deprecated (warning at validation)
+and only used when the card key contains no MAC.
+
+## Web UI
+
+[`web_ui/eqiva-ui.js`](web_ui/eqiva-ui.js) is a single JavaScript file that ESPHome's web server (version 3)
+embeds and serves instead of its own entity table. It talks to the ESP like ESPHome's own page (state events
+from `/events`, commands as `POST /<domain>/<name>/<action>`), so it needs no internet and no Home Assistant.
+It replaces the old `www.js` / `style.css` of this repository, which were removed.
+
+Installation: copy `web_ui/eqiva-ui.js` next to your YAML (Home Assistant: `/config/esphome/eqiva-ui.js`) and
+configure the web server like this:
+
+```yaml
 web_server:
   port: 80
   version: 3
-  local: true
-  sorting_groups:
-    - id: sorting_group_lock_mac
-      name: "Lock Mac Address"
-      sorting_weight: -10
-    - id: sorting_group_lock_pair
-      name: "Lock Pair"
-      sorting_weight: -9
-    - id: sorting_group_lock_connect
-      name: "Lock Connect"
-      sorting_weight: -8
-    - id: sorting_group_lock_state
-      name: "Lock State"
-      sorting_weight: -7
-    - id: sorting_group_lock_settings
-      name: "Lock Settings"
-      sorting_weight: -6
+  local: false        # do not embed ESPHome's own interface (about 78 KB of flash)
+  js_url: ""          # load nothing from the internet
+  js_include: eqiva-ui.js
+  auth:               # recommended: the page can open the door
+    username: !secret web_username
+    password: !secret web_password
+    type: digest
+```
 
-ota:
-  - platform: esphome
-    password: "12345678912324234234234432"
-    
-safe_mode:
+- **Flash:** the UI takes about 56 KB (gzip). [`example_web_ui.yaml`](example_web_ui.yaml) with every part
+  (fingerprint sensor and both firmware update paths included) uses about 1.73 MB, 94.5 % of the 1.8 MB app
+  partition of a 4 MB ESP32 - fine for the example, but little room for more components. Boards with 8 MB
+  flash, or leaving out optional parts, give more room.
+- **Languages and theme:** English and German, chosen by the browser language or under Settings -> Device;
+  light/dark/automatic in the header.
+- **Firmware updates from the UI:** Settings -> Firmware. Upload a `.bin` (needs `ota: - platform: web_server`)
+  or enter a base URL and press "Firmware Update" (needs `ota: - platform: http_request` and `http_request:`):
+  the ESP loads `<url>.bin` and checks it against `<url>.md5`, a file that contains exactly the 32-character
+  MD5 hash. A firmware image contains your Wi-Fi credentials - do not host it publicly.
 
-wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
-  # output_power: 8.5
-  # Enable fallback hotspot (captive portal) in case wifi connection fails
-  ap:
-    ssid: "Esphome-Eqiva-Lock"
-    password: "12345678"
-  # Activate scan only after wifi connect, see https://github.com/esphome/issues/issues/2941#issuecomment-1842369092
-    on_connect:
-    - esp32_ble_tracker.start_scan:
-        continuous: true
-    - eqiva_key_ble.connect:
-        mac_address: !lambda 'return id(mac_address).state;' 
-        user_id: !lambda 'return id(user_id).state;'
-        user_key: !lambda 'return id(user_key).state;'
+### Entity names
 
-  on_disconnect:
-    - esp32_ble_tracker.stop_scan:
+The UI finds every part by the entity **name**: ESPHome's web server identifies entities by domain and name
+only (the YAML `id:` never reaches the browser). Keep the names exactly as below - a renamed entity makes its
+part disappear. Parts whose entities are missing are hidden, so a YAML without, for example, a door sensor
+simply shows no door sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them.
 
+| Part | Entities (`domain/name`) | Shown when present |
+|---|---|---|
+| Lock | `lock/Lock`, `text_sensor/Lock State`, `text_sensor/Low Battery`, `text_sensor/Lock BLE State`, `button/Request Status`, `sensor/Lock Status Uptime`, `sensor/Uptime Sensor` | always |
+| Connection | `text/Mac Address`, `number/User ID`, `text/User Key`, `text_sensor/Current User ID`, `button/Connect`, `button/Disconnect`, `button/Reset Lock Connection` | always |
+| Pairing (wizard) | `text/Pairing Card Key`, `button/Pair` | both |
+| Mounting | `select/Close Direction`, `select/Key Position`, `select/Turns`, `button/Save`, `text_sensor/Mount Options` | `select/Close Direction` and `button/Save` |
+| Door sensor | `binary_sensor/Status`, `sensor/Shelly Battery`, `text/Shelly MAC` | `binary_sensor/Status` or `text/Shelly MAC` |
+| Night lock (ESP) | `switch/Night Lock`, `time/Night Lock From`, `time/Night Lock Until`, `number/Night Lock Delay`, `binary_sensor/Night Lock Active` | `switch/Night Lock` |
+| Auto-relock (lock) | `select/Auto-Relock Mode`, `text_sensor/Auto-Relock Program`, `time/Auto-Relock From`, `time/Auto-Relock Until`, `button/Refresh Auto-Relock Program`, `button/Save Auto-Relock Program` | `select/Auto-Relock Mode` |
+| Users | `text_sensor/Users`, `text_sensor/ESP Rights`, `button/Refresh Users` | `text_sensor/Users` |
+| User administration | `number/Admin User Slot`, `text/New User Name`, `select/New User Rights`, `button/Rename User`, `button/Set User Rights`, `button/Remove User`, `switch/Confirm Remove User` | `number/Admin User Slot` |
+| Access times | `text_sensor/User Program`, `text/User Program Text`, `button/Read User Program`, `button/Save User Program` | `text_sensor/User Program`, `button/Read User Program` and `number/Admin User Slot` |
+| Log | `text_sensor/Lock Log`, `text_sensor/Last Log Entry`, `button/Read Log`, `button/Show Log`, `switch/Log Auto Read` | `text_sensor/Lock Log` and `button/Show Log` |
+| Fingerprints | `text_sensor/Finger Event`, `text/Finger Names`, `number/Finger ID`, `number/Num Scans`, `button/Enroll`, `button/Cancel enroll`, `button/Remove finger`, `button/Remove all`, `sensor/Fingerprint Count`, `sensor/Fingerprint Capacity`, `sensor/Fingerprint Security Level`, `sensor/Fingerprint Last Finger ID`, `sensor/Fingerprint Last Confidence`, `select/State`, `select/Color`, `button/Set Color` | `text_sensor/Finger Event`, `number/Finger ID` and `button/Enroll` |
+| Firmware | `text/Firmware URL`, `button/Firmware Update` (URL update); `ota: - platform: web_server` (upload, no entity) | either |
 
-captive_portal:
+The night lock is run by the ESP: between "Night Lock From" and "Night Lock Until" it locks the door "Night
+Lock Delay" seconds after the door was closed, and at "Night Lock From" it also locks a closed door
+(From == Until means all day). Without a door sensor keep the `shelly_dw:` block of the example and leave
+"Shelly MAC" empty: the ESP then only locks once at "Night Lock From".
 
-external_components:
-  - source: github://digaus/esphome-components-eqiva
+## Configuration reference
 
-esp32_ble_tracker:
-  id: ble_tracker
-  scan_parameters:
-    window: 300ms
-    continuous: false
+### `eqiva_ble`
 
-# used for discovering the lock and get the mac_address, check logger for it
+```yaml
 eqiva_ble:
+```
 
+Logs every eqiva lock it sees with its MAC address (`Found Eqiva device (MAC: …)`), which helps to find a lock.
+Needs `esp32_ble_tracker`.
+
+### `eqiva_key_ble`
+
+```yaml
 eqiva_key_ble:
   id: key_ble
-  # After a confirmed pairing: keep MAC, user id and user key for the next connects.
+  power_mode: fast
   on_pair_success:
     - text.set: {id: mac_address, value: !lambda 'return mac;'}
     - number.set: {id: user_id, value: !lambda 'return user_id;'}
     - text.set: {id: user_key, value: !lambda 'return user_key;'}
-
-time:
-  - platform: sntp
-    id: sntptime
-    # ...
-    on_time:
-      # Every 3 minutes
-      - seconds: 0
-        minutes: /3
-        then:
-          - eqiva_key_ble.status:
-
-
-button:
-  - platform: template
-    id: ble_settings
-    name: Connect
-    web_server:
-      sorting_weight: -1
-      sorting_group_id: sorting_group_lock_connect
-    icon: "mdi:access-point-check"
-    on_press:
-      - eqiva_key_ble.connect:
-          mac_address: !lambda 'return id(mac_address).state;' 
-          user_id: !lambda 'return id(user_id).state;'
-          user_key: !lambda 'return id(user_key).state;'
-  - platform: template
-    id: ble_disconnect
-    name: Disconnect
-    web_server:
-      sorting_weight: -1
-      sorting_group_id: sorting_group_lock_connect
-    icon: "mdi:access-point-off"
-    on_press:
-      - eqiva_key_ble.disconnect:
-  - platform: template
-    id: ble_pair
-    name: Pair
-    web_server:
-      sorting_weight: -1
-      sorting_group_id: sorting_group_lock_pair
-    icon: "mdi:access-point-plus"
-    on_press:
-      - eqiva_key_ble.pair:
-          card_key: !lambda 'return id(card_key).state;'   # the lock MAC is taken from the card key
-
-
-  - platform: template
-    id: lock_settings
-    web_server:
-      sorting_weight: -1
-      sorting_group_id: sorting_group_lock_settings
-    name: Save
-    icon: "mdi:check-underline"
-    on_press:
-      - eqiva_key_ble.settings:
-          turn_left: !lambda 'return id(direction).current_option() == "Left";' 
-          key_horizontal: !lambda 'return id(position).current_option() == "Horizontal";'
-          lock_turns: !lambda 'return atoi(id(turns).current_option().c_str());'
-
-
-text:
-  - platform: template
-    icon: "mdi:info"
-    mode: text
-    name: User Key
-    web_server:
-      sorting_group_id: sorting_group_lock_connect
-    id: user_key
-    optimistic: true
-    restore_value: true
-  - platform: template
-    icon: "mdi:info"
-    mode: text
-    name: Mac Address
-    web_server:
-      sorting_group_id: sorting_group_lock_mac
-    id: mac_address
-    optimistic: true
-    restore_value: true
-  - platform: template
-    icon: "mdi:info"
-    mode: text
-    name: Pairing Card Key
-    web_server:
-      sorting_group_id: sorting_group_lock_pair
-    id: card_key
-    optimistic: true
-                  
-number:
-  - platform: template
-    icon: "mdi:info"
-    mode: box
-    name: User ID
-    web_server:
-      sorting_group_id: sorting_group_lock_connect
-    id: user_id
-    max_value: 7
-    min_value: 0
-    step: 1
-    optimistic: true
-    restore_value: true
-  
-select:
-  - platform: template
-    icon: "mdi:info"
-    name: Close Direction
-    web_server:
-      sorting_group_id: sorting_group_lock_settings
-    id: direction
-    options:
-     - "Left"
-     - "Right"
-    optimistic: true
-  - platform: template
-    icon: "mdi:info"
-    name: Key Position
-    web_server:
-      sorting_group_id: sorting_group_lock_settings
-    id: position
-    options:
-     - "Vertical"
-     - "Horizontal"
-    optimistic: true
-  - platform: template
-    icon: "mdi:info"
-    name: Turns
-    web_server:
-      sorting_group_id: sorting_group_lock_settings
-    id: turns
-    options:
-     - "1"
-     - "2"
-     - "3"
-     - "4"
-    optimistic: true
-
-
-text_sensor:
-  - platform: eqiva_key_ble
-    mac_address:
-      icon: "mdi:info"
-      name: "Mac Address"
-      web_server:
-        sorting_group_id: sorting_group_lock_state
-    lock_status:
-      icon: "mdi:info"
-      id: lock_state
-      name: "Lock State"
-      web_server:
-        sorting_group_id: sorting_group_lock_state
-    low_battery:
-      name: "Low Battery"
-      web_server:
-        sorting_group_id: sorting_group_lock_state
-    lock_ble_state:
-      name: "Lock BLE State"
-      icon: mdi:bluetooth-settings
-      web_server:
-        sorting_group_id: sorting_group_lock_state
-    user_id:
-      icon: "mdi:info"
-      name: "Current User ID"
-      web_server:
-        sorting_group_id: sorting_group_lock_state
-    user_key:
-      icon: "mdi:info"
-      name: "Current User Key"
-      web_server:
-        sorting_group_id: sorting_group_lock_state
-  
-lock:
-  - platform: template
-    icon: "mdi:lock"
-    web_server:
-          sorting_group_id: sorting_group_lock_state
-    name: "Lock"
-    lambda: |-
-      if (id(lock_state).state == "LOCKED") {
-        return LOCK_STATE_LOCKED;
-      } else if (id(lock_state).state == "UNLOCKED" || id(lock_state).state == "OPENED") {
-        return LOCK_STATE_UNLOCKED;
-      } else if(id(lock_state).state == "MOVING") {
-        return {};
-      } else if (id(lock_state).state == "UNKNOWN") {
-        return LOCK_STATE_JAMMED;
-      } 
-      return LOCK_STATE_LOCKED;
-    lock_action:
-      - eqiva_key_ble.lock:
-    unlock_action:
-      - eqiva_key_ble.unlock:
-    open_action:
-      - eqiva_key_ble.open:
- 
-
-sensor:
-  - platform: internal_temperature
-    name: "Internal Temperature"
-    icon: mdi:thermometer
-  - platform: uptime
-    name: Uptime Sensor
-
-  
 ```
 
+Several locks: give each entry its own `id` (a list, see [`example_eco_two_locks.yaml`](example_eco_two_locks.yaml))
+and pass `id:` to the actions.
 
+| Option | Default | Meaning |
+|---|---|---|
+| `mac_address` | - | Lock MAC for a fixed configuration; usually passed at runtime with `eqiva_key_ble.connect`. |
+| `user_id` | `255` (none) | User id `0`-`7` for a fixed configuration. |
+| `user_key` | `""` | User key for a fixed configuration. |
+| `command_timeout` | `20s` | Pending open/unlock commands expire after this time; `0s` disables the expiry. |
+| `power_mode` | `fast` | `fast`: always connected. `balanced`: connected, but asks the lock for a longer connection interval while idle. `eco`: connected only on demand. |
+| `balanced_interval` | `100ms` | Connection interval in `balanced` mode (10-500 ms); a command can take up to one interval longer. |
+| `idle_timeout` | `10s` | `eco`: disconnect after this time without activity (at least 5 s). |
+| `eco_status_interval` | `1h` | `eco`: status request interval; `0s` = off, otherwise at least 60 s. |
+| `on_pair_success` | - | After a confirmed pairing. Variables: `user_id` (int), `user_key`, `mac` (strings). |
+| `on_log_entry` | - | For every new log entry, oldest first, found by `eqiva_key_ble.request_log` (the first read after boot only takes the current state). Variables: `user` (int), `name`, `source`, `action`, `result`, `timestamp` (strings). |
 
-# Initial Pairing:
-Please do previous steps first!
+The power mode can be switched at runtime with `id(key_ble).set_power_mode(0|1|2)` (fast/balanced/eco), see
+[`example_power_mode_select.yaml`](example_power_mode_select.yaml).
 
-For connecting and controlling a lock we need the mac_address, the user_id and the user_key.
-The user_id and user_key can only be retrieved while pairing, for which we need the card_key (the content of the QR code
-on the key card: `M` + 12 hex digits lock MAC + `K` + 32 hex digits key). Pairing takes the lock MAC from the card key.
+**Actions** (all take an optional `id:` of the lock; values can be templated with `!lambda`):
 
-1. Start pairing on the lock (hold open button for 5 seconds)
-2. Enter card_key (scan the QR code of the card and copy the result) in the input
-3. Press Pair Button on UI
-4. ESP pairs; `on_pair_success` (see above) stores mac_address, user_id and user_key for the next connects.
-   Without `on_pair_success`: copy the values shown by the Mac Address, user_id and user_key text sensors to the
-   respective inputs. If a pairing fails, press Connect to continue with the stored lock.
+| Action | Parameters | Effect |
+|---|---|---|
+| `eqiva_key_ble.connect` | `mac_address`, `user_id`, `user_key` (required) | Connect to the lock with these credentials. |
+| `eqiva_key_ble.disconnect` | - | Disconnect. |
+| `eqiva_key_ble.pair` | `card_key` (required); `mac_address` (deprecated) | Pair with the key card (lock in pairing mode). |
+| `eqiva_key_ble.status` | - | Request the lock status. |
+| `eqiva_key_ble.lock` / `unlock` / `open` | - | Lock, unlock, open (pull the latch). |
+| `eqiva_key_ble.settings` | `turn_left` (bool), `key_horizontal` (bool), `lock_turns` (1-4) | Write the mounting options. |
+| `eqiva_key_ble.request_mount_options` | - | Read the mounting options (text sensor `mount_options`). |
+| `eqiva_key_ble.request_user_list` | - | Read the user list (`user_list`). |
+| `eqiva_key_ble.set_user_name` | `user_id`, `name` (at most 20 bytes UTF-8) | Rename a user. |
+| `eqiva_key_ble.set_user_rights` | `user_id`, `rights` (`blocked` / `timed` / `permanent` / `admin`) | Set a user's rights. |
+| `eqiva_key_ble.remove_user` | `user_id` | Remove a user from the lock. |
+| `eqiva_key_ble.request_user_program` | `user_id` | Read a user's access times (`user_program`). |
+| `eqiva_key_ble.set_user_program` | `user_id`, `program` | Write a user's access times, e.g. `Mo-Fr 0700-0800,1300-1900; Sa,Su 0900-2100` (days not listed: no access; up to 3 periods per day in 5-minute steps; `none` removes all). |
+| `eqiva_key_ble.set_auto_relock_mode` | `mode` (`normal` / `always` / `program`) | Set the auto-relock mode. |
+| `eqiva_key_ble.request_auto_relock_program` | - | Read the auto-relock program (`auto_relock_program`). |
+| `eqiva_key_ble.set_auto_relock_program` | `from`, `until` (`HH:MM` in 15-minute steps) | Set the daily auto-relock window. |
+| `eqiva_key_ble.request_log` | `publish` (default `true`) | Read the log: new entries update `last_log_entry` and fire `on_log_entry`; with `publish: true` also all pages to `lock_log`. |
+| `eqiva_key_ble.publish_log` | - | Publish the last complete read to `lock_log` again (no Bluetooth traffic). |
 
-Configs from before this version that pass `mac_address:` to `eqiva_key_ble.pair` keep working: the option is
-deprecated (warning at validation) and only used when the card key contains no MAC; the card's MAC takes precedence
-over it.
+The administration actions need admin rights of the ESP's own user on the lock (text sensor `user_rights` =
+`ADMIN`); changes are made on the lock itself.
+
+**Text sensors** (`text_sensor: - platform: eqiva_key_ble`, each optional):
+`mac_address`, `lock_status`, `low_battery`, `lock_ble_state`, `user_id`, `user_key`, `user_rights`,
+`user_list`, `auto_relock_mode`, `auto_relock_program`, `mount_options`, `user_program`, `lock_log`,
+`last_log_entry`.
+
+### `shelly_dw`
+
+```yaml
+shelly_dw:
+  - id: door_sensor
+    mac_address: AA:BB:CC:DD:EE:FF   # optional, can be set at runtime
+    door:
+      name: Status
+    battery:
+      name: Shelly Battery
+```
+
+Reads a Shelly BLU Door/Window (BTHome v2, encryption off). `door` is a binary sensor (on = open), `battery` a
+sensor in %. The action `shelly_dw.set_mac_address` (`id`, `mac_address`) changes the sensor at runtime; an
+empty MAC means no sensor, and the old values become unknown until the next frame. See
+[`example_shelly_dw.yaml`](example_shelly_dw.yaml).
+
+## Examples
+
+| File | Shows |
+|---|---|
+| [`example.yaml`](example.yaml) | Lock control and pairing with text inputs (power mode `fast`). |
+| [`example_web_ui.yaml`](example_web_ui.yaml) | Everything with the web UI: administration, log, door sensor and night lock, firmware updates, optional fingerprint sensor. |
+| [`example_admin.yaml`](example_admin.yaml) | Lock administration from Home Assistant: users, rights, auto-relock, access times, log. |
+| [`example_balanced.yaml`](example_balanced.yaml) | Power mode `balanced`. |
+| [`example_eco.yaml`](example_eco.yaml) | Power mode `eco`. |
+| [`example_eco_two_locks.yaml`](example_eco_two_locks.yaml) | Two locks in `eco` mode on one ESP32. |
+| [`example_power_mode_select.yaml`](example_power_mode_select.yaml) | Power mode switchable at runtime. |
+| [`example_shelly_dw.yaml`](example_shelly_dw.yaml) | Shelly BLU Door/Window with a MAC changeable at runtime. |
+
+The examples read credentials from `secrets.yaml` (`wifi_ssid`, `wifi_password`, `ap_password`,
+`api_encryption_key`, `ota_password`; [`example_web_ui.yaml`](example_web_ui.yaml) needs no `ota_password` - its
+native OTA uses the API encryption key - but `web_username` and `web_password` for the web page login).
+
+## Development
+
+- [`web_ui/dev/mock_esp.py`](web_ui/dev/mock_esp.py) stands in for the ESP's web server with demo states, so the
+  UI can be developed without hardware: `python3 -I web_ui/dev/mock_esp.py web_ui/eqiva-ui.js 8080 /tmp/posts.log 60 finger+fw`,
+  then open `http://127.0.0.1:8080/`. The docstring lists the modes and entity sets.
+- [`web_ui/dev/screenshots.sh`](web_ui/dev/screenshots.sh) renders the screenshots above with headless Chrome
+  (`bash web_ui/dev/screenshots.sh`).
+
+## Troubleshooting
+
+- **Pairing fails:** put the lock into pairing mode again (open button, 5 s) and retry; "Connect" continues
+  with the stored lock.
+- **No connection with two locks or other BLE clients:** each lock needs one BLE connection slot of the ESP.
+- **Administration does nothing:** the ESP's own user needs admin rights on the lock ("ESP Rights" = ADMIN).
+- **A part is missing in the web UI:** its entities are missing or renamed (see "Entity names").
+
+## License
+
+See [LICENSE](LICENSE).
