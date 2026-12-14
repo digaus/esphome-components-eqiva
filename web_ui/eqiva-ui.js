@@ -147,13 +147,11 @@ h2 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color:
 .scene .slot { fill: var(--bg); }
 .scene .ring { fill: var(--surface); stroke: var(--st); stroke-width: 6; transition: stroke .3s; }
 .scene .grip { fill: var(--surface-2); stroke: var(--line); stroke-width: 2; }
-.scene .knob { transform-box: fill-box; transform-origin: center; transition: transform var(--move, .9s) cubic-bezier(.45, 0, .25, 1); }
+.scene .knob { transform-box: fill-box; transform-origin: center; }   /* knob, bolt, latch: moved by script (moveTo) */
 .scene .knob rect { fill: var(--st); transition: fill .3s; }
 .scene .knob circle { fill: var(--surface); }
-.scene .bolt, .scene .latch { fill: var(--muted); transition: transform var(--move, .9s) ease-in-out, fill .3s; }
+.scene .bolt, .scene .latch { fill: var(--muted); transition: fill .3s; }
 .scene[data-bolt="out"] .bolt { fill: var(--st); }
-.scene[data-bolt="in"] .bolt { transform: translateX(-50px); }
-.scene[data-latch="in"] .latch { transform: translateX(-26px); }
 .scene .dir { fill: none; stroke: var(--ok); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .scene .dir-label { fill: var(--muted); font: 650 11px var(--font); }
 .state-text { text-align: center; display: flex; flex-direction: column; gap: 2px; }
@@ -1146,7 +1144,7 @@ function statusAt() {
 
 /* ---------- UI state ---------- */
 const S = { tab: 'schloss', mode: 'auto', confirmOpen: false, showKey: false, sheet: null, draft: null, pending: null,
-  pos: 'LOCKED', angle: 0, moveMs: 0, moveText: '', bolt: 'out', latch: 'out' };
+  pos: 'LOCKED', target: 'LOCKED', angle: 0, moveText: '', bolt: 'out', latch: 'out' };
 try { const m = localStorage.getItem('eqiva-ui-mode'); if (m === 'light' || m === 'dark' || m === 'auto') S.mode = m; } catch (e) { /* no storage */ }
 const T = {};
 
@@ -1209,38 +1207,87 @@ function angleFor(pos, m = mount()) {
   const unlocked = -sign * m.turns * 360;
   return base + (pos === 'LOCKED' ? 0 : pos === 'UNLOCKED' ? unlocked : unlocked - sign * 90);
 }
-const TURN_MS = 2500;   // animation time of one full knob turn (the extra quarter turn for "open": 625 ms)
-function moveTo(pos) {
-  const a = angleFor(pos);
-  S.moveMs = Math.max(350, Math.round((Math.abs(a - S.angle) / 360) * TURN_MS));
-  S.angle = a; S.pos = pos;
-  return S.moveMs;
+/* Knob, bolt and latch move by script, not by CSS transitions: every re-render of the tab takes the drawing
+   out of the page and puts it back, and that cancels a running transition (the movement jumped to its end).
+   A movement is { from, to, t0, dur }; the current value follows from the time, so it survives re-renders. */
+const TURN_MS = 2500;   // one full knob turn (the extra quarter turn for "open": 625 ms)
+const BOLT_IN = -50; const LATCH_IN = -26;   // px the bolt / latch move into the door
+const MOVE = { knob: null, bolt: null, latch: null };
+const easeInOut = (p) => (p < 0.5 ? 4 * p * p * p : 1 - ((-2 * p + 2) ** 3) / 2);
+const reducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+function partNow(key, target) {   // current knob angle / bolt or latch offset; ends a finished movement
+  const a = MOVE[key];
+  if (!a) return target;
+  const p = (performance.now() - a.t0) / a.dur;
+  if (p >= 1) { MOVE[key] = null; return target; }
+  return a.from + (a.to - a.from) * easeInOut(Math.max(0, p));
+}
+const knobNow = () => partNow('knob', S.angle);
+const boltNow = () => partNow('bolt', S.bolt === 'in' ? BOLT_IN : 0);
+const latchNow = () => partNow('latch', S.latch === 'in' ? LATCH_IN : 0);
+const slide = (key, from, to, dur) => { MOVE[key] = from === to || !dur || reducedMotion() ? null : { from, to, t0: performance.now(), dur }; };
+function moveTo(pos) {   // the knob turns from where it is now (also mid-movement) to pos
+  const from = knobNow(); const to = angleFor(pos);
+  const dur = Math.max(350, Math.round((Math.abs(to - from) / 360) * TURN_MS));
+  slide('knob', from, to, dur);
+  S.angle = to; S.pos = pos;
+  return dur;
 }
 function placeAt(pos) {
-  S.pos = pos; S.angle = angleFor(pos); S.moveMs = 0;
+  S.pos = pos; S.target = pos; S.angle = angleFor(pos);
   S.bolt = pos === 'LOCKED' ? 'out' : 'in'; S.latch = pos === 'OPENED' ? 'in' : 'out';
+  MOVE.knob = MOVE.bolt = MOVE.latch = null;
 }
 function animateTo(target) {
-  if (target === S.pos) return;
+  // S.target: where the running animation ends; S.pos can be its intermediate stop ("open" from locked
+  // goes via UNLOCKED). The lock's final state arriving mid-animation must not re-plan it.
+  if (target === S.target) return;
+  S.target = target;
   clearTimeout(T.phase);
+  const bolt0 = boltNow(); const latch0 = latchNow();
   S.bolt = target === 'LOCKED' ? 'out' : 'in';
   if (target === 'OPENED' && S.pos === 'LOCKED') {
-    S.latch = 'out';                       // the latch moves only once the bolt is fully in
+    // The bolt retracts with the turns; the latch moves only once the bolt is fully in.
     const first = moveTo('UNLOCKED');
-    T.phase = setTimeout(() => { S.latch = 'in'; moveTo('OPENED'); applyScene(); }, first);
+    S.latch = 'out';
+    slide('bolt', bolt0, BOLT_IN, first); slide('latch', latch0, 0, first);
+    T.phase = setTimeout(() => {
+      const l0 = latchNow(); const d = moveTo('OPENED');
+      S.latch = 'in'; slide('latch', l0, LATCH_IN, d);
+      applyScene(); runScene();
+    }, first);
   } else {
+    const d = moveTo(target);
     S.latch = target === 'OPENED' ? 'in' : 'out';
-    moveTo(target);
+    slide('bolt', bolt0, S.bolt === 'in' ? BOLT_IN : 0, d);
+    slide('latch', latch0, S.latch === 'in' ? LATCH_IN : 0, d);
   }
+  runScene();
 }
 let sceneEl = null;
+function drawParts() {
+  const k = knobNow(); const b = boltNow(); const l = latchNow();   // also ends finished movements
+  if (!sceneEl || !sceneEl.isConnected) return;
+  sceneEl.querySelector('.knob').style.transform = `rotate(${k}deg)`;
+  sceneEl.querySelector('.bolt').style.transform = `translateX(${b}px)`;
+  sceneEl.querySelector('.latch').style.transform = `translateX(${l}px)`;
+}
+let sceneFrame = 0;
+function runScene() {   // one frame loop while something moves; a re-mounted drawing just continues
+  if (sceneFrame) return;
+  const step = () => {
+    sceneFrame = 0;
+    drawParts();
+    if (MOVE.knob || MOVE.bolt || MOVE.latch) sceneFrame = requestAnimationFrame(step);
+  };
+  sceneFrame = requestAnimationFrame(step);
+}
 function applyScene() {
   if (!sceneEl || !sceneEl.isConnected) return;
   const m = mount();
   const left = m.dir === 'L';
   sceneEl.dataset.bolt = S.bolt; sceneEl.dataset.latch = S.latch;
-  sceneEl.style.setProperty('--move', `${S.moveMs}ms`);
-  sceneEl.querySelector('.knob').style.transform = `rotate(${S.angle}deg)`;
+  drawParts();
   const set = (sel, tf) => { const n = sceneEl.querySelector(sel); if (left) n.setAttribute('transform', tf); else n.removeAttribute('transform'); };
   set('.door', 'translate(300 0) scale(-1 1)');
   set('.knob-g', 'translate(108 0)');
@@ -1253,8 +1300,7 @@ function mountScene() {
   if (!slot) return;
   if (!sceneEl) { const t = document.createElement('template'); t.innerHTML = SCENE.trim(); sceneEl = t.content.firstElementChild; }
   slot.replaceWith(sceneEl);
-  sceneEl.getBoundingClientRect(); // style flush: the update below transitions from the previous state
-  applyScene();
+  applyScene();   // a running movement continues from its current position (runScene)
 }
 
 /* Lock status changes drive the drawing. MOVING heads for the command sent from this page,
