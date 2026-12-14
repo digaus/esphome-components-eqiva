@@ -633,6 +633,10 @@ void EqivaKeyBle::finishPair() {
           extra.append(23 - extra.length(), 0);
       std::string auth_value = compute_auth_value(extra, 0x04, clientState.remote_session_nonce, clientState.local_security_counter, cardKey);
       message->data.append(auth_value);
+      // The pairing request uses up this counter value like a secure message (the app counts it too,
+      // docs/protocol/eqiva_app_1.3.8_analysis_A.md:112); sendMessage() only advances it for secure types.
+      // Reusing it for the next message makes the lock refuse that one (NOT OK 0x81) and drop the link.
+      clientState.local_security_counter++;
       sendMessage(message, false);
     } else {
       requestPair = true;
