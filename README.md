@@ -238,10 +238,13 @@ shelly_dw:
       name: Status
     battery:
       name: Shelly Battery
+    rotation:                        # optional
+      name: Door Angle
 ```
 
 Reads a Shelly BLU Door/Window (BTHome v2, encryption off). `door` is a binary sensor (on = open), `battery` a
-sensor in %. The action `shelly_dw.set_mac_address` (`id`, `mac_address`) changes the sensor at runtime; an
+sensor in %, `rotation` (optional) the angle in ° from the closed position (BTHome rotation; the Shelly measures it about 2 s
+after an opening, e.g. on a tilting garage door). The action `shelly_dw.set_mac_address` (`id`, `mac_address`) changes the sensor at runtime; an
 empty MAC means no sensor, and the old values become unknown until the next frame. See
 [`example_shelly_dw.yaml`](example_shelly_dw.yaml).
 

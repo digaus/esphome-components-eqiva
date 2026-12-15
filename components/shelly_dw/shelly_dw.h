@@ -18,6 +18,7 @@ class ShellyDW : public Component, public esp32_ble_tracker::ESPBTDeviceListener
   void set_mac_address(const std::string &text);  // "AA:BB:CC:DD:EE:FF", "" = none
   void set_door(binary_sensor::BinarySensor *door) { this->door_ = door; }
   void set_battery(sensor::Sensor *battery) { this->battery_ = battery; }
+  void set_rotation(sensor::Sensor *rotation) { this->rotation_ = rotation; }
   void dump_config() override;
   bool parse_device(const esp32_ble_tracker::ESPBTDevice &device) override;
 
@@ -28,6 +29,7 @@ class ShellyDW : public Component, public esp32_ble_tracker::ESPBTDeviceListener
   bool warned_unknown_{false};
   binary_sensor::BinarySensor *door_{nullptr};
   sensor::Sensor *battery_{nullptr};
+  sensor::Sensor *rotation_{nullptr};
 };
 
 template<typename... Ts> class SetMacAddressAction : public Action<Ts...>, public Parented<ShellyDW> {

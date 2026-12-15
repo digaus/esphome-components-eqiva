@@ -8,6 +8,7 @@ from esphome.const import (
     DEVICE_CLASS_BATTERY,
     DEVICE_CLASS_DOOR,
     STATE_CLASS_MEASUREMENT,
+    UNIT_DEGREES,
     UNIT_PERCENT,
 )
 
@@ -18,6 +19,7 @@ MULTI_CONF = True
 
 CONF_DOOR = "door"
 CONF_BATTERY = "battery"
+CONF_ROTATION = "rotation"
 
 shelly_dw_ns = cg.esphome_ns.namespace("shelly_dw")
 ShellyDW = shelly_dw_ns.class_("ShellyDW", cg.Component, esp32_ble_tracker.ESPBTDeviceListener)
@@ -33,6 +35,12 @@ CONFIG_SCHEMA = (
                 unit_of_measurement=UNIT_PERCENT,
                 accuracy_decimals=0,
                 device_class=DEVICE_CLASS_BATTERY,
+                state_class=STATE_CLASS_MEASUREMENT,
+            ),
+            cv.Optional(CONF_ROTATION): sensor.sensor_schema(
+                unit_of_measurement=UNIT_DEGREES,
+                accuracy_decimals=1,
+                icon="mdi:angle-acute",
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
         }
@@ -52,6 +60,8 @@ async def to_code(config):
         cg.add(var.set_door(await binary_sensor.new_binary_sensor(config[CONF_DOOR])))
     if CONF_BATTERY in config:
         cg.add(var.set_battery(await sensor.new_sensor(config[CONF_BATTERY])))
+    if CONF_ROTATION in config:
+        cg.add(var.set_rotation(await sensor.new_sensor(config[CONF_ROTATION])))
 
 
 @automation.register_action(
