@@ -25,17 +25,29 @@ Big thanks to previous work done by:  [@MariusSchiffer](https://github.com/Mariu
 
 ## Screenshots
 
-| Lock | Users | Schedule | Settings |
-|---|---|---|---|
-| <img src="web_ui/screenshots/lock.png" width="200" alt="Lock tab"> | <img src="web_ui/screenshots/users.png" width="200" alt="Users tab"> | <img src="web_ui/screenshots/schedule.png" width="200" alt="Schedule tab"> | <img src="web_ui/screenshots/settings.png" width="200" alt="Settings tab"> |
+| Lock | Users |
+|---|---|
+| <img src="web_ui/screenshots/lock.png" width="360" alt="Lock tab"> | <img src="web_ui/screenshots/users.png" width="360" alt="Users tab"> |
 
-| User and access times | Fingerprint | Log | Firmware update |
-|---|---|---|---|
-| <img src="web_ui/screenshots/user-editor.png" width="200" alt="User editor with access times"> | <img src="web_ui/screenshots/fingerprint.png" width="200" alt="Fingerprint details"> | <img src="web_ui/screenshots/log.png" width="200" alt="Lock log"> | <img src="web_ui/screenshots/firmware.png" width="200" alt="Firmware update"> |
+| Schedule | Settings |
+|---|---|
+| <img src="web_ui/screenshots/schedule.png" width="360" alt="Schedule tab"> | <img src="web_ui/screenshots/settings.png" width="360" alt="Settings tab"> |
 
-| Pairing wizard | Dark mode | German |
-|---|---|---|
-| <img src="web_ui/screenshots/pairing.png" width="200" alt="Pairing wizard"> | <img src="web_ui/screenshots/lock-dark.png" width="200" alt="Lock tab in dark mode"> | <img src="web_ui/screenshots/lock-de.png" width="200" alt="Lock tab in German"> |
+| User and access times | Fingerprint |
+|---|---|
+| <img src="web_ui/screenshots/user-editor.png" width="360" alt="User editor with access times"> | <img src="web_ui/screenshots/fingerprint.png" width="360" alt="Fingerprint details"> |
+
+| Log | Firmware update |
+|---|---|
+| <img src="web_ui/screenshots/log.png" width="360" alt="Lock log"> | <img src="web_ui/screenshots/firmware.png" width="360" alt="Firmware update"> |
+
+| Dark mode | German |
+|---|---|
+| <img src="web_ui/screenshots/lock-dark.png" width="360" alt="Lock tab in dark mode"> | <img src="web_ui/screenshots/lock-de.png" width="360" alt="Lock tab in German"> |
+
+| Pairing wizard |
+|---|
+| <img src="web_ui/screenshots/pairing.png" width="360" alt="Pairing wizard"> |
 
 The screenshots show demo data from the development mock ([`web_ui/dev/`](web_ui/dev)).
 
