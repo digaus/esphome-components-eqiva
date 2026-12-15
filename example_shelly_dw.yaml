@@ -52,6 +52,8 @@ shelly_dw:
       name: "Door"                   # ON = open
     battery:
       name: "Door Sensor Battery"
+    rotation:                        # optional: angle in ° from the closed position (e.g. tilting garage door)
+      name: "Door Sensor Angle"
 
 text:
   - platform: template

@@ -28,6 +28,7 @@ void ShellyDW::set_address(uint64_t address) {
   // Another (or no) sensor: the old values no longer apply ("unknown" until its next frame).
   if (this->door_ != nullptr && this->door_->has_state()) this->door_->invalidate_state();
   if (this->battery_ != nullptr && this->battery_->has_state()) this->battery_->publish_state(NAN);
+  if (this->rotation_ != nullptr && this->rotation_->has_state()) this->rotation_->publish_state(NAN);
 }
 
 void ShellyDW::set_mac_address(const std::string &text) {
@@ -47,6 +48,7 @@ void ShellyDW::dump_config() {
   ESP_LOGCONFIG(TAG, "Shelly BLU Door/Window:\n  MAC: %s", this->address_ ? macText(this->address_).c_str() : "none (set at runtime)");
   LOG_BINARY_SENSOR("  ", "Door", this->door_);
   LOG_SENSOR("  ", "Battery", this->battery_);
+  LOG_SENSOR("  ", "Rotation", this->rotation_);
 }
 
 bool ShellyDW::parse_device(const esp32_ble_tracker::ESPBTDevice &device) {
@@ -74,9 +76,12 @@ bool ShellyDW::parse_device(const esp32_ble_tracker::ESPBTDevice &device) {
       ESP_LOGW(TAG, "Unknown BTHome object 0x%02X, the rest of the frame is ignored", f.unknown_id);
       this->warned_unknown_ = true;
     }
-    ESP_LOGD(TAG, "Packet %d: window %d, battery %d", f.packet_id, f.window, f.battery);
+    char rot[12] = "none";
+    if (f.has_rotation) snprintf(rot, sizeof(rot), "%.1f", f.rotation * 0.1f);
+    ESP_LOGD(TAG, "Packet %d: window %d, battery %d, rotation %s", f.packet_id, f.window, f.battery, rot);
     if (f.window >= 0 && this->door_ != nullptr) this->door_->publish_state(f.window == 1);
     if (f.battery >= 0 && this->battery_ != nullptr) this->battery_->publish_state(f.battery);
+    if (f.has_rotation && this->rotation_ != nullptr) this->rotation_->publish_state(f.rotation * 0.1f);
     return true;
   }
   return false;

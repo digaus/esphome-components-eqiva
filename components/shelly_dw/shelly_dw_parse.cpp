@@ -62,6 +62,10 @@ Frame parseFrame(const uint8_t *data, size_t size) {
     if (id == 0x00) f.packet_id = v;
     else if (id == 0x01) f.battery = v;
     else if (id == 0x2D) f.window = v ? 1 : 0;
+    else if (id == 0x3F) {
+      f.rotation = (int16_t) (data[pos + 1] | (data[pos + 2] << 8));
+      f.has_rotation = true;
+    }
     pos += 1 + len;
   }
   return f;

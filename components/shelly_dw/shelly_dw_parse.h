@@ -14,6 +14,8 @@ struct Frame {
   int packet_id{-1};          // 0x00, -1 if absent
   int battery{-1};            // 0x01 in %, -1 if absent
   int window{-1};             // 0x2D: 1 open, 0 closed, -1 if absent
+  bool has_rotation{false};   // 0x3F present
+  int rotation{0};            // 0x3F in 0.1 degree (signed int16)
   int unknown_id{-1};         // object id that stopped parsing, -1 if none
   bool truncated{false};      // an object was cut off (the frame may come again complete)
 };
