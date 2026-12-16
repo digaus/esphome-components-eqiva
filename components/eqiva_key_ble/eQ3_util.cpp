@@ -1,6 +1,9 @@
-#define MBEDTLS_CONFIG_FILE "mbedtls/esp_config.h"
-
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION_MAJOR >= 6
+#include <aes/esp_aes.h>
+#else
 #include <mbedtls/aes.h>
+#endif
 #include <string>
 #include <string.h>
 #include <sstream>
@@ -49,28 +52,39 @@ std::string encrypt_aes_ecb(std::string &data, std::string &key) { // input shou
         ESP_LOGD("eqiva_key_ble", "# Authentifizierungswert Fehler %d | %d", key.length(), (data.length() % 16));
         return data;
     }
-   // esp_aes_acquire_hardware();
-   // esp_aes_context context;
-   // esp_aes_init(&context);
+    // Eqiva uses raw AES-128 blocks with protocol-specific padding.
+    // ESP-IDF 6 no longer exports the legacy Mbed TLS AES header.
+#if ESP_IDF_VERSION_MAJOR >= 6
+    esp_aes_context context;
+    esp_aes_init(&context);
+    int status = esp_aes_setkey(&context, reinterpret_cast<const unsigned char *>(key.data()), 128);
+#else
     mbedtls_aes_context context;
-    mbedtls_aes_init( &context );
-
-    unsigned char *aeskey = (unsigned char *) key.c_str();
-    // esp_aes_setkey(&context, aeskey, 128);
-    mbedtls_aes_setkey_enc(&context, aeskey, 128);
-    unsigned char input[16];
-    unsigned char output[16];
+    mbedtls_aes_init(&context);
+    int status = mbedtls_aes_setkey_enc(&context, reinterpret_cast<const unsigned char *>(key.data()), 128);
+#endif
     std::stringstream output_data;
-    for (int i = 0; i < data.length(); i += 16) {
-        std::string inp = data.substr(i, 16);
-        memcpy(input, inp.c_str(), 16);
-        // esp_aes_crypt_ecb(&context, ESP_AES_ENCRYPT, input, output);
-        mbedtls_aes_crypt_ecb(&context, MBEDTLS_AES_ENCRYPT, input, output);
-        output_data.write((char *) output, 16);
+    for (size_t i = 0; status == 0 && i < data.size(); i += 16) {
+        const auto *input = reinterpret_cast<const unsigned char *>(data.data() + i);
+        unsigned char output[16];
+#if ESP_IDF_VERSION_MAJOR >= 6
+        status = esp_aes_crypt_ecb(&context, ESP_AES_ENCRYPT, input, output);
+#else
+        status = mbedtls_aes_crypt_ecb(&context, MBEDTLS_AES_ENCRYPT, input, output);
+#endif
+        if (status == 0) {
+            output_data.write(reinterpret_cast<const char *>(output), sizeof(output));
+        }
     }
-    // esp_aes_free(&context);
-    // esp_aes_release_hardware();
+#if ESP_IDF_VERSION_MAJOR >= 6
+    esp_aes_free(&context);
+#else
     mbedtls_aes_free(&context);
+#endif
+    if (status != 0) {
+        ESP_LOGE("eqiva_key_ble", "AES encryption failed (%d)", status);
+        return {};
+    }
     return output_data.str();
 }
 
