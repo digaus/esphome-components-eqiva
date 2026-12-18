@@ -1,0 +1,37 @@
+name: Web UI demo
+on:
+  push:
+    branches: [main]
+    paths: ['web_ui/**', '.github/workflows/pages.yml']
+  pull_request:
+    paths: ['web_ui/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Smoke test (all demo states render, no device requests)
+        run: CHROME=google-chrome bash web_ui/dev/smoke.sh
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: web_ui
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}demo/?set=finger+fw+demo+live
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
