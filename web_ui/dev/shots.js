@@ -1,11 +1,16 @@
-/* Screenshot driver for screenshots.sh: appended after eqiva-ui.js and a line `window.__SHOT = '<name>';`,
-   served by mock_esp.py as /0.js. Runs the steps of one shot and logs "SHOT <name> ready h=<page height>",
-   or "SHOT <name> MISSING <selector>" when an element is not there. A "crop" step logs
+/* Screenshot driver for screenshots.sh and smoke.sh: included by web_ui/demo/index.html, active only with
+   ?shot=<name> in the page URL (the live demo never gets past the first statement). Runs the steps of one shot
+   and logs "SHOT <name> ready h=<page height> posts=<requests answered by the mock> mock=<1 if fetch is the
+   demo mock>", or "SHOT <name> MISSING <selector>" when an element is not there. A "crop" step logs
    "SHOT <name> crop=<top>,<height>" of the element's card (CSS px): headless Chrome captures the page from
-   the top even after scrolling, so screenshots.sh shoots the whole page and cuts that card out. */
+   the top even after scrolling, so screenshots.sh shoots the whole page and cuts that card out.
+   /delay is root-relative and only served by web_ui/dev/serve.py: shot mode is local-only. */
 (() => {
-  // Holds the page's load event: Chrome's --screenshot then captures after the steps below.
-  const img = new Image(); img.src = '/delay?ms=6000'; document.body.appendChild(img);
+  const name = new URLSearchParams(location.search).get('shot'); if (!name) return;
+  // Holds the page's load event: Chrome's --screenshot then captures after the steps below. Out of flow:
+  // this script runs before eqiva-ui.js, so an inline image would sit above the app and push it down.
+  const img = new Image(); img.style.cssText = 'position:absolute;width:0;height:0';
+  img.src = '/delay?ms=6000'; document.body.appendChild(img);
   const SHOTS = {
     'lock': [{ hash: 'schloss' }],
     'lock-dark': [{ hash: 'schloss' }, { click: '[data-a=mode][data-v=dark]' }],
@@ -20,7 +25,7 @@
     'pairing': [{ hash: 'schloss' }],   // mock mode "unpaired": the setup wizard opens by itself
   };
   const READY = { pairing: '#wizard' };   // the element that shows the page is rendered (default: the tab bar)
-  const name = window.__SHOT; const steps = SHOTS[name];
+  const steps = SHOTS[name];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const waitFor = async (sel, ms) => {
     for (let t = 0; t < ms; t += 100) { const e = document.querySelector(sel); if (e) return e; await sleep(100); }
@@ -44,6 +49,8 @@
       console.log(`SHOT ${name} crop=${Math.round(r.top + window.scrollY)},${Math.round(r.height)}`);
     }
     await sleep(300);
-    console.log(`SHOT ${name} ready h=${document.documentElement.scrollHeight}`);
+    const posts = window.__mockPosts ? window.__mockPosts.length : -1;
+    const mock = window.fetch && window.fetch.__demoMock ? 1 : 0;
+    console.log(`SHOT ${name} ready h=${document.documentElement.scrollHeight} posts=${posts} mock=${mock}`);
   })();
 })();
