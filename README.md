@@ -253,7 +253,7 @@ The power mode can be switched at runtime with `id(key_ble).set_power_mode(0|1|2
 **Actions** (all take an optional `id:` of the lock; values can be templated with `!lambda`):
 
 <details>
-<summary>Actions of <code>eqiva_key_ble</code> (18)</summary>
+<summary>Actions of <code>eqiva_key_ble</code> (20)</summary>
 
 | Action | Parameters | Effect |
 |---|---|---|
