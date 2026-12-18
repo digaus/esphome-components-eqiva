@@ -42,6 +42,11 @@ const N = {
   fpId: 'number/Finger ID', fpScans: 'number/Num Scans', bFpEnroll: 'button/Enroll', bFpCancel: 'button/Cancel enroll',
   bFpDelete: 'button/Remove finger', bFpDeleteAll: 'button/Remove all',
   fpLedState: 'select/State', fpLedColor: 'select/Color', bFpLed: 'button/Set Color',
+  // Access entries (component eqiva_access, optional): rights of the openers the ESP checks itself (fingers,
+  // Home Assistant users). Key, rights and program go into the three inputs, then a button acts on that key.
+  accEntries: 'text_sensor/Access Entries', accProgram: 'text_sensor/Access Program', accEvent: 'text_sensor/Access Event',
+  accKey: 'text/Access Key', accRights: 'select/Access Rights', accProgText: 'text/Access Program Text',
+  bAccSave: 'button/Save Access', bAccRemove: 'button/Remove Access', bAccRead: 'button/Read Access',
   // Firmware (optional): download from "Firmware URL" (ota platform http_request). The upload (ota platform
   // web_server, POST /update) has no entity; the web server's first ping says "ota": true.
   fwUrl: 'text/Firmware URL', bFwUpdate: 'button/Firmware Update',
@@ -184,6 +189,8 @@ h2 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color:
 .pill.TIMED { background: var(--warn-soft); color: var(--warn); }
 .pill.BLOCKED { background: var(--danger-soft); color: var(--danger); }
 .chev { color: var(--muted); }
+.acc-row { flex-direction: column; align-items: stretch; gap: 8px; }
+.acc-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .bar { position: relative; height: 30px; border-radius: 9px; background: var(--surface-2); overflow: hidden; }
 .bar i { position: absolute; top: 0; bottom: 0; background: var(--ok); opacity: .85; }
 .bar.off i { background: var(--muted); opacity: .45; }
@@ -646,7 +653,23 @@ const TXT = {
     fpLedMode: 'LED mode',
     fpLedColors: { RED: 'Red', BLUE: 'Blue', PURPLE: 'Purple', GREEN: 'Green', YELLOW: 'Yellow', CYAN: 'Cyan', WHITE: 'White' },
     fpLedModes: { BREATHING: 'Breathing', FLASHING: 'Flashing', ALWAYS_ON: 'On', ALWAYS_OFF: 'Off', GRADUAL_ON: 'Fade in', GRADUAL_OFF: 'Fade out' },
-    fpOpensDoor: 'Every enrolled finger opens the door.',
+    fpOpensDoor: 'Every enrolled finger opens the door unless its access says otherwise.',
+    fpDenied: (n, why) => `${n} recognised, but no access${why ? ` (${why})` : ''}`,
+    accHead: 'Accesses',
+    accHint: 'Openers the ESP checks itself, such as fingerprints and Home Assistant users. Times are the ESP’s local time. A finger without an entry opens the door (permanent).',
+    accNone: 'No access entries yet.',
+    accFingerMeta: (id) => `Fingerprint · ID ${id}`,
+    accHa: 'Home Assistant',
+    accTapTimes: 'Tap to show the times',
+    accNew: 'Add an access',
+    accNewHint: 'Key, e.g. ha:anna or finger:4 – letters, digits and _ . : @ -, up to 31 characters.',
+    accKeyBad: 'Not a valid key: only letters, digits and _ . : @ -, up to 31 characters.',
+    accKeyExists: 'Exists already – “Add” opens it.',
+    accKeyNew: 'New key – starts as permanent.',
+    accAdd: 'Add',
+    accLast: (who, ok, why) => `Last check: ${who} – ${ok ? 'allowed' : `denied (${why})`}`,
+    accError: (who) => `Not saved: ${who} – invalid entry or the list is full.`,
+    accReasons: { blocked: 'blocked', time: 'outside its times', notime: 'the ESP’s clock is not set yet', unknown: 'no entry' },
     firmware: 'Firmware',
     fwFile: 'Upload a file',
     fwChoose: 'Choose file',
@@ -1002,7 +1025,23 @@ const TXT = {
     fpLedMode: 'LED-Modus',
     fpLedColors: { RED: 'Rot', BLUE: 'Blau', PURPLE: 'Lila', GREEN: 'Grün', YELLOW: 'Gelb', CYAN: 'Cyan', WHITE: 'Weiß' },
     fpLedModes: { BREATHING: 'Atmen', FLASHING: 'Blinken', ALWAYS_ON: 'An', ALWAYS_OFF: 'Aus', GRADUAL_ON: 'Einblenden', GRADUAL_OFF: 'Ausblenden' },
-    fpOpensDoor: 'Jeder angelernte Finger öffnet die Tür.',
+    fpOpensDoor: 'Jeder angelernte Finger öffnet die Tür, außer sein Zugang sagt etwas anderes.',
+    fpDenied: (n, why) => `${n} erkannt, aber kein Zugang${why ? ` (${why})` : ''}`,
+    accHead: 'Zugänge',
+    accHint: 'Öffner, die der ESP selbst prüft, etwa Fingerabdrücke und Home-Assistant-Benutzer. Die Zeiten sind die Ortszeit des ESP. Ein Finger ohne Eintrag öffnet die Tür (dauerhaft).',
+    accNone: 'Noch keine Zugänge.',
+    accFingerMeta: (id) => `Fingerabdruck · ID ${id}`,
+    accHa: 'Home Assistant',
+    accTapTimes: 'Antippen zeigt die Zeiten',
+    accNew: 'Zugang hinzufügen',
+    accNewHint: 'Schlüssel, z. B. ha:anna oder finger:4 – Buchstaben, Ziffern und _ . : @ -, bis zu 31 Zeichen.',
+    accKeyBad: 'Kein gültiger Schlüssel: nur Buchstaben, Ziffern und _ . : @ -, bis zu 31 Zeichen.',
+    accKeyExists: 'Gibt es schon – „Hinzufügen“ öffnet ihn.',
+    accKeyNew: 'Neuer Schlüssel – startet als dauerhaft.',
+    accAdd: 'Hinzufügen',
+    accLast: (who, ok, why) => `Zuletzt geprüft: ${who} – ${ok ? 'erlaubt' : `abgelehnt (${why})`}`,
+    accError: (who) => `Nicht gespeichert: ${who} – ungültiger Eintrag oder die Liste ist voll.`,
+    accReasons: { blocked: 'gesperrt', time: 'außerhalb seiner Zeiten', notime: 'die Uhr des ESP ist noch nicht gestellt', unknown: 'kein Eintrag' },
     firmware: 'Firmware',
     fwFile: 'Datei hochladen',
     fwChoose: 'Datei wählen',
@@ -1091,6 +1130,7 @@ const F = {
   log: () => known(N.lockLog) && known(N.bLogShow),
   pairing: () => known(N.card) && known(N.bPair),
   finger: () => known(N.fpEvent) && known(N.fpId) && known(N.bFpEnroll),
+  accesses: () => known(N.accEntries) && known(N.accKey) && known(N.bAccSave),
   fwUpload: () => meta.ota === true,
   fwUrl: () => known(N.fwUrl) && known(N.bFwUpdate),
 };
@@ -1685,8 +1725,8 @@ function renderUsersCard() {
 
 /* ---------- Fingerprint sensor (fingerprint_grow, optional) ----------
    "Finger Event" (template text sensor of the YAML): ready | scanning | matched:<id>:<confidence> | unmatched |
-   misplaced | enroll_started:<id>:<scans> | enroll_scan:<id>:<n> | enrolled:<id> | enroll_failed:<id> |
-   enroll_cancelled | deleted:<id> | deleted_all. "Finger Names": "id:name;id:name", kept by this page - the
+   misplaced | denied:<id> (recognised, but its access entry refuses it) | enroll_started:<id>:<scans> |
+   enroll_scan:<id>:<n> | enrolled:<id> | enroll_failed:<id> | enroll_cancelled | deleted:<id> | deleted_all. "Finger Names": "id:name;id:name", kept by this page - the
    sensor itself can only count its fingers. Enrolling sets "Finger ID" and "Num Scans", then presses "Enroll". */
 // gone / allGone: deleted in this session - the sensor's "Last Finger ID" may still name such a finger.
 const FP = { enroll: null, pending: null, last: null, lastBad: null, confirmAll: false, sheet: null, form: null, gone: new Set(), allGone: false };
@@ -1738,12 +1778,18 @@ function onFingerEvent(listing) {
   else if (kind === 'deleted') FP.gone.add(id);
   else if (kind === 'deleted_all') FP.allGone = true;
   else if (kind === 'unmatched' || kind === 'misplaced') { FP.lastBad = { kind, at: Date.now() }; setTimeout(schedule, 15100); }
+  else if (kind === 'denied') { FP.lastBad = { kind, id, at: Date.now() }; FP.gone.delete(id); FP.allGone = false; setTimeout(schedule, 15100); }
 }
 function fpStatus() {
   const e = FP.enroll;
   if (e) return { cls: 'active', text: e.scan ? tr.fpScanOf(e.scan, e.scans) : tr.fpPlaceFinger };
   const recent = (x) => x && Date.now() - x.at < 15000;
   if (recent(FP.last) && !(recent(FP.lastBad) && FP.lastBad.at > FP.last.at)) return { cls: 'ok', text: tr.fpMatched(esc(fpNameOf(FP.last.id) || tr.fpIdName(FP.last.id))) };
+  if (recent(FP.lastBad) && FP.lastBad.kind === 'denied') {   // the reason comes with the "Access Event" of the same scan
+    const e = ACC.event; const id = FP.lastBad.id;
+    const why = e && e.verdict === 'denied' && e.key === `finger:${id}` && recent(e) ? accReason(e.reason) : '';
+    return { cls: 'warn', text: tr.fpDenied(esc(fpNameOf(id) || tr.fpIdName(id)), esc(why)) };
+  }
   if (recent(FP.lastBad)) return { cls: 'warn', text: FP.lastBad.kind === 'misplaced' ? tr.fpMisplaced : tr.fpUnmatched };
   return { cls: '', text: st(N.fpEvent) === 'scanning' ? tr.fpScanning : tr.fpReady };
 }
@@ -1761,10 +1807,13 @@ function renderFingerCard() {
   const lastName = fpNameOf(lastId);
   const unknown = count !== null ? Math.max(0, count - names.size) : 0;
   const f = FP.form || { name: '', id: String(fpSuggestId()), scans: String(num(N.fpScans) !== null ? Math.round(num(N.fpScans)) : 3) };   // raw input text
+  // Rights of each finger's access entry (no entry: the finger opens = Permanent), when the YAML has them.
+  const acc = F.accesses() ? accessEntries() : null;
+  const pill = (id) => { if (!acc) return ''; const r = acc.get(`finger:${id}`) || 'PERMANENT'; return `<span class="pill ${r}">${tr.rights[r].label}</span>`; };
   const rows = [...names].sort((a, b) => a[0] - b[0]).map(([id, n]) => `<button class="user" data-a="fpOpen" data-id="${id}">
       <span class="avatar">${esc(initials(n))}</span>
       <span class="who"><span class="name">${esc(n)}</span><span class="meta">${tr.fpId(id)}${lastId === id && FP.last ? ` · ${tr.fpLastShort}` : ''}</span></span>
-      <span class="chev">${ico('chev', 18)}</span></button>`).join('');
+      ${pill(id)}<span class="chev">${ico('chev', 18)}</span></button>`).join('');
   const color = st(N.fpLedColor); const mode = st(N.fpLedState);
   const off = !meta.online ? 'disabled' : '';
   return `<section class="card" data-card="finger" aria-label="${tr.fpTitle}">
@@ -1818,11 +1867,104 @@ function renderFingerSheet() {
   box.innerHTML = `<div class="overlay" data-a="fpCloseBg"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fs-t">${html}</div></div>`;
 }
 
+/* ---------- Access entries (component eqiva_access, optional) ----------
+   The ESP itself decides for openers the lock does not know (a finger, a Home Assistant user): each key
+   ("finger:3", "ha:dirk") has rights Permanent, Timed (own week program, lock user-program grammar) or Blocked.
+   "Access Entries": "key=L;key=L" in slot order, L = P|T|B; empty = no entries.
+   "Access Program": "<key>=<L>: <program>" of the last saved or read key (L = U: no entry, program "none").
+   "Access Event": allowed:<key> | denied:<key>:blocked|time|notime|unknown | error:<key> (a save was refused).
+   Programs are read only when a key's sheet opens: each read is a new state of the same text sensor, and
+   web_server coalesces successive states when its send buffer is backed up. */
+const ACC = { progs: {}, sheet: null, newKey: '', event: null };   // progs: key -> { rights, week }
+const ACC_KEY_RE = /^[A-Za-z0-9_.:@-]{1,31}$/;   // as the component: no ; = or spaces (separators above)
+const ACC_LETTER = { P: 'PERMANENT', T: 'TIMED', B: 'BLOCKED' };
+function accessEntries() {   // key -> PERMANENT | TIMED | BLOCKED
+  const m = new Map();
+  for (const part of st(N.accEntries).split(';')) {
+    const i = part.indexOf('=');
+    const r = i > 0 ? ACC_LETTER[part.slice(i + 1).trim()] : null;
+    if (r) m.set(part.slice(0, i).trim(), r);
+  }
+  return m;
+}
+function onAccessEntries() {   // a program of a removed key or of other rights is outdated
+  const e = accessEntries();
+  for (const k of Object.keys(ACC.progs)) if (e.get(k) !== ACC.progs[k].rights) delete ACC.progs[k];
+}
+function onAccessProgram() {
+  // Also the replay of the listing: the ESP's store is the source, the last answer stays valid as long as the
+  // entry keeps its rights (onAccessEntries).
+  const m = /^([^=]+)=([PTBU]): (.*)$/.exec(st(N.accProgram));
+  if (!m) return;
+  const key = m[1];
+  if (m[2] === 'U') { delete ACC.progs[key]; return; }
+  ACC.progs[key] = { rights: ACC_LETTER[m[2]], week: m[2] === 'T' ? parseProgramText(m[3]) : emptyWeek() };
+}
+// Keys contain ":" - the verdict is the text before the first ":", a denial's reason the text after the last.
+function parseAccessEvent(s) {
+  const i = s.indexOf(':');
+  if (i <= 0) return null;
+  const verdict = s.slice(0, i); const rest = s.slice(i + 1);
+  if (verdict === 'denied') {
+    const j = rest.lastIndexOf(':');
+    return j > 0 ? { verdict, key: rest.slice(0, j), reason: rest.slice(j + 1) } : null;
+  }
+  return verdict === 'allowed' || verdict === 'error' ? { verdict, key: rest, reason: '' } : null;
+}
+function onAccessEvent(listing) {
+  const e = parseAccessEvent(st(N.accEvent));
+  ACC.event = e ? Object.assign(e, { at: listing ? 0 : Date.now() }) : null;   // the listing repeats the last one
+}
+const accFingerId = (key) => { const m = /^finger:(\d+)$/.exec(key); return m ? +m[1] : null; };
+function accLabel(key) {   // { name, meta }: finger name / "Finger 3", the Home Assistant user, else the key
+  const id = accFingerId(key);
+  if (id !== null) return { name: fpNameOf(id) || tr.fpIdName(id), meta: tr.accFingerMeta(id) };
+  if (key.startsWith('ha:') && key.length > 3) return { name: key.slice(3), meta: tr.accHa };
+  return { name: key, meta: '' };
+}
+const accReason = (r) => tr.accReasons[r] || r;
+function accKeyHint(v) {
+  const k = v.trim();
+  if (!k) return { cls: '', text: tr.accNewHint };
+  if (!ACC_KEY_RE.test(k)) return { cls: 'bad', text: tr.accKeyBad };
+  return { cls: 'good', text: accessEntries().has(k) ? tr.accKeyExists : tr.accKeyNew };
+}
+// Opens the sheet of one key (a key without an entry starts as Permanent). The sheet is not there yet.
+function openAccess(key) {}
+function renderAccessesCard() {
+  const entries = accessEntries();
+  const rows = [...entries].map(([key, rights]) => {
+    const l = accLabel(key); const p = ACC.progs[key];
+    const grid = rights !== 'TIMED' ? ''
+      : p && p.rights === 'TIMED' && p.week ? `<span style="width:100%">${weekGrid(p.week)}</span>` : `<span class="hint">${tr.accTapTimes}</span>`;
+    return `<button class="user acc-row" data-a="accOpen" data-key="${esc(key)}">
+        <span class="acc-top"><span class="who"><span class="name">${esc(l.name)}</span>${l.meta ? `<span class="meta">${esc(l.meta)}</span>` : ''}</span>
+        <span class="pill ${rights}">${tr.rights[rights].label}</span><span class="chev">${ico('chev', 18)}</span></span>
+        ${grid}
+      </button>`;
+  }).join('');
+  const e = ACC.event;
+  const last = !e ? '' : e.verdict === 'error' ? tr.accError(esc(accLabel(e.key).name))
+    : tr.accLast(esc(accLabel(e.key).name), e.verdict === 'allowed', esc(accReason(e.reason)));
+  const h = accKeyHint(ACC.newKey);
+  return `<section class="card" data-card="accesses" aria-label="${tr.accHead}">
+    <div class="card-head"><h2>${tr.accHead}</h2><span class="tag">ESP</span></div>
+    <p class="hint">${tr.accHint}</p>
+    ${entries.size ? `<div class="list">${rows}</div>` : `<p class="hint">${tr.accNone}</p>`}
+    ${last ? `<p class="hint">${last}${e.at ? ` · <span data-ago="${e.at}">${ago(e.at)}</span>` : ''}</p>` : ''}
+    <div class="field"><label for="acc-new">${tr.accNew}</label>
+      <div class="row" style="flex-wrap:nowrap"><input id="acc-new" class="input mono" value="${esc(ACC.newKey)}" maxlength="31" placeholder="ha:anna" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button class="btn" data-a="accAdd" ${h.cls === 'good' ? '' : 'disabled'}>${ico('plus', 18)} ${tr.accAdd}</button></div>
+      <span class="counter ${h.cls}" id="acc-new-state">${esc(h.text)}</span></div>
+  </section>`;
+}
+
 /* ---------- Tab: Zeitplan ---------- */
 function renderZeitplan() {
   return `${offlineNote()}
   ${F.night() ? renderNightCard() : ''}
-  ${F.relock() ? renderRelockCard() : ''}`;
+  ${F.relock() ? renderRelockCard() : ''}
+  ${F.accesses() ? renderAccessesCard() : ''}`;
 }
 function renderNightCard() {
   const on = isOn(N.nightOn);
@@ -2536,6 +2678,9 @@ function connectEvents() {
     if (d.id === N.lockLog) onLockLog('name' in d || 'domain' in d);
     if (d.id === N.lastLogEntry) onLastLogEntry('name' in d || 'domain' in d);
     if (d.id === N.fpEvent) onFingerEvent('name' in d || 'domain' in d);
+    if (d.id === N.accEntries) onAccessEntries();
+    if (d.id === N.accProgram) onAccessProgram();
+    if (d.id === N.accEvent) onAccessEvent('name' in d || 'domain' in d);
     if (d.id === N.fpNames && FP.sheet && !(document.activeElement && document.activeElement.id === 'fs-name')) renderFingerSheet();
     checkSaves();
     if (S.wizard || ((d.id === N.userKey || d.id === N.userId) && !('name' in d || 'domain' in d))) onWizardState();
@@ -2804,6 +2949,16 @@ function bindEvents() {
         render(); return;
       case 'fpDeleteAllCancel': FP.confirmAll = false; clearTimeout(T.fpAll); render(); return;
       case 'fpColor': run('', async () => { await post(N.fpLedColor, 'set', { option: v }); await sleep(200); await press(N.bFpLed); }); return;
+      // --- Access entries ---
+      case 'accOpen': openAccess(el.dataset.key); return;
+      case 'accAdd': {
+        const inp = document.getElementById('acc-new');
+        const key = (inp ? inp.value : ACC.newKey).trim();
+        if (!ACC_KEY_RE.test(key)) { toast(tr.accKeyBad); return; }
+        ACC.newKey = ''; schedule();
+        openAccess(key);
+        return;
+      }
       // --- Firmware ---
       case 'fwPick': if (fwFileEl) fwFileEl.click(); return;
       case 'fwInstall': if (FW.file && !FW.file.problem && !FW.phase) { FW.confirm = { kind: 'file', name: FW.file.name }; renderDialog(); } return;
@@ -2841,6 +2996,11 @@ function bindEvents() {
       const g = (i) => document.getElementById(i);
       FP.form = { name: g('fp-name') ? g('fp-name').value : '', id: g('fp-id').value, scans: g('fp-scans').value };
       if (t.id === 'fp-id') { const h = g('fp-id-hint'); if (h) h.innerHTML = fpIdHint(parseInt(t.value, 10), fingerNames()); }
+    } else if (t.id === 'acc-new') {   // the new key survives re-renders
+      ACC.newKey = t.value;
+      const h = accKeyHint(t.value); const s = document.getElementById('acc-new-state');
+      if (s) { s.textContent = h.text; s.className = `counter ${h.cls}`; }
+      const b = appEl.querySelector('[data-a="accAdd"]'); if (b) b.disabled = h.cls !== 'good';
     } else if (t.id === 'w-card') {
       const s = document.getElementById('w-card-state'); s.textContent = cardHint(t.value, st(N.mac)); s.className = `counter ${cardClass(t.value)}`;
     } else if (t.id === 'fw-url') {
