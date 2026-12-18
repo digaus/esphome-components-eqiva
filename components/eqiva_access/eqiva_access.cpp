@@ -69,6 +69,22 @@ void EqivaAccess::setup() {
     this->slots_[slot] = e;
     used++;
   }
+  // Slots above max_entries (left over after lowering it) would hide their entries: a blocked finger
+  // would turn "unknown" and could open with unknown: allow. Clear them instead of ignoring them.
+  for (int slot = this->max_entries_; slot < MAX_SLOTS; slot++) {
+    ESPPreferenceObject pref = global_preferences->make_preference<StoredEntry>(base ^ (uint32_t) (slot + 1), true);
+    StoredEntry e;
+    if (!pref.load(&e) || isEmpty(e)) {
+      continue;
+    }
+    const std::string shown = memchr(e.key, '\0', sizeof(e.key)) != nullptr ? sanitizeKey(e.key) : std::string("?");
+    ESP_LOGW(TAG, "Slot %d is above max_entries (%u): entry '%s' removed", slot, (unsigned) this->max_entries_,
+             shown.c_str());
+    StoredEntry empty;
+    if (!pref.save(&empty)) {
+      ESP_LOGW(TAG, "Slot %d: clearing failed", slot);
+    }
+  }
   ESP_LOGD(TAG, "Loaded %d of %u entries", used, (unsigned) this->max_entries_);
   this->publish_entries_();
 }
@@ -131,8 +147,9 @@ void EqivaAccess::publish_event_(const std::string &event) {
 }
 
 void EqivaAccess::error_(const std::string &key, const char *reason) {
-  ESP_LOGE(TAG, "Entry '%s': %s", key.c_str(), reason);
-  this->publish_event_("error:" + key.substr(0, KEY_MAX));
+  const std::string shown = sanitizeKey(key);  // invalid keys come from lambdas: keep the event ASCII
+  ESP_LOGE(TAG, "Entry '%s': %s", shown.c_str(), reason);
+  this->publish_event_("error:" + shown);
 }
 
 bool EqivaAccess::set(const std::string &key, const std::string &rights, const std::string &program) {
@@ -288,7 +305,8 @@ bool EqivaAccess::allowed(const std::string &key, bool unknown_allowed) {
       }
     }
   }
-  const std::string event = ok ? "allowed:" + key : "denied:" + key + ":" + reason;
+  const std::string shown = sanitizeKey(key);  // a valid key stays as is
+  const std::string event = ok ? "allowed:" + shown : "denied:" + shown + ":" + reason;
   ESP_LOGI(TAG, "%s", event.c_str());
   this->publish_event_(event);
   return ok;

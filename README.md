@@ -211,7 +211,7 @@ fingerprint_grow:
 
 | Option | Default | Meaning |
 |---|---|---|
-| `max_entries` | `20` | Number of entries (1-50), each about 130 bytes of RAM and flash. |
+| `max_entries` | `20` | Number of entries (1-50), each about 130 bytes of RAM and flash. Lowering it deletes the entries stored above the new limit at the next boot (logged as a warning). |
 | `entries` | - | Text sensor: all entries `key=<P\|T\|B>` joined by `;`, e.g. `finger:1=P;finger:3=T;ha:dirk=B` (P permanent, T timed, B blocked). |
 | `program` | - | Text sensor: one entry, published by `eqiva_access.request` and after every `eqiva_access.set`: `<key>=<P\|T\|B>: <program>`, e.g. `finger:3=T: Mo-Fr 0700-1800` (`none` for P and B), or `<key>=U: none` for a key without entry. |
 | `event` | - | Text sensor: every check and error - `allowed:<key>`, `denied:<key>:<reason>` (reason `blocked`, `time`, `notime` or `unknown`), `error:<key>`. |
@@ -221,7 +221,7 @@ fingerprint_grow:
 <details>
 <summary>Actions and condition of <code>eqiva_access</code> (5)</summary>
 
-All take an optional `id:`; values can be templated with `!lambda`.
+All take an optional `id:`; all values except `unknown` can be templated with `!lambda`.
 
 | Action / condition | Parameters | Effect |
 |---|---|---|

@@ -21,18 +21,31 @@ bool allowedAt(const eq3admin::DayProgram week[eq3admin::DAYS], int day, int min
   return false;
 }
 
+static bool keyChar(char c) {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' ||
+         c == ':' || c == '@' || c == '-';
+}
+
 bool validKey(const std::string &key) {
   if (key.empty() || key.size() > 31) {
     return false;
   }
   for (char c : key) {
-    const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ||
-                    c == '.' || c == ':' || c == '@' || c == '-';
-    if (!ok) {
+    if (!keyChar(c)) {
       return false;
     }
   }
   return true;
+}
+
+std::string sanitizeKey(const std::string &key) {
+  std::string out = key.substr(0, 31);
+  for (char &c : out) {
+    if (!keyChar(c)) {
+      c = '?';
+    }
+  }
+  return out;
 }
 
 }  // namespace esphome::eqiva_access

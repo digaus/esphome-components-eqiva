@@ -20,6 +20,7 @@ namespace esphome::eqiva_access {
 enum Rights : uint8_t { BLOCKED = 0, TIMED = 1, PERMANENT = 2 };  // same order as the lock's rights
 static constexpr uint8_t STORE_VERSION = 1;
 static constexpr int KEY_MAX = 31;
+static constexpr int MAX_SLOTS = 50;  // schema maximum of max_entries; setup() clears stored slots above max_entries
 
 // One preference per slot (trivially copyable). A struct change must bump STORE_VERSION:
 // a stored slot with another version is treated as empty.

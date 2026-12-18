@@ -17,4 +17,8 @@ bool allowedAt(const eq3admin::DayProgram week[eq3admin::DAYS], int day, int min
 // the sensor formats).
 bool validKey(const std::string &key);
 
+// For events and logs: every character outside the key alphabet becomes '?', cut to 31 characters.
+// A valid key is returned unchanged.
+std::string sanitizeKey(const std::string &key);
+
 }  // namespace esphome::eqiva_access

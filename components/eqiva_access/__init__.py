@@ -6,6 +6,7 @@ from esphome import automation
 from esphome.components import text_sensor
 from esphome.components.eqiva_key_ble import validate_user_program
 from esphome.const import CONF_EVENT, CONF_ID, CONF_KEY
+from esphome.core import Lambda
 
 # Access entries: the ESP decides per opener (fingerprint, Home Assistant user, ...) whether it may
 # open the lock - permanent, timed with an own week program, or blocked. Stored in preferences.
@@ -46,6 +47,18 @@ def validate_prefix(value):
     return value
 
 
+def _validate_set_program(config):
+    """The C++ ignores the program for permanent/blocked: validate a static one only when it can be used."""
+    rights, program = config[CONF_RIGHTS], config[CONF_PROGRAM]
+    if isinstance(program, Lambda) or (not isinstance(rights, Lambda) and rights != "timed"):
+        return config
+    try:
+        validate_user_program(program)
+    except cv.Invalid as err:
+        raise cv.Invalid(err.msg, path=[CONF_PROGRAM]) from err
+    return config
+
+
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(EqivaAccess),
@@ -84,12 +97,15 @@ async def _parented(config, action_id, template_arg):
 @automation.register_action(
     "eqiva_access.set",
     EqivaAccessSetAction,
-    ACCESS_ID_SCHEMA.extend(
-        {
-            cv.Required(CONF_KEY): cv.templatable(validate_key),
-            cv.Required(CONF_RIGHTS): cv.templatable(cv.one_of(*RIGHTS, lower=True)),
-            cv.Optional(CONF_PROGRAM, default="none"): cv.templatable(validate_user_program),
-        }
+    cv.All(
+        ACCESS_ID_SCHEMA.extend(
+            {
+                cv.Required(CONF_KEY): cv.templatable(validate_key),
+                cv.Required(CONF_RIGHTS): cv.templatable(cv.one_of(*RIGHTS, lower=True)),
+                cv.Optional(CONF_PROGRAM, default="none"): cv.templatable(cv.string_strict),
+            }
+        ),
+        _validate_set_program,
     ),
     synchronous=False,
 )
