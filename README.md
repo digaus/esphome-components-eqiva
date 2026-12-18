@@ -1,6 +1,6 @@
 # ESPHome components for eQ-3 eqiva Bluetooth Smart locks
 
-[![Live demo](https://img.shields.io/badge/live%20demo-web%20UI-2ea44f)](https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+demo+live) [![ESPHome](https://img.shields.io/badge/ESPHome-2026.11%2B-18bcf2)](https://esphome.io) [![Web UI demo](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml/badge.svg)](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml) [![License](https://img.shields.io/badge/license-ESPHome%20License-blue)](LICENSE)
+[![Live demo](https://img.shields.io/badge/live%20demo-web%20UI-2ea44f)](https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+demo+live) [![ESPHome](https://img.shields.io/badge/ESPHome-tested%202026.11-18bcf2)](https://esphome.io) [![Web UI demo](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml/badge.svg)](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml) [![License](https://img.shields.io/badge/license-ESPHome%20License-blue)](LICENSE)
 
 Control an eQ-3 eqiva Bluetooth Smart door lock from an ESP32 with [ESPHome](https://esphome.io): lock, unlock
 and open it, pair it with its key card, manage its users and schedules, read its log - from Home Assistant or
