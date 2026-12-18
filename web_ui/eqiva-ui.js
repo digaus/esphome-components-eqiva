@@ -1624,7 +1624,7 @@ const TABS = ['schloss', 'benutzer', 'zeitplan', 'einstellungen'];
 const TAB_ICONS = { schloss: 'lock', benutzer: 'users', zeitplan: 'clock', einstellungen: 'sliders' };
 // Tabs without content in this YAML are hidden once the first state listing is complete.
 const tabShown = (id) => !meta.listed || id === 'schloss' || id === 'einstellungen' ||
-  (id === 'benutzer' ? F.users() || F.finger() : F.night() || F.relock() || (F.access() && F.users()));
+  (id === 'benutzer' ? F.users() || F.finger() : F.night() || F.relock() || F.accesses());
 const currentTab = () => (tabShown(S.tab) ? S.tab : 'schloss');
 function renderTop() {
   const s = lockStatus();
@@ -1931,6 +1931,16 @@ function accKeyHint(v) {
 }
 // Opens the sheet of one key (a key without an entry starts as Permanent). The sheet is not there yet.
 function openAccess(key) {}
+// "Add" or Enter in the new-key input: opens the sheet of that key; the input is emptied.
+function accAddKey() {
+  const inp = document.getElementById('acc-new');
+  const key = (inp ? inp.value : ACC.newKey).trim();
+  if (!ACC_KEY_RE.test(key)) { toast(tr.accKeyBad); return; }
+  ACC.newKey = '';
+  if (inp) { inp.value = ''; inp.blur(); }   // a render deferred while typing runs now (focusout)
+  schedule();
+  openAccess(key);
+}
 function renderAccessesCard() {
   const entries = accessEntries();
   const rows = [...entries].map(([key, rights]) => {
@@ -2951,14 +2961,7 @@ function bindEvents() {
       case 'fpColor': run('', async () => { await post(N.fpLedColor, 'set', { option: v }); await sleep(200); await press(N.bFpLed); }); return;
       // --- Access entries ---
       case 'accOpen': openAccess(el.dataset.key); return;
-      case 'accAdd': {
-        const inp = document.getElementById('acc-new');
-        const key = (inp ? inp.value : ACC.newKey).trim();
-        if (!ACC_KEY_RE.test(key)) { toast(tr.accKeyBad); return; }
-        ACC.newKey = ''; schedule();
-        openAccess(key);
-        return;
-      }
+      case 'accAdd': accAddKey(); return;
       // --- Firmware ---
       case 'fwPick': if (fwFileEl) fwFileEl.click(); return;
       case 'fwInstall': if (FW.file && !FW.file.problem && !FW.phase) { FW.confirm = { kind: 'file', name: FW.file.name }; renderDialog(); } return;
@@ -3048,6 +3051,10 @@ function bindEvents() {
     if (waiting) { waiting = false; setTimeout(schedule, 0); }
     if (S.sheet && S.sheet.needsRender) { S.sheet.needsRender = false; setTimeout(sheetChanged, 0); }
     if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; setTimeout(renderWizard, 0); }
+  });
+  // Enter in the new-key input does what "Add" does (no click that a deferred render could swallow).
+  appEl.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && ev.target.id === 'acc-new') { ev.preventDefault(); accAddKey(); }
   });
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
