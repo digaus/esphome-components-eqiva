@@ -33,10 +33,13 @@ closed (night lock), and an optional fingerprint sensor can open the door.
   remove users, per-user access times (week programs), auto-relock mode and program, mounting options.
 - **Lock log:** read the log on request, `on_log_entry` for every new entry (e.g. as a Home Assistant event),
   text sensors with the last entry and the log pages.
+- **Access entries:** `eqiva_access` gives every opener the ESP checks itself (fingerprint, Home Assistant user)
+  its own rights - permanent, timed with an own week program, or blocked.
 - **Door sensor:** `shelly_dw` reads a Shelly BLU Door/Window (BTHome v2, unencrypted), MAC changeable at runtime.
 - **Web UI** ([`web_ui/eqiva-ui.js`](web_ui/eqiva-ui.js)) embedded in the firmware: lock control with an animated
   lock, pairing wizard, users and access times, schedules (night lock of the ESP, auto-relock of the lock),
-  log, door sensor, mounting, fingerprints and firmware updates. English and German, light and dark mode.
+  log, door sensor, mounting, fingerprints with their accesses and firmware updates. English and German, light
+  and dark mode.
 
 ## How it works
 
@@ -146,7 +149,7 @@ Parts whose entities are missing are hidden, so a YAML without, for example, a d
 sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them.
 
 <details>
-<summary>Entity names per UI part (13 parts)</summary>
+<summary>Entity names per UI part (14 parts)</summary>
 
 | Part | Entities (`domain/name`) | Shown when present |
 |---|---|---|
@@ -161,6 +164,7 @@ sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them.
 | User administration | `number/Admin User Slot`, `text/New User Name`, `select/New User Rights`, `button/Rename User`, `button/Set User Rights`, `button/Remove User`, `switch/Confirm Remove User` | `number/Admin User Slot` |
 | Access times | `text_sensor/User Program`, `text/User Program Text`, `button/Read User Program`, `button/Save User Program` | `text_sensor/User Program`, `button/Read User Program` and `number/Admin User Slot` |
 | Log | `text_sensor/Lock Log`, `text_sensor/Last Log Entry`, `button/Read Log`, `button/Show Log`, `switch/Log Auto Read` | `text_sensor/Lock Log` and `button/Show Log` |
+| Accesses | `text_sensor/Access Entries`, `text_sensor/Access Program`, `text_sensor/Access Event`, `text/Access Key`, `select/Access Rights`, `text/Access Program Text`, `button/Save Access`, `button/Remove Access`, `button/Read Access` | `text_sensor/Access Entries`, `text/Access Key` and `button/Save Access` |
 | Fingerprints | `text_sensor/Finger Event`, `text/Finger Names`, `number/Finger ID`, `number/Num Scans`, `button/Enroll`, `button/Cancel enroll`, `button/Remove finger`, `button/Remove all`, `sensor/Fingerprint Count`, `sensor/Fingerprint Capacity`, `sensor/Fingerprint Security Level`, `sensor/Fingerprint Last Finger ID`, `sensor/Fingerprint Last Confidence`, `select/State`, `select/Color`, `button/Set Color` | `text_sensor/Finger Event`, `number/Finger ID` and `button/Enroll` |
 | Firmware | `text/Firmware URL`, `button/Firmware Update` (URL update); `ota: - platform: web_server` (upload, no entity) | either |
 
@@ -171,6 +175,82 @@ Lock Delay" seconds after the door was closed, and at "Night Lock From" it also 
 (From == Until means all day). Both automatic locks are skipped when the lock is connected and reports LOCKED; a lock
 command from the web UI or Home Assistant is always sent. Without a door sensor keep the `shelly_dw:` block of the example and leave
 "Shelly MAC" empty: the ESP then only locks once at "Night Lock From".
+
+## Access entries
+
+The lock only knows the ESP's own key, so its user rights and access times cannot restrict a finger that the
+ESP checks. `eqiva_access` lets the ESP decide itself: every opener it checks - a fingerprint, a Home
+Assistant user, later e.g. NFC or a PIN - gets an entry with its own rights, and the YAML asks the condition
+`eqiva_access.allowed` before it sends `open`. [`example_web_ui.yaml`](example_web_ui.yaml) wires it to the
+fingerprint sensor (a denied finger makes the sensor LED alternate green/red) and the web UI edits the entries.
+
+```yaml
+eqiva_access:
+  id: access_store     # optional; not "access" - that name clashes with the C function access()
+  max_entries: 20
+  entries:
+    name: Access Entries
+  program:
+    name: Access Program
+  event:
+    name: Access Event
+
+fingerprint_grow:
+  on_finger_scan_matched:
+    - if:
+        condition:
+          eqiva_access.allowed:
+            key: !lambda 'return "finger:" + std::to_string(finger_id);'
+            unknown: allow   # a finger without an entry opens as before
+        then:
+          - eqiva_key_ble.open:
+```
+
+<details>
+<summary>Options of <code>eqiva_access</code> (4)</summary>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `max_entries` | `20` | Number of entries (1-50), each about 130 bytes of RAM and flash. |
+| `entries` | - | Text sensor: all entries `key=<P\|T\|B>` joined by `;`, e.g. `finger:1=P;finger:3=T;ha:dirk=B` (P permanent, T timed, B blocked). |
+| `program` | - | Text sensor: one entry, published by `eqiva_access.request` and after every `eqiva_access.set`: `<key>=<P\|T\|B>: <program>`, e.g. `finger:3=T: Mo-Fr 0700-1800` (`none` for P and B), or `<key>=U: none` for a key without entry. |
+| `event` | - | Text sensor: every check and error - `allowed:<key>`, `denied:<key>:<reason>` (reason `blocked`, `time`, `notime` or `unknown`), `error:<key>`. |
+
+</details>
+
+<details>
+<summary>Actions and condition of <code>eqiva_access</code> (5)</summary>
+
+All take an optional `id:`; values can be templated with `!lambda`.
+
+| Action / condition | Parameters | Effect |
+|---|---|---|
+| `eqiva_access.set` | `key`, `rights` (`permanent` / `timed` / `blocked`, any case), `program` (default `none`, used for `timed` only) | Store or overwrite an entry. An invalid key, rights or program, or no free entry, stores nothing and publishes `error:<key>`. |
+| `eqiva_access.remove` | `key` | Remove an entry (a key without entry: nothing happens). |
+| `eqiva_access.remove_prefix` | `prefix` (not empty) | Remove every entry whose key starts with it, e.g. `finger:` after deleting all fingers. |
+| `eqiva_access.request` | `key` | Publish the entry to `program`. |
+| `eqiva_access.allowed` (condition) | `key`, `unknown` (`allow` / `deny`, default `deny`) | True if the entry allows opening now; publishes `event`. |
+
+</details>
+
+- **Keys:** 1-31 characters of `A-Z a-z 0-9 _ . : @ -`. Conventions: `finger:<id>` for fingerprints,
+  `ha:<name>` for Home Assistant users. When a finger is deleted or enrolled, remove its entry (the example
+  does it in "Remove finger", "Remove all" and `on_enrollment_done`), so a new finger never inherits old rights.
+- **Rights:** `permanent` always opens, `blocked` never. `timed` opens only inside its week program - the
+  grammar of the lock's user programs: `Mo-Fr 0700-1800; Sa,Su 0900-2100`, up to 3 periods per day in
+  5-minute steps, the end is exclusive, days not listed and `none` mean no access. Times are the **local time
+  of the timezone of ESPHome's `time:`**. Without a valid clock (e.g. right after boot, before the first time
+  sync) `timed` is denied (`denied:<key>:notime`).
+- **Flash:** the entries survive reboots. A change reaches the flash at the next preferences sync, within
+  60 s (`flash_write_interval` of `preferences:`) or on a restart through ESPHome - cutting the power earlier
+  loses it.
+- **Home Assistant users are a policy, not authentication:** the ESP cannot check who calls a Home Assistant
+  action. An action like `open_as` with a `who` variable (commented out in
+  [`example_web_ui.yaml`](example_web_ui.yaml)) applies the rights of `ha:<who>`, but anyone who may call the
+  action can pass any name.
+- **Home Assistant shows states up to 255 characters:** `Access Entries` with many or long keys (about 20
+  entries like `finger:12=P`) and `Access Program` with a full week of periods can exceed it; Home Assistant
+  then ignores the state, the web UI still gets it, and the ESP logs a warning.
 
 ## Configuration reference
 
@@ -286,7 +366,7 @@ empty MAC means no sensor, and the old values become unknown until the next fram
 | File | Shows |
 |---|---|
 | [`example.yaml`](example.yaml) | Lock control and pairing with text inputs (power mode `fast`). |
-| [`example_web_ui.yaml`](example_web_ui.yaml) | Everything with the web UI: administration, log, door sensor and night lock, firmware updates, optional fingerprint sensor. |
+| [`example_web_ui.yaml`](example_web_ui.yaml) | Everything with the web UI: administration, log, door sensor and night lock, firmware updates, optional fingerprint sensor with access entries. |
 | [`example_admin.yaml`](example_admin.yaml) | Lock administration from Home Assistant: users, rights, auto-relock, access times, log. |
 | [`example_balanced.yaml`](example_balanced.yaml) | Power mode `balanced`. |
 | [`example_eco.yaml`](example_eco.yaml) | Power mode `eco`. |
