@@ -2457,7 +2457,8 @@ function render() {
 }
 // Batched re-render; while an input in the page has focus the render waits for blur.
 let queued = false; let waiting = false;
-const editing = () => { const a = document.activeElement; return !!(a && a.tagName === 'INPUT' && a.closest('#main')); };
+// An open select is replaced by a render too (its list closes): it waits for blur like an input.
+const editing = () => { const a = document.activeElement; return !!(a && (a.tagName === 'INPUT' || a.tagName === 'SELECT') && a.closest('#main')); };
 function schedule() {
   if (queued) return;
   queued = true;

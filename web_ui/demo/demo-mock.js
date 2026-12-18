@@ -260,7 +260,8 @@ class FakeEventSource extends EventTarget {
       else this._emit('state', JSON.stringify(d));
     }
     if (this.readyState !== FakeEventSource.OPEN) return;
-    this._emit('ping', '');
+    // No keep-alive ping per tick: ESPHome pings every 10 s only (web_server.cpp set_interval(10000)), and every
+    // ping re-renders the page - four times a second, a click lost its button between press and release.
     this._tick += 1;
     // like ESPHome: uptime every 10 s, not while the loop is blocked
     if (this._tick % 40 === 0 && Date.now() >= MOCK.busy_until) this._emit('ping', JSON.stringify({ uptime: up() }));
