@@ -20,7 +20,7 @@ closed (night lock), and an optional fingerprint sensor can open the door.
 <sub>simulated device, runs in your browser</sub>
 </p>
 
-[Features](#features) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Web UI](#web-ui) · [Configuration](#configuration-reference) · [Examples](#examples) · [Development](#development)
+[Features](#features) · [Quick start](#quick-start) · [Web UI](#web-ui) · [Configuration](#configuration-reference) · [Examples](#examples) · [Development](#development)
 
 ## Features
 
@@ -50,37 +50,6 @@ flowchart LR
 ```
 
 One ESP can serve several locks; each lock needs one BLE connection slot of the ESP.
-
-## Screenshots
-
-| Users | Schedule |
-|---|---|
-| <img src="web_ui/screenshots/users.png" width="360" alt="Users tab"> | <img src="web_ui/screenshots/schedule.png" width="360" alt="Schedule tab"> |
-
-| Settings | Log |
-|---|---|
-| <img src="web_ui/screenshots/settings.png" width="360" alt="Settings tab"> | <img src="web_ui/screenshots/log.png" width="360" alt="Lock log"> |
-
-<details>
-<summary>More screenshots</summary>
-
-| User and access times | Fingerprint |
-|---|---|
-| <img src="web_ui/screenshots/user-editor.png" width="360" alt="User editor with access times"> | <img src="web_ui/screenshots/fingerprint.png" width="360" alt="Fingerprint details"> |
-
-| Firmware update | German |
-|---|---|
-| <img src="web_ui/screenshots/firmware.png" width="360" alt="Firmware update"> | <img src="web_ui/screenshots/lock-de.png" width="360" alt="Lock tab in German"> |
-
-| Pairing wizard |
-|---|
-| <img src="web_ui/screenshots/pairing.png" width="360" alt="Pairing wizard"> |
-
-</details>
-
-The screenshots show demo data from the simulated ESP of the
-[live demo](https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+demo+live)
-([`web_ui/demo/`](web_ui/demo), see [Development](#development)).
 
 ## Requirements
 
@@ -339,7 +308,7 @@ native OTA uses the API encryption key - but `web_username` and `web_password` f
   redirects to the demo like the root of the live demo. Query parameters: `set=` (entity sets `finger`, `fw`,
   `demo`, `live`, `noshelly`, `nomac`, `minimal`, joined by `+`; default `finger+fw+demo`), `mode=` (test modes,
   listed in the header of `demo-mock.js`), `stream=` (seconds until a simulated reconnect).
-- [`web_ui/dev/screenshots.sh`](web_ui/dev/screenshots.sh) renders the screenshots above with headless Chrome
+- [`web_ui/dev/screenshots.sh`](web_ui/dev/screenshots.sh) renders the two screenshots at the top with headless Chrome
   (`bash web_ui/dev/screenshots.sh`, macOS). [`web_ui/dev/smoke.sh`](web_ui/dev/smoke.sh) checks that every demo
   state renders (`bash web_ui/dev/smoke.sh`); it also runs in CI
   ([`Web UI demo`](.github/workflows/pages.yml)) on every PR touching `web_ui/`.

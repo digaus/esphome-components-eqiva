@@ -27,19 +27,12 @@ curl -sf -o /dev/null "http://127.0.0.1:$PORT/web_ui/demo/demo-mock.js" \
 # The answer must come from our server, not from one left running on this port (e.g. another worktree).
 kill -0 "$SP" 2>/dev/null || { echo "serve.py exited (port $PORT taken?):"; cat "$W/serve.log"; exit 1; }
 
-# name | page query (demo-mock.js) | window height (settings and the card shots log/firmware: two passes, see below)
+# name | page query (demo-mock.js) | window height. The README shows only these two (the live demo shows the rest);
+# smoke.sh renders every state of shots.js. Other names from shots.js can be added here (settings and the card
+# shots log/firmware: two passes, see below).
 SHOTS="
 lock|set=finger+fw+demo|1100
 lock-dark|set=finger+fw+demo|1100
-lock-de|set=finger+fw+demo|1100
-users|set=finger+fw+demo|1700
-user-editor|set=finger+fw+demo|1300
-fingerprint|set=finger+fw+demo|1200
-schedule|set=finger+fw+demo|1600
-settings|set=finger+fw+demo|1400
-log|set=finger+fw+demo|1300
-firmware|set=finger+fw+demo|1100
-pairing|mode=unpaired&set=demo|1100
 "
 
 # shoot <name> <query> <height> <scale>: one screenshot; prints the page height (h=) on success
