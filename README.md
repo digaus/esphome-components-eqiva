@@ -1,11 +1,26 @@
 # ESPHome components for eQ-3 eqiva Bluetooth Smart locks
 
+[![Live demo](https://img.shields.io/badge/live%20demo-web%20UI-2ea44f)](https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+demo+live) [![ESPHome](https://img.shields.io/badge/ESPHome-2026.11%2B-18bcf2)](https://esphome.io) [![Web UI demo](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml/badge.svg)](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml) [![License](https://img.shields.io/badge/license-ESPHome%20License-blue)](LICENSE)
+
 Control an eQ-3 eqiva Bluetooth Smart door lock from an ESP32 with [ESPHome](https://esphome.io): lock, unlock
 and open it, pair it with its key card, manage its users and schedules, read its log - from Home Assistant or
 from a web UI that runs on the ESP itself. A Shelly BLU Door/Window sensor can tell the ESP whether the door is
 closed (night lock), and an optional fingerprint sensor can open the door.
 
-Big thanks to previous work done by:  [@MariusSchiffer](https://github.com/MariusSchiffer/esp32-keyble), [@tc-maxx](https://github.com/tc-maxx/esp32-keyble), [@lumokitho](https://github.com/lumokitho/esp32-keyble) and the original creator [@oyooyo](https://github.com/oyooyo/keyble)
+<table align="center">
+<tr><th>Lock</th><th>Dark mode</th></tr>
+<tr>
+<td><img src="web_ui/screenshots/lock.png" width="300" alt="Lock tab"></td>
+<td><img src="web_ui/screenshots/lock-dark.png" width="300" alt="Lock tab in dark mode"></td>
+</tr>
+</table>
+
+<p align="center">
+<b><a href="https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+demo+live">▶ Try the live demo</a></b><br>
+<sub>simulated device, runs in your browser</sub>
+</p>
+
+[Features](#features) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Web UI](#web-ui) · [Configuration](#configuration-reference) · [Examples](#examples) · [Development](#development)
 
 ## Features
 
@@ -23,33 +38,49 @@ Big thanks to previous work done by:  [@MariusSchiffer](https://github.com/Mariu
   lock, pairing wizard, users and access times, schedules (night lock of the ESP, auto-relock of the lock),
   log, door sensor, mounting, fingerprints and firmware updates. English and German, light and dark mode.
 
+## How it works
+
+```mermaid
+flowchart LR
+  HA["Home Assistant"] -- "native API" --> ESP["ESP32 + ESPHome<br/>eqiva_key_ble"]
+  B["Browser<br/>web UI"] -- "HTTP + SSE" --> ESP
+  ESP -- "BLE, AES-128" --> L["eQ-3 eqiva lock"]
+  S["Shelly BLU Door/Window"] -- "BTHome v2" --> ESP
+  F["Fingerprint sensor"] -- "UART" --> ESP
+```
+
+One ESP can serve several locks; each lock needs one BLE connection slot of the ESP.
+
 ## Screenshots
 
-| Lock | Users |
+| Users | Schedule |
 |---|---|
-| <img src="web_ui/screenshots/lock.png" width="360" alt="Lock tab"> | <img src="web_ui/screenshots/users.png" width="360" alt="Users tab"> |
+| <img src="web_ui/screenshots/users.png" width="360" alt="Users tab"> | <img src="web_ui/screenshots/schedule.png" width="360" alt="Schedule tab"> |
 
-| Schedule | Settings |
+| Settings | Log |
 |---|---|
-| <img src="web_ui/screenshots/schedule.png" width="360" alt="Schedule tab"> | <img src="web_ui/screenshots/settings.png" width="360" alt="Settings tab"> |
+| <img src="web_ui/screenshots/settings.png" width="360" alt="Settings tab"> | <img src="web_ui/screenshots/log.png" width="360" alt="Lock log"> |
+
+<details>
+<summary>More screenshots</summary>
 
 | User and access times | Fingerprint |
 |---|---|
 | <img src="web_ui/screenshots/user-editor.png" width="360" alt="User editor with access times"> | <img src="web_ui/screenshots/fingerprint.png" width="360" alt="Fingerprint details"> |
 
-| Log | Firmware update |
+| Firmware update | German |
 |---|---|
-| <img src="web_ui/screenshots/log.png" width="360" alt="Lock log"> | <img src="web_ui/screenshots/firmware.png" width="360" alt="Firmware update"> |
-
-| Dark mode | German |
-|---|---|
-| <img src="web_ui/screenshots/lock-dark.png" width="360" alt="Lock tab in dark mode"> | <img src="web_ui/screenshots/lock-de.png" width="360" alt="Lock tab in German"> |
+| <img src="web_ui/screenshots/firmware.png" width="360" alt="Firmware update"> | <img src="web_ui/screenshots/lock-de.png" width="360" alt="Lock tab in German"> |
 
 | Pairing wizard |
 |---|
 | <img src="web_ui/screenshots/pairing.png" width="360" alt="Pairing wizard"> |
 
-The screenshots show demo data from the development mock ([`web_ui/dev/`](web_ui/dev)).
+</details>
+
+The screenshots show demo data from the simulated ESP of the
+[live demo](https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+demo+live)
+([`web_ui/demo/`](web_ui/demo), see [Development](#development)).
 
 ## Requirements
 
@@ -115,23 +146,38 @@ web_server:
     type: digest
 ```
 
-- **Flash:** the UI takes about 56 KB (gzip). [`example_web_ui.yaml`](example_web_ui.yaml) with every part
-  (fingerprint sensor and both firmware update paths included) uses about 1.73 MB, 94.5 % of the 1.8 MB app
-  partition of a 4 MB ESP32 - fine for the example, but little room for more components. Boards with 8 MB
-  flash, or leaving out optional parts, give more room.
+> [!IMPORTANT]
+> Protect the page with `auth:` — it can open the door.
+
 - **Languages and theme:** English and German, chosen by the browser language or under Settings -> Device;
   light/dark/automatic in the header.
 - **Firmware updates from the UI:** Settings -> Firmware. Upload a `.bin` (needs `ota: - platform: web_server`)
   or enter a base URL and press "Firmware Update" (needs `ota: - platform: http_request` and `http_request:`):
   the ESP loads `<url>.bin` and checks it against `<url>.md5`, a file that contains exactly the 32-character
-  MD5 hash. A firmware image contains your Wi-Fi credentials - do not host it publicly.
+  MD5 hash.
+
+> [!WARNING]
+> A firmware image contains your Wi-Fi credentials - do not host it publicly.
+
+> [!NOTE]
+> **Flash:** the UI takes about 56 KB (gzip). [`example_web_ui.yaml`](example_web_ui.yaml) with every part
+> (fingerprint sensor and both firmware update paths included) uses about 1.73 MB, 94.5 % of the 1.8 MB app
+> partition of a 4 MB ESP32 - fine for the example, but little room for more components. Boards with 8 MB
+> flash, or leaving out optional parts, give more room.
 
 ### Entity names
 
 The UI finds every part by the entity **name**: ESPHome's web server identifies entities by domain and name
-only (the YAML `id:` never reaches the browser). Keep the names exactly as below - a renamed entity makes its
-part disappear. Parts whose entities are missing are hidden, so a YAML without, for example, a door sensor
-simply shows no door sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them.
+only (the YAML `id:` never reaches the browser).
+
+> [!IMPORTANT]
+> Keep the names exactly as below - a renamed entity makes its part disappear.
+
+Parts whose entities are missing are hidden, so a YAML without, for example, a door sensor simply shows no door
+sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them.
+
+<details>
+<summary>Entity names per UI part (13 parts)</summary>
 
 | Part | Entities (`domain/name`) | Shown when present |
 |---|---|---|
@@ -148,6 +194,8 @@ simply shows no door sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contai
 | Log | `text_sensor/Lock Log`, `text_sensor/Last Log Entry`, `button/Read Log`, `button/Show Log`, `switch/Log Auto Read` | `text_sensor/Lock Log` and `button/Show Log` |
 | Fingerprints | `text_sensor/Finger Event`, `text/Finger Names`, `number/Finger ID`, `number/Num Scans`, `button/Enroll`, `button/Cancel enroll`, `button/Remove finger`, `button/Remove all`, `sensor/Fingerprint Count`, `sensor/Fingerprint Capacity`, `sensor/Fingerprint Security Level`, `sensor/Fingerprint Last Finger ID`, `sensor/Fingerprint Last Confidence`, `select/State`, `select/Color`, `button/Set Color` | `text_sensor/Finger Event`, `number/Finger ID` and `button/Enroll` |
 | Firmware | `text/Firmware URL`, `button/Firmware Update` (URL update); `ota: - platform: web_server` (upload, no entity) | either |
+
+</details>
 
 The night lock is run by the ESP: between "Night Lock From" and "Night Lock Until" it locks the door "Night
 Lock Delay" seconds after the door was closed, and at "Night Lock From" it also locks a closed door
@@ -181,6 +229,9 @@ eqiva_key_ble:
 Several locks: give each entry its own `id` (a list, see [`example_eco_two_locks.yaml`](example_eco_two_locks.yaml))
 and pass `id:` to the actions.
 
+<details>
+<summary>Options of <code>eqiva_key_ble</code> (10)</summary>
+
 | Option | Default | Meaning |
 |---|---|---|
 | `mac_address` | - | Lock MAC for a fixed configuration; usually passed at runtime with `eqiva_key_ble.connect`. |
@@ -194,10 +245,15 @@ and pass `id:` to the actions.
 | `on_pair_success` | - | After a confirmed pairing. Variables: `user_id` (int), `user_key`, `mac` (strings). |
 | `on_log_entry` | - | For every new log entry, oldest first, found by `eqiva_key_ble.request_log` (the first read after boot only takes the current state). Variables: `user` (int), `name`, `source`, `action`, `result`, `timestamp` (strings). |
 
+</details>
+
 The power mode can be switched at runtime with `id(key_ble).set_power_mode(0|1|2)` (fast/balanced/eco), see
 [`example_power_mode_select.yaml`](example_power_mode_select.yaml).
 
 **Actions** (all take an optional `id:` of the lock; values can be templated with `!lambda`):
+
+<details>
+<summary>Actions of <code>eqiva_key_ble</code> (18)</summary>
 
 | Action | Parameters | Effect |
 |---|---|---|
@@ -220,13 +276,21 @@ The power mode can be switched at runtime with `id(key_ble).set_power_mode(0|1|2
 | `eqiva_key_ble.request_log` | `publish` (default `true`) | Read the log: new entries update `last_log_entry` and fire `on_log_entry`; with `publish: true` also all pages to `lock_log`. |
 | `eqiva_key_ble.publish_log` | - | Publish the last complete read to `lock_log` again (no Bluetooth traffic). |
 
+</details>
+
 The administration actions need admin rights of the ESP's own user on the lock (text sensor `user_rights` =
 `ADMIN`); changes are made on the lock itself.
 
 **Text sensors** (`text_sensor: - platform: eqiva_key_ble`, each optional):
+
+<details>
+<summary>Text sensors of <code>eqiva_key_ble</code> (14)</summary>
+
 `mac_address`, `lock_status`, `low_battery`, `lock_ble_state`, `user_id`, `user_key`, `user_rights`,
 `user_list`, `auto_relock_mode`, `auto_relock_program`, `mount_options`, `user_program`, `lock_log`,
 `last_log_entry`.
+
+</details>
 
 ### `shelly_dw`
 
@@ -267,11 +331,18 @@ native OTA uses the API encryption key - but `web_username` and `web_password` f
 
 ## Development
 
-- [`web_ui/dev/mock_esp.py`](web_ui/dev/mock_esp.py) stands in for the ESP's web server with demo states, so the
-  UI can be developed without hardware: `python3 -I web_ui/dev/mock_esp.py web_ui/eqiva-ui.js 8080 /tmp/posts.log 60 finger+fw`,
-  then open `http://127.0.0.1:8080/`. The docstring lists the modes and entity sets.
+- [`web_ui/demo/`](web_ui/demo) runs the UI against [`demo-mock.js`](web_ui/demo/demo-mock.js), a simulated ESP in
+  the browser with demo states, so the UI can be developed without hardware. It is also the live demo; it is never
+  part of the firmware and sends no request (it answers the UI's requests itself). Start
+  `python3 -I web_ui/dev/serve.py 8080` ([`serve.py`](web_ui/dev/serve.py) serves only `web_ui/` and only to
+  `127.0.0.1` / `localhost`) and open `http://127.0.0.1:8080/web_ui/demo/`; `http://127.0.0.1:8080/web_ui/`
+  redirects to the demo like the root of the live demo. Query parameters: `set=` (entity sets `finger`, `fw`,
+  `demo`, `live`, `noshelly`, `nomac`, `minimal`, joined by `+`; default `finger+fw+demo`), `mode=` (test modes,
+  listed in the header of `demo-mock.js`), `stream=` (seconds until a simulated reconnect).
 - [`web_ui/dev/screenshots.sh`](web_ui/dev/screenshots.sh) renders the screenshots above with headless Chrome
-  (`bash web_ui/dev/screenshots.sh`).
+  (`bash web_ui/dev/screenshots.sh`, macOS). [`web_ui/dev/smoke.sh`](web_ui/dev/smoke.sh) checks that every demo
+  state renders (`bash web_ui/dev/smoke.sh`); it also runs in CI
+  ([`Web UI demo`](.github/workflows/pages.yml)) on every PR touching `web_ui/`.
 
 ## Troubleshooting
 
@@ -280,6 +351,10 @@ native OTA uses the API encryption key - but `web_username` and `web_password` f
 - **No connection with two locks or other BLE clients:** each lock needs one BLE connection slot of the ESP.
 - **Administration does nothing:** the ESP's own user needs admin rights on the lock ("ESP Rights" = ADMIN).
 - **A part is missing in the web UI:** its entities are missing or renamed (see "Entity names").
+
+## Credits
+
+Big thanks to previous work done by:  [@MariusSchiffer](https://github.com/MariusSchiffer/esp32-keyble), [@tc-maxx](https://github.com/tc-maxx/esp32-keyble), [@lumokitho](https://github.com/lumokitho/esp32-keyble) and the original creator [@oyooyo](https://github.com/oyooyo/keyble)
 
 ## License
 
