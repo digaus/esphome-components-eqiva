@@ -228,7 +228,6 @@ ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 .week .bar { height: 10px; border-radius: 5px; }
 .week .bar i { background: var(--accent); opacity: 1; border-radius: 5px; }
 .week-ticks { margin-left: 34px; }
-.access-user { display: flex; flex-direction: column; gap: 8px; padding: 12px 2px; border: 0; background: transparent; text-align: left; cursor: pointer; width: 100%; }
 .access { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px; background: var(--surface-2); }
 .access .week .bar { background: var(--surface); }
 .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
@@ -372,7 +371,6 @@ const TXT = {
     movingLatch: (n, left) => `Turning ${n}× to the ${left ? 'left' : 'right'} and pulling the latch`,
     pullingLatch: 'Pulling the latch',
     daily: 'Daily',
-    noAccessTimes: 'No access times, so no access',
     periodOrder: (a, b) => `Period ${a}–${b}: “until” must be after “from”.`,
     period5: 'Only 5-minute steps (e.g. 07:05, 07:10).',
     periodOverlap: 'Periods must not overlap or touch.',
@@ -447,14 +445,6 @@ const TXT = {
     readWindowAgain: 'Read the time window again',
     saveToLock: 'Save to lock',
     lockNoDoor: 'The lock does not know whether the door is closed. If it is open, the bolt extends anyway.',
-    tooManyShow: 'Too many periods to show – please check in the eqiva app',
-    sentUnconfirmed: ' (sent, not confirmed yet)',
-    lastRead: ' (last read)',
-    accessHead: 'Access times Mon–Sun',
-    readAccessAgain: 'Read the access times again',
-    reading: 'Reading …',
-    accessHint: 'When timed users may lock and unlock: up to 3 periods per weekday, 5-minute steps. To edit, tap a user.',
-    noTimed: 'No user is timed. Set a user to “Timed” under “Users”.',
     cardEmpty: 'Complete text from the QR code, starts with M.',
     cardBad: 'Unknown format: expected M, 12-character MAC, K, 32-character key.',
     cardOk: (mac, repl) => `Key card recognised · pairs with MAC ${mac}${repl ? ' – replaces the entered MAC' : ''}`,
@@ -588,9 +578,6 @@ const TXT = {
     partAccess: 'access times',
     notConfirmed: (l) => `Not confirmed: ${l} – please check and save again.`,
     clearing: (n) => `Clearing slot ${n} …`,
-    noAdminRead: 'This device is not an admin, the access times cannot be read.',
-    saveThenRead: 'Saving – the access times are read afterwards.',
-    readingAccess: 'Reading the access times …',
     nightSwitched: (on) => `Night lock switched ${on ? 'on' : 'off'}.`,
     logAutoSwitched: (on) => `Automatic log check switched ${on ? 'on' : 'off'}.`,
     readingWindow: 'Reading the time window …',
@@ -740,7 +727,6 @@ const TXT = {
     movingLatch: (n, left) => `Dreht ${n}× ${left ? 'links' : 'rechts'} herum und zieht die Falle`,
     pullingLatch: 'Zieht die Falle',
     daily: 'Täglich',
-    noAccessTimes: 'Keine Zugangszeiten, also kein Zugang',
     periodOrder: (a, b) => `Zeitraum ${a}–${b}: „bis“ muss nach „von“ liegen.`,
     period5: 'Nur 5-Minuten-Schritte (z. B. 07:05, 07:10).',
     periodOverlap: 'Zeiträume dürfen sich nicht überschneiden oder direkt aneinandergrenzen.',
@@ -815,14 +801,6 @@ const TXT = {
     readWindowAgain: 'Zeitfenster neu lesen',
     saveToLock: 'Im Schloss speichern',
     lockNoDoor: 'Das Schloss weiß nicht, ob die Tür zu ist. Steht sie offen, fährt der Riegel trotzdem aus.',
-    tooManyShow: 'Zu viele Zeiträume zum Anzeigen – bitte in der eqiva-App prüfen',
-    sentUnconfirmed: ' (gesendet, noch nicht bestätigt)',
-    lastRead: ' (zuletzt gelesen)',
-    accessHead: 'Zugangszeiten Mo–So',
-    readAccessAgain: 'Zugangszeiten neu lesen',
-    reading: 'Wird gelesen …',
-    accessHint: 'Wann zeitgesteuerte Benutzer auf- und zuschließen dürfen: je Wochentag bis zu 3 Zeiträume, Raster 5 Minuten. Bearbeiten: Benutzer antippen.',
-    noTimed: 'Kein Benutzer ist zeitgesteuert. Stelle einen Benutzer unter „Benutzer“ auf „Zeitgesteuert“.',
     cardEmpty: 'Kompletter Text aus dem QR-Code, beginnt mit M.',
     cardBad: 'Unbekanntes Format: erwartet M, 12 Zeichen MAC, K, 32 Zeichen Schlüssel.',
     cardOk: (mac, repl) => `Schlüsselkarte erkannt · koppelt mit MAC ${mac}${repl ? ' – ersetzt die eingetragene MAC' : ''}`,
@@ -956,9 +934,6 @@ const TXT = {
     partAccess: 'Zugangszeiten',
     notConfirmed: (l) => `Nicht bestätigt: ${l} – bitte prüfen und erneut speichern.`,
     clearing: (n) => `Platz ${n} wird geleert …`,
-    noAdminRead: 'Dieses Gerät ist kein Admin, die Zugangszeiten lassen sich nicht lesen.',
-    saveThenRead: 'Speichern läuft – die Zugangszeiten werden danach gelesen.',
-    readingAccess: 'Zugangszeiten werden gelesen …',
     nightSwitched: (on) => `Nachtverriegelung ${on ? 'eingeschaltet' : 'ausgeschaltet'}.`,
     logAutoSwitched: (on) => `Automatische Protokollprüfung ${on ? 'eingeschaltet' : 'ausgeschaltet'}.`,
     readingWindow: 'Zeitfenster wird gelesen …',
@@ -1393,12 +1368,6 @@ function dayLabel(idx) {
   runs.push([s, p]);
   return runs.map(([a, b]) => (a === b ? D[a] : b === a + 1 ? `${D[a]}, ${D[b]}` : `${D[a]}–${D[b]}`)).join(', ');
 }
-function summary(days) {
-  const g = new Map();
-  days.forEach((ps, i) => { if (!ps.length) return; const k = ps.map(([f, u]) => `${fmt(f)}–${fmt(u)}`).join(', '); if (!g.has(k)) g.set(k, []); g.get(k).push(i); });
-  if (!g.size) return tr.noAccessTimes;
-  return [...g].map(([k, idx]) => `${dayLabel(idx)} ${k}`).join(' · ');
-}
 const weekGrid = (days) => `<div class="week">${tr.days.map((d, i) => `<span>${d}</span><div class="bar">${segs(days[i])}</div>`).join('')}</div><div class="ticks week-ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`;
 function validPeriods(list) {   // same rules as the component: 5-minute steps, ascending, no overlap or touching
   const ps = list.map(([f, u]) => [f, u === 0 ? 1440 : u]).sort((a, b) => a[0] - b[0]);
@@ -1458,17 +1427,13 @@ function enqueueRead(slot) {
   readQ.list.push(slot); pumpReads();
 }
 const reading = (slot) => readQ.current === slot || readQ.list.includes(slot);
-function readTimedPrograms(all) {
-  const needsRead = (p) => !p || p.stale || p.unconfirmed;
-  users().filter((u) => u.rights === 'TIMED' && (all || needsRead(PROGRAMS[u.slot]))).forEach((u) => enqueueRead(u.slot));
-}
 function onUserProgram(listing) {
   const m = /^(\d+):\s*(.*)$/.exec(st(N.userProgram));
   if (!m) return;
   const slot = +m[1]; const body = m[2];
   if (listing) {
     // Replayed at every (re)connect: the last program this ESP read, possibly old. Only a first value
-    // for the overview; it never unlocks the editor, replaces a cache entry or answers a read.
+    // for the user sheet's grid; it never unlocks the editor, replaces a cache entry or answers a read.
     if (!PROGRAMS[slot] && !(savePending && savePending.slot === slot) && !body.endsWith('...')) {
       const w = parseProgramText(body);
       if (w) PROGRAMS[slot] = { week: w, truncated: false, stale: true };
@@ -1857,8 +1822,7 @@ function renderFingerSheet() {
 function renderZeitplan() {
   return `${offlineNote()}
   ${F.night() ? renderNightCard() : ''}
-  ${F.relock() ? renderRelockCard() : ''}
-  ${F.access() && F.users() ? renderAccessCard() : ''}`;
+  ${F.relock() ? renderRelockCard() : ''}`;
 }
 function renderNightCard() {
   const on = isOn(N.nightOn);
@@ -1919,28 +1883,6 @@ function renderRelockCard() {
     <div class="note warn">${ico('warn', 20)}<p>${tr.lockNoDoor}</p></div>
   </section>`;
 }
-function renderAccessCard() {
-  const timed = users().filter((u) => u.rights === 'TIMED');
-  const rows = timed.map((u) => {
-    const p = PROGRAMS[u.slot];
-    const state = p && p.truncated ? tr.tooManyShow
-      : p && p.week ? summary(p.week) + (p.unconfirmed ? tr.sentUnconfirmed : p.stale ? tr.lastRead : '')
-      : tr.notReadYet;   // stays while reading (no flicker); the head button shows the read
-    return `<button class="access-user" data-a="editUser" data-slot="${u.slot}">
-        <span class="row" style="justify-content:space-between;width:100%"><strong>${esc(u.name || tr.noName)}</strong><span class="chev">${ico('chev', 18)}</span></span>
-        <span class="hint">${esc(state)}</span>
-        ${p && p.week && !p.truncated ? `<span style="width:100%">${weekGrid(p.week)}</span>` : ''}
-      </button>`;
-  }).join('');
-  const busy = timed.some((u) => reading(u.slot));
-  return `<section class="card">
-    <div class="card-head"><h2>${tr.accessHead}</h2>
-      <button class="icon-btn" data-a="readAllPrograms" aria-label="${tr.readAccessAgain}" title="${busy ? tr.reading : tr.readAccessAgain}" ${busy ? 'disabled aria-busy="true"' : ''}>${ico('refresh', 18)}</button></div>
-    <p class="hint">${tr.accessHint}</p>
-    ${timed.length ? `<div class="list">${rows}</div>` : `<p class="hint">${tr.noTimed}</p>`}
-  </section>`;
-}
-
 /* ---------- Tab: Einstellungen ---------- */
 const DIR_OPT = { L: 'Left', R: 'Right' }; const POS_OPT = { V: 'Vertical', H: 'Horizontal' };
 function seg(key, opts, current, labels) {
@@ -2197,10 +2139,8 @@ function openUser(slot) {
   renderSheet();
 }
 function accessEditor(sh) {
-  const tooMany = sh.days.some((ps) => ps.length > 3);
   const p = PROGRAMS[sh.slot];
   const busy = reading(sh.slot); const noAdmin = adminKnownNo();
-  const D = tr.days;
   // Same structure in every state: a read changes only the status words, the values and whether the
   // editor is enabled - nothing jumps. Editing starts only from the lock's week ("Save" replaces
   // all days).
@@ -2215,36 +2155,72 @@ function accessEditor(sh) {
       <p class="hint access-state">${status}</p>
       ${p && p.truncated ? `<p class="err">${tr.tooManyBlocked}</p>` : ''}
       ${weekGrid(sh.days)}
-      <fieldset class="access-edit" ${sh.known ? '' : 'disabled'}>
+      ${weekEditor(sh)}
+    </div>`;
+}
+/* Week editor (Mo-Su, up to 3 periods per day) of a sheet. Its state `ed` is the sheet's own object:
+   { days, daysDirty, sel, tmpl, tmplTouched, known, err, confirmEmpty } - known: the stored week has
+   arrived (the editor stays disabled before). Its clicks and time inputs go to activeEditor().
+   opts.hint: the text under "Apply" (default tr.applyHint). */
+function weekEditor(ed, opts = {}) {
+  const tooMany = ed.days.some((ps) => ps.length > 3);
+  const D = tr.days;
+  return `<fieldset class="access-edit" ${ed.known ? '' : 'disabled'}>
       ${tooMany ? `<p class="err">${tr.fourPeriods}</p>` : ''}
-      ${!tooMany && dayErrors(sh.days) ? `<p class="err">${esc(tr.setDayAgain(dayErrors(sh.days)))}</p>` : ''}
+      ${!tooMany && dayErrors(ed) ? `<p class="err">${esc(tr.setDayAgain(dayErrors(ed)))}</p>` : ''}
       <span class="label">${tr.editDays}</span>
-      <div class="days">${D.map((d, i) => `<button data-a="day" data-i="${i}" aria-pressed="${sh.sel.includes(i)}">${d}</button>`).join('')}</div>
+      <div class="days">${D.map((d, i) => `<button data-a="day" data-i="${i}" aria-pressed="${ed.sel.includes(i)}">${d}</button>`).join('')}</div>
       <div class="quick"><button data-a="quick" data-v="wd">${D[0]}–${D[4]}</button><button data-a="quick" data-v="we">${D[5]}+${D[6]}</button><button data-a="quick" data-v="all">${tr.daily}</button></div>
       <span class="label">${tr.periods}</span>
-      ${sh.tmpl.map((q, k) => `<div class="period">
+      ${ed.tmpl.map((q, k) => `<div class="period">
         <input class="input mono" type="time" step="300" value="${fmt(q[0])}" data-k="${k}" data-f="0" aria-label="${tr.periodFrom(k + 1)}">
         <span class="hint">${tr.to}</span>
         <input class="input mono" type="time" step="300" value="${fmt(q[1] % 1440)}" data-k="${k}" data-f="1" aria-label="${tr.periodUntil(k + 1)}">
         <button class="icon-btn" data-a="delPeriod" data-k="${k}" aria-label="${tr.periodDelete(k + 1)}">${ico('trash', 18)}</button></div>`).join('')}
-      ${sh.tmpl.length < 3 ? `<button class="btn ghost sm" data-a="addPeriod">${ico('plus', 16)} ${tr.period}</button>` : ''}
-      ${sh.err ? `<p class="err">${esc(sh.err)}</p>` : ''}
-      <button class="btn" data-a="apply" ${sh.sel.length ? '' : 'disabled'}>${sh.sel.length ? tr.applyTo(dayLabel(sh.sel)) : tr.chooseDays}</button>
-      <p class="hint">${tr.applyHint}</p>
-      </fieldset>
-    </div>`;
+      ${ed.tmpl.length < 3 ? `<button class="btn ghost sm" data-a="addPeriod">${ico('plus', 16)} ${tr.period}</button>` : ''}
+      ${ed.err ? `<p class="err">${esc(ed.err)}</p>` : ''}
+      <button class="btn" data-a="apply" ${ed.sel.length ? '' : 'disabled'}>${ed.sel.length ? tr.applyTo(dayLabel(ed.sel)) : tr.chooseDays}</button>
+      <p class="hint">${opts.hint || tr.applyHint}</p>
+      </fieldset>`;
+}
+// The open sheet whose week editor gets the clicks and time inputs: { ed, render } or null.
+function activeEditor() {
+  if (S.sheet) return { ed: S.sheet, render: renderSheet };
+  return null;
+}
+// A click inside the week editor (data-a day, quick, addPeriod, delPeriod, apply): changes only `ed`.
+function editorAction(ed, a, el) {
+  switch (a) {
+    case 'day': { const i = +el.dataset.i; ed.sel = ed.sel.includes(i) ? ed.sel.filter((x) => x !== i) : [...ed.sel, i].sort(); return; }
+    case 'quick': { const v = el.dataset.v; ed.sel = v === 'wd' ? [0, 1, 2, 3, 4] : v === 'we' ? [5, 6] : [0, 1, 2, 3, 4, 5, 6]; return; }
+    case 'addPeriod': {
+      const last = ed.tmpl[ed.tmpl.length - 1];
+      const f = last ? Math.min((last[1] % 1440) + 60, 22 * 60) : 8 * 60;
+      ed.tmpl.push([f, Math.min(f + 120, 23 * 60 + 55)]); ed.tmplTouched = true; return;
+    }
+    case 'delPeriod': ed.tmpl.splice(+el.dataset.k, 1); ed.tmplTouched = true; ed.err = ''; return;
+    case 'apply': {
+      const r = validPeriods(ed.tmpl);
+      if (r.err) { ed.err = r.err; return; }
+      ed.err = ''; ed.confirmEmpty = false; ed.daysDirty = true;
+      ed.sel.forEach((i) => { ed.days[i] = r.ps.map((p) => p.slice()); });
+      return;
+    }
+    default:
+  }
 }
 // First day whose periods the component would reject (e.g. stored by another tool), as a message.
-function dayErrors(days) {
+function dayErrors(ed) {
   for (let i = 0; i < 7; i++) {
-    if (!days[i].length) continue;
-    const r = validPeriods(days[i]);
+    if (!ed.days[i].length) continue;
+    const r = validPeriods(ed.days[i]);
     if (r.err) return `${tr.days[i]}: ${r.err}`;
   }
   return '';
 }
-const programBlocked = (sh) => !sh.known || sh.days.some((ps) => ps.length > 3) || !!dayErrors(sh.days) ||
-  !!(PROGRAMS[sh.slot] && PROGRAMS[sh.slot].truncated);
+// Saving the week is blocked: not read yet, a day the component rejects, or (user sheet) a truncated read.
+const programBlocked = (ed) => !ed.known || ed.days.some((ps) => ps.length > 3) || !!dayErrors(ed) ||
+  (ed.slot !== undefined && !!(PROGRAMS[ed.slot] && PROGRAMS[ed.slot].truncated));
 function sheetHtml(sh) {
   const own = sh.slot === ownSlot();
   const ns = nameState(sh.name);
@@ -2557,7 +2533,6 @@ function connectEvents() {
     if (d.id === N.program && S.draft && !S.draftDirty) S.draft = null;
     // The state listing at every (re)connect carries name/domain; live updates carry only id/value/state.
     if (d.id === N.userProgram) onUserProgram('name' in d || 'domain' in d);
-    if (d.id === N.users && S.tab === 'zeitplan') readTimedPrograms(false);
     if (d.id === N.lockLog) onLockLog('name' in d || 'domain' in d);
     if (d.id === N.lastLogEntry) onLastLogEntry('name' in d || 'domain' in d);
     if (d.id === N.fpEvent) onFingerEvent('name' in d || 'domain' in d);
@@ -2655,7 +2630,7 @@ function bindEvents() {
         renderSheet();
         const restore = () => {   // a POST failed: the save may or may not have reached the ESP
           if (newProgram !== null && PROGRAMS[slot] && PROGRAMS[slot].unconfirmed) {
-            // previous week, marked "last read" so that the Zeitplan tab reads it again
+            // previous week, marked stale ("last read"): the user sheet reads it again when it opens
             if (prevEntry) PROGRAMS[slot] = Object.assign({}, prevEntry, { stale: true, unconfirmed: false }); else delete PROGRAMS[slot];
             savePending = null;
           }
@@ -2685,26 +2660,10 @@ function bindEvents() {
         }));
         return;
       }
-      case 'day': { const i = +el.dataset.i; sh.sel = sh.sel.includes(i) ? sh.sel.filter((x) => x !== i) : [...sh.sel, i].sort(); renderSheet(); return; }
-      case 'quick': sh.sel = v === 'wd' ? [0, 1, 2, 3, 4] : v === 'we' ? [5, 6] : [0, 1, 2, 3, 4, 5, 6]; renderSheet(); return;
-      case 'addPeriod': {
-        const last = sh.tmpl[sh.tmpl.length - 1];
-        const f = last ? Math.min((last[1] % 1440) + 60, 22 * 60) : 8 * 60;
-        sh.tmpl.push([f, Math.min(f + 120, 23 * 60 + 55)]); sh.tmplTouched = true; renderSheet(); return;
+      case 'day': case 'quick': case 'addPeriod': case 'delPeriod': case 'apply': {   // week editor
+        const w = activeEditor(); if (!w) return;
+        editorAction(w.ed, a, el); w.render(); return;
       }
-      case 'delPeriod': sh.tmpl.splice(+el.dataset.k, 1); sh.tmplTouched = true; sh.err = ''; renderSheet(); return;
-      case 'apply': {
-        const r = validPeriods(sh.tmpl);
-        if (r.err) { sh.err = r.err; renderSheet(); return; }
-        sh.err = ''; sh.confirmEmpty = false; sh.daysDirty = true;
-        sh.sel.forEach((i) => { sh.days[i] = r.ps.map((p) => p.slice()); });
-        renderSheet(); return;
-      }
-      case 'readAllPrograms':
-        if (adminKnownNo()) { toast(tr.noAdminRead); return; }
-        readTimedPrograms(true);
-        toast(savingNow() ? tr.saveThenRead : tr.readingAccess);
-        return;
       case 'cancelRemove': sh.confirmRemove = false; renderSheet(); return;
       case 'nightToggle': {
         const on = isOn(N.nightOn);
@@ -2892,9 +2851,10 @@ function bindEvents() {
   });
   appEl.addEventListener('change', (ev) => {
     const t = ev.target;
-    if (S.sheet && t.type === 'time' && t.dataset.k !== undefined) {   // period inputs of the access editor
+    const w = activeEditor();
+    if (w && t.type === 'time' && t.dataset.k !== undefined) {   // period inputs of the week editor
       const m = parseHm(t.value);
-      if (m !== null && S.sheet.tmpl[+t.dataset.k]) { S.sheet.tmpl[+t.dataset.k][+t.dataset.f] = m; S.sheet.tmplTouched = true; }
+      if (m !== null && w.ed.tmpl[+t.dataset.k]) { w.ed.tmpl[+t.dataset.k][+t.dataset.f] = m; w.ed.tmplTouched = true; }
       return;
     }
     if (t.dataset.night) {
@@ -2942,7 +2902,7 @@ function bindEvents() {
 /* ---------- Start ---------- */
 function route() {
   const h = location.hash.slice(1); S.tab = TABS.includes(h) ? h : 'schloss';
-  if (S.tab !== 'zeitplan') { S.draft = null; S.draftDirty = false; } else readTimedPrograms(false);
+  if (S.tab !== 'zeitplan') { S.draft = null; S.draftDirty = false; }
   S.smacDraft = null; FW.urlDraft = null;   // an unsaved invalid entry does not outlive the tab
   if (S.pairConfirm) { S.pairConfirm = null; renderDialog(); }
   render(); window.scrollTo(0, 0);
