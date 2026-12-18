@@ -1,7 +1,7 @@
 #ifndef EQ3_ADMIN_HOST_TEST
 #include "esphome/core/defines.h"
 #endif
-#if defined(USE_EQIVA_KEY_BLE_ADMIN) || defined(EQ3_ADMIN_HOST_TEST)
+#if defined(USE_EQIVA_KEY_BLE_ADMIN) || defined(USE_EQIVA_ACCESS) || defined(EQ3_ADMIN_HOST_TEST)
 
 #include "eQ3_admin.h"
 
@@ -12,6 +12,9 @@
 #include <vector>
 
 namespace eq3admin {
+
+#if defined(USE_EQIVA_KEY_BLE_ADMIN) || defined(EQ3_ADMIN_HOST_TEST)
+// Lock administration (eqiva_key_ble admin actions only).
 
 bool parseQuarterHour(const std::string &text, int &minutes) {
   if (text.size() != 5 || text[2] != ':') {
@@ -155,6 +158,10 @@ std::string formatUserList(const UserEntry *users, int count) {
   }
   return out.empty() ? "none" : out;
 }
+
+#endif  // admin
+
+// Week program parser/formatter: also used by eqiva_access (USE_EQIVA_ACCESS).
 
 static const char *const DAY_NAMES[DAYS] = {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"};
 
@@ -356,6 +363,8 @@ std::string formatUserProgram(const DayProgram week[DAYS]) {
   }
   return out.empty() ? "none" : out;
 }
+
+#if defined(USE_EQIVA_KEY_BLE_ADMIN) || defined(EQ3_ADMIN_HOST_TEST)
 
 std::string encodeUserDay(const DayProgram &day) {
   std::string p(10, '\0');
@@ -649,6 +658,8 @@ std::string formatLogEntryText(const LogEntry &e, const UserEntry *users, int co
   }
   return out;
 }
+
+#endif  // admin
 
 }  // namespace eq3admin
 
