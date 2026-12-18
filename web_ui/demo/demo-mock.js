@@ -293,7 +293,7 @@ function lockCommand(action) {
   if (action === 'open') lockTimers.push(after(5.5, () => settle('UNLOCKED')));   // the latch springs back
 }
 
-// Runs the device side of one POST (port of do_POST in the former web_ui/dev/mock_esp.py).
+// Runs the device side of one POST (port of do_POST of the former Python mock).
 // Returns 'drop' when the request gets no HTTP response at all.
 function handlePost(path, params) {
   const value = params.get('value') || '';

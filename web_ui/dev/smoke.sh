@@ -25,6 +25,8 @@ for _ in $(seq 25); do
 done
 curl -sf -o /dev/null "http://127.0.0.1:$PORT/web_ui/demo/demo-mock.js" \
   || { echo "serve.py does not answer on port $PORT:"; cat "$W/serve.log"; exit 1; }
+# The answer must come from our server, not from one left running on this port (e.g. another worktree).
+kill -0 "$SP" 2>/dev/null || { echo "serve.py exited (port $PORT taken?):"; cat "$W/serve.log"; exit 1; }
 : > "$ACCESS"   # forget the readiness polls: from here on only Chrome's requests count
 
 # Same states and queries as screenshots.sh.

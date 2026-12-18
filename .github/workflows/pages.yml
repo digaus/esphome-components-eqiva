@@ -14,6 +14,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10   # a hung headless Chrome must not block the non-cancelling deploy group
     steps:
       - uses: actions/checkout@v7
       - name: Smoke test (all demo states render, no device requests)
