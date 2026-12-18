@@ -270,8 +270,163 @@ FakeEventSource.CONNECTING = 0; FakeEventSource.OPEN = 1; FakeEventSource.CLOSED
 const posts = [];
 window.__mockPosts = posts;
 
-// Runs the device side of one POST. Returns 'drop' when the request gets no HTTP response at all.
-function handlePost(path, params) {   // eslint-disable-line no-unused-vars
+const toInt = (v) => { const n = Math.trunc(parseFloat(v)); return Number.isFinite(n) ? n : 0; };
+const after = (s, fn) => setTimeout(fn, s * 1000);
+
+function publishUsers() {
+  const text = [...MOCK.users.keys()].sort((a, b) => a - b)
+    .map((k) => { const [n, r] = MOCK.users.get(k); return `${k}:${n}(${r})`; }).join(', ');
+  publish('text_sensor/Users', text);
+}
+
+// Lock commands (not in the Python mock): the lock turns, then reports the target; "open" springs back.
+// A new command cancels the steps of the previous one.
+let lockTimers = [];
+function lockCommand(action) {
+  const target = { lock: 'LOCKED', unlock: 'UNLOCKED', open: 'OPENED' }[action];
+  if (!target) return;
+  lockTimers.forEach(clearTimeout);
+  const settle = (state) => { publish('text_sensor/Lock State', state); publish('sensor/Lock Status Uptime', up()); };
+  lockTimers = [after(0.3, () => publish('text_sensor/Lock State', 'MOVING')), after(2.5, () => settle(target))];
+  if (action === 'open') lockTimers.push(after(5.5, () => settle('UNLOCKED')));   // the latch springs back
+}
+
+// Runs the device side of one POST (port of do_POST in the former web_ui/dev/mock_esp.py).
+// Returns 'drop' when the request gets no HTTP response at all.
+function handlePost(path, params) {
+  const value = params.get('value') || '';
+  const [, domain, name, action] = path.split('/');
+  // dropfirst: the first select set and the first "Show Log" press get no HTTP response at all
+  // (browser: "Load failed") - the UI repeats only the set.
+  const kind = domain === 'select' ? 'set' : path === '/button/Show Log/press' ? 'press' : null;
+  if (MODE === 'dropfirst' && kind && !MOCK.dropped.has(kind)) {
+    MOCK.dropped.add(kind);
+    return 'drop';
+  }
+  if (domain === 'lock') {
+    lockCommand(action);
+  } else if (path === '/button/Read Log/press' || path === '/button/Show Log/press') {
+    let pages = LOG_PAGES.slice();
+    if (MODE === 'skippage' && !MOCK.skipped) {
+      MOCK.skipped = true;
+      pages = pages.slice(1);   // like web_server coalescing: page 0 never arrives
+    }
+    if (MODE !== 'nolog') pages.forEach((t) => publish('text_sensor/Lock Log', t));
+  } else if (domain === 'select') {
+    const option = params.get('option') || '';
+    MOCK.selects[name] = option;
+    // Auto-Relock Mode: like the select lambda after the status read (mode "relockfail": lock ignores it)
+    if (!(name === 'Auto-Relock Mode' && MODE === 'relockfail')) publish('select/' + name, option);
+  } else if (path.startsWith('/time/Auto-Relock ')) {
+    MOCK.relock[name.split(' ')[1]] = value.slice(0, 5);
+  } else if (path === '/button/Save Auto-Relock Program/press' && MODE !== 'relockfail') {
+    const f = MOCK.relock.From || '22:00'; const u = MOCK.relock.Until || '06:00';
+    publish('text_sensor/Auto-Relock Program', f === u ? 'always' : f + '-' + (u === '00:00' ? '24:00' : u));
+  } else if (path === '/button/Save/press' && MODE !== 'relockfail') {   // Montage: read back from the lock
+    const sel = MOCK.selects;
+    publish('text_sensor/Mount Options', `${(sel['Close Direction'] || 'Left').toUpperCase()},`
+      + `${(sel['Key Position'] || 'Vertical').toUpperCase()},${sel.Turns || '2'}`);
+  } else if (path === '/text/Pairing Card Key/set') {
+    MOCK.card = value;
+  } else if (path === '/button/Pair/press' && (MODE === 'unpaired' || MODE === 'pairnoscan')) {
+    const card = MOCK.card;
+    const mac = card.length >= 13 ? [0, 2, 4, 6, 8, 10].map((i) => card.slice(1 + i, 3 + i).toUpperCase()).join(':') : '';
+    log('[I][eqiva_key_ble:434]: Pairing with lock ' + mac);
+    publish('text_sensor/Lock BLE State', 'IDLE');
+    if (MODE === 'unpaired') {   // found, connected, confirmed (on_pair_success) within ~3 s
+      after(0.8, () => log(`[I][eqiva_ble:017]: Found Eqiva device (MAC: ${mac}) (UUID): 0x1A00  (Name): KEY-BLE`));
+      after(1.0, () => publish('text_sensor/Lock BLE State', 'CONNECTING'));
+      after(1.6, () => publish('text_sensor/Lock BLE State', 'ESTABLISHED'));
+      after(3.0, () => {
+        publish('text/User Key', 'a1b2c3d4e5f60718293a4b5c6d7e8f90');
+        publish('number/User ID', '4');
+        if (mac) publish('text/Mac Address', mac);
+      });
+    }
+  } else if (path === '/text/Firmware URL/set') {
+    MOCK.fwurl = value;
+  } else if (path === '/button/Firmware Update/press') {   // ota.http_request.flash: blocks the loop
+    const url = MOCK.fwurl;
+    const L = MODE === 'fwnolog' ? () => {} : log;
+    MOCK.busy_until = Date.now() + 99000;
+    const free = () => { MOCK.busy_until = 0; };
+    let steps;
+    if (!url) {
+      steps = [[0.1, () => L('\x1b[0;33m[W][main:290]: Firmware Update: enter the Firmware URL first (without .bin)\x1b[0m')], [0.2, free]];
+    } else if (url.includes('fail')) {
+      steps = [[0.3, () => L(`\x1b[0;32m[I][http_request.ota:274]: Connecting to: ${url}.md5\x1b[0m`)],
+        [1.0, () => L(`\x1b[1;31m[E][http_request.idf:367]: HTTP Request failed; URL: ${url}.md5; Code: 404\x1b[0m`)],
+        [1.05, () => L('\x1b[1;31m[E][http_request.ota:277]: Failed to connect to MD5 URL\x1b[0m')], [1.1, free]];
+    } else {
+      steps = [[0.3, () => L(`\x1b[0;32m[I][http_request.ota:104]: Connecting to: ${url}.bin\x1b[0m`)]];
+      [12.5, 37.5, 62.5, 87.5, 100.0].forEach((p, i) =>
+        steps.push([0.4 + 0.7 * i, () => L(`\x1b[0;36m[D][http_request.ota:181]: Progress: ${p.toFixed(1)}%\x1b[0m`)]));
+      steps.push([4.0, () => L('\x1b[0;32m[I][http_request.ota:216]: Update complete\x1b[0m')], [4.1, () => restart()]);
+    }
+    steps.forEach(([delay, fn]) => after(delay, fn));
+  } else if (path === '/button/Reset Lock Connection/press') {
+    ['text/Mac Address', 'text/User Key', 'text/Pairing Card Key'].forEach((ent) => publish(ent, ''));
+    publish('text_sensor/Lock BLE State', 'IDLE');
+  } else if (path === '/number/Finger ID/set') {
+    MOCK.fp_id = toInt(value);
+  } else if (path === '/number/Num Scans/set') {
+    MOCK.fp_scans = toInt(value);
+  } else if (path === '/button/Enroll/press') {   // like the YAML + fingerprint_grow: one scan every 1.2 s
+    const fid = MOCK.fp_id; const n = MOCK.fp_scans;
+    const gen = MOCK.fp_gen = MOCK.fp_gen + 1;
+    const ev = (t) => { if (MOCK.fp_gen === gen) publish('text_sensor/Finger Event', t); };
+    ev(`enroll_started:${fid}:${n}`);
+    for (let k = 0; k < n; k++) after(1.2 * (k + 1), () => ev(`enroll_scan:${fid}:${k + 1}`));
+    if (MODE === 'fpfail') {
+      after(1.2 * n + 0.5, () => ev(`enroll_failed:${fid}`));
+    } else {
+      after(1.2 * n + 0.5, () => {
+        if (MOCK.fp_gen !== gen) return;
+        MOCK.fp_count += 1;
+        publish('sensor/Fingerprint Count', MOCK.fp_count);
+        publish('text_sensor/Finger Event', `enrolled:${fid}`);
+      });
+    }
+  } else if (path === '/button/Cancel enroll/press') {
+    MOCK.fp_gen += 1;
+    publish('text_sensor/Finger Event', 'enroll_cancelled');
+  } else if (path === '/button/Remove finger/press') {
+    MOCK.fp_count = Math.max(0, MOCK.fp_count - 1);
+    publish('sensor/Fingerprint Count', MOCK.fp_count);
+    publish('text_sensor/Finger Event', `deleted:${MOCK.fp_id}`);
+  } else if (path === '/button/Remove all/press') {
+    MOCK.fp_count = 0;
+    publish('sensor/Fingerprint Count', 0);
+    publish('text_sensor/Finger Event', 'deleted_all');
+  } else if (path === '/text/New User Name/set') {
+    MOCK.name = value;
+  } else if (path === '/button/Rename User/press' && MODE !== 'relockfail') {
+    MOCK.users.set(MOCK.slot, [MOCK.name, (MOCK.users.get(MOCK.slot) || ['', 'P'])[1]]);
+    publishUsers();
+  } else if (path === '/button/Set User Rights/press' && MODE !== 'relockfail') {
+    const letter = { Admin: 'A', Permanent: 'P', Timed: 'T', Blocked: 'B' }[MOCK.selects['New User Rights'] || 'Permanent'] || 'P';
+    MOCK.users.set(MOCK.slot, [(MOCK.users.get(MOCK.slot) || ['', 'P'])[0], letter]);
+    publishUsers();
+  }
+  // Like the component: a read publishes "<slot>: <program>", a save publishes the read-back.
+  if (path === '/number/Admin User Slot/set') {
+    MOCK.slot = toInt(value);
+  } else if (path === '/text/User Program Text/set') {
+    MOCK.text = value;
+  } else if (path === '/button/Read User Program/press' || path === '/button/Save User Program/press') {
+    const isSave = path === '/button/Save User Program/press';
+    if (isSave) MOCK.programs[MOCK.slot] = MOCK.text;
+    if ((MODE === 'noread' && !isSave) || (MODE === 'slowsave' && isSave)) return undefined;   // test mode: not answered
+    publish('text_sensor/User Program', `${MOCK.slot}: ${MOCK.programs[MOCK.slot] !== undefined ? MOCK.programs[MOCK.slot] : 'none'}`);
+  }
+  // Optimistic template entities (example_web_ui.yaml: every text, number, time and switch) echo the new
+  // value like the real device. Selects follow their own rule above (Auto-Relock Mode is not optimistic).
+  if (['text', 'number', 'time'].includes(domain) && action === 'set') {
+    publish(domain + '/' + name, value);
+  } else if (domain === 'switch' && (action === 'turn_on' || action === 'turn_off')) {
+    const on = action === 'turn_on';
+    publish('switch/' + name, on, on ? 'ON' : 'OFF');
+  }
   return undefined;
 }
 
@@ -337,8 +492,24 @@ class FakeXMLHttpRequest extends EventTarget {
     if (this._method === 'POST' && path === '/update') this._update(body);
     else this._later(0, () => this._finish('error', 0, ''));   // nothing else is answered
   }
-  _update(body) {   // eslint-disable-line no-unused-vars
-    this._later(0, () => this._finish('error', 0, ''));
+  // ota platform web_server: the upload (progress in 4 steps over ~0.8 s), the answer, a restart 100 ms later.
+  _update(body) {
+    const file = body && typeof body.get === 'function' ? body.get('update') : null;
+    const blob = file instanceof Blob ? file : new Blob([]);
+    const total = blob.size;
+    const firstByte = blob.slice(0, 1).arrayBuffer().then((b) => new Uint8Array(b)[0]);
+    [1, 2, 3, 4].forEach((k) => this._later(200 * k, () => {
+      const ev = new ProgressEvent('progress', { lengthComputable: true, loaded: Math.round((total * k) / 4), total });
+      this._fire(this.upload, 'progress', ev);
+    }));
+    this._later(850, () => firstByte.then((b) => {
+      if (this._done) return;   // aborted meanwhile
+      const ok = MODE !== 'fwbusy' && b === 0xE9;
+      const msg = MODE === 'fwbusy' ? 'Update Failed! Another update is in progress, retry later.'
+        : ok ? 'Update Successful!' : 'Update Failed!';
+      this._finish('load', 200, msg);
+      if (ok) setTimeout(() => restart(), 100);
+    }));
   }
   abort() {
     this._finish('abort', 0, '');
