@@ -226,7 +226,8 @@ class FakeEventSource extends EventTarget {
     this.readyState = FakeEventSource.OPEN;
     sources.add(this);
     this._emit('open');
-    const title = SETS.has('live') ? 'Demo' : SETS.has('demo') ? 'Front Door'
+    if (this.readyState !== FakeEventSource.OPEN) return;   // closed by an open listener
+    const title =SETS.has('live') ? 'Demo' : SETS.has('demo') ? 'Front Door'
       : SETS.has('finger') ? 'esphome-eqiva-fingerprint' : 'esphome-eqiva-lock';
     this._emit('ping', JSON.stringify({ title, comment: '', ota: SETS.has('fw'), log: true, lang: 'en', uptime: up() }));
     // like ESPHome's listing at connect (DETAIL_ALL): carries domain and name
@@ -237,6 +238,7 @@ class FakeEventSource extends EventTarget {
     if (this.readyState !== FakeEventSource.OPEN) return;
     if (!SETS.has('demo')) {   // demo (screenshots): no warning, it would show a toast
       this._emit('log', '\x1b[0;33m[W][eqiva_key_ble:975]: Write timeout, continuing with the next fragment\x1b[0m');
+      if (this.readyState !== FakeEventSource.OPEN) return;   // closed by a log listener: no timers
     }
     if (MODE === 'fpmatch') {   // an unnamed finger (ID 5) is recognised 3 s after connecting
       setTimeout(() => {
