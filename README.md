@@ -38,8 +38,8 @@ closed (night lock), and an optional fingerprint sensor can open the door.
 - **Door sensor:** `shelly_dw` reads a Shelly BLU Door/Window (BTHome v2, unencrypted), MAC changeable at runtime.
 - **Web UI** ([`web_ui/eqiva-ui.js`](web_ui/eqiva-ui.js)) embedded in the firmware: lock control with an animated
   lock, pairing wizard, users and access times, schedules (night lock of the ESP, auto-relock of the lock),
-  log, door sensor, mounting, fingerprints with their accesses and firmware updates. English and German, light
-  and dark mode.
+  log, door sensor, mounting, fingerprints with their rights and access times, and firmware updates. English and
+  German, light and dark mode.
 
 ## How it works
 
@@ -164,7 +164,7 @@ sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them.
 | User administration | `number/Admin User Slot`, `text/New User Name`, `select/New User Rights`, `button/Rename User`, `button/Set User Rights`, `button/Remove User`, `switch/Confirm Remove User` | `number/Admin User Slot` |
 | Access times | `text_sensor/User Program`, `text/User Program Text`, `button/Read User Program`, `button/Save User Program` | `text_sensor/User Program`, `button/Read User Program` and `number/Admin User Slot` |
 | Log | `text_sensor/Lock Log`, `text_sensor/Last Log Entry`, `button/Read Log`, `button/Show Log`, `switch/Log Auto Read` | `text_sensor/Lock Log` and `button/Show Log` |
-| Accesses | `text_sensor/Access Entries`, `text_sensor/Access Program`, `text_sensor/Access Event`, `text/Access Key`, `select/Access Rights`, `text/Access Program Text`, `button/Save Access`, `button/Remove Access`, `button/Read Access` | `text_sensor/Access Entries`, `text/Access Key` and `button/Save Access` |
+| Finger rights (in the finger dialog) | `text_sensor/Access Entries`, `text_sensor/Access Program`, `text_sensor/Access Event`, `text/Access Key`, `select/Access Rights`, `text/Access Program Text`, `button/Save Access`, `button/Remove Access`, `button/Read Access` | all of them except `text_sensor/Access Event` (which adds the reason of a denied finger) |
 | Fingerprints | `text_sensor/Finger Event`, `text/Finger Names`, `number/Finger ID`, `number/Num Scans`, `button/Enroll`, `button/Cancel enroll`, `button/Remove finger`, `button/Remove all`, `sensor/Fingerprint Count`, `sensor/Fingerprint Capacity`, `sensor/Fingerprint Security Level`, `sensor/Fingerprint Last Finger ID`, `sensor/Fingerprint Last Confidence`, `select/State`, `select/Color`, `button/Set Color` | `text_sensor/Finger Event`, `number/Finger ID` and `button/Enroll` |
 | Firmware | `text/Firmware URL`, `button/Firmware Update` (URL update); `ota: - platform: web_server` (upload, no entity) | either |
 
@@ -182,7 +182,9 @@ The lock only knows the ESP's own key, so its user rights and access times canno
 ESP checks. `eqiva_access` lets the ESP decide itself: every opener it checks - a fingerprint, a Home
 Assistant user, later e.g. NFC or a PIN - gets an entry with its own rights, and the YAML asks the condition
 `eqiva_access.allowed` before it sends `open`. [`example_web_ui.yaml`](example_web_ui.yaml) wires it to the
-fingerprint sensor (a denied finger makes the sensor LED alternate green/red) and the web UI edits the entries.
+fingerprint sensor (a denied finger makes the sensor LED alternate green/red). The web UI edits the entries of
+the fingers - rights and access times in a finger's dialog (Users tab); it has no list of all entries and edits
+no other keys.
 
 ```yaml
 eqiva_access:
@@ -247,7 +249,9 @@ All take an optional `id:`; all values except `unknown` can be templated with `!
 - **Home Assistant users are a policy, not authentication:** the ESP cannot check who calls a Home Assistant
   action. An action like `open_as` with a `who` variable (commented out in
   [`example_web_ui.yaml`](example_web_ui.yaml)) applies the rights of `ha:<who>`, but anyone who may call the
-  action can pass any name.
+  action can pass any name. The web UI does not edit `ha:<name>` entries: manage them from Home Assistant with
+  `eqiva_access.set` / `eqiva_access.remove` - in the example through the entities "Access Key", "Access Rights",
+  "Access Program Text" and the buttons "Save Access" / "Remove Access" / "Read Access".
 - **Home Assistant shows states up to 255 characters:** `Access Entries` with many or long keys (about 20
   entries like `finger:12=P`) and `Access Program` with a full week of periods can exceed it; Home Assistant
   then ignores the state, the web UI still gets it, and the ESP logs a warning.
