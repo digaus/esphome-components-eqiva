@@ -1534,6 +1534,7 @@ function onUserProgram(listing) {
 const defaultTmpl = (days) => { const f = days.find((ps) => ps.length); return f ? f.slice(0, 3).map((x) => x.slice(0, 2)) : [[8 * 60, 17 * 60]]; };
 // Re-render the sheet, but not while one of its inputs is being edited (on blur instead).
 function sheetChanged() {
+  if (hold(sheetChanged)) return;   // not while a press is down (pointer gate)
   const a = document.activeElement;
   if (S.sheet && a && a.tagName === 'INPUT' && a.closest('#sheet')) { S.sheet.needsRender = true; return; }
   renderSheet();
@@ -1879,6 +1880,11 @@ function renderFingerCard() {
       : `<button class="btn danger" data-a="fpDeleteAll" ${off}>${ico('trash', 18)} ${tr.fpDeleteAll}</button>`) : ''}
   </section>`;
 }
+// A new name list re-renders an open finger sheet: not while its name is edited, not while a press is down.
+function fingerSheetChanged() {
+  if (hold(fingerSheetChanged)) return;
+  if (FP.sheet && !(document.activeElement && document.activeElement.id === 'fs-name')) renderFingerSheet();
+}
 // Sheet of one finger: rename (only the name list) or delete it from the sensor.
 function renderFingerSheet() {
   const box = document.getElementById('fsheet'); const f = FP.sheet;
@@ -2017,6 +2023,7 @@ function accSheetAnswer(key, letter) {
 }
 // Re-render the sheet, but not while one of its inputs is being edited (on blur instead).
 function accSheetChanged() {
+  if (hold(accSheetChanged)) return;   // not while a press is down (pointer gate)
   const a = document.activeElement;
   if (ACC.sheet && a && a.tagName === 'INPUT' && a.closest('#asheet')) { ACC.sheet.needsRender = true; return; }
   renderAccessSheet();
@@ -2667,6 +2674,7 @@ function onWizardState() {
 }
 // Re-render the wizard, but not while one of its inputs is being edited (on blur instead).
 function wizardChanged() {
+  if (hold(wizardChanged)) return;   // not while a press is down (pointer gate)
   const a = document.activeElement;
   if (S.wizard && a && a.tagName === 'INPUT' && a.closest('#wizard')) { S.wizard.needsRender = true; return; }
   renderWizard();
@@ -2763,7 +2771,29 @@ const editing = () => { const a = document.activeElement; return !!(a && (a.tagN
 function schedule() {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; if (editing()) { waiting = true; return; } render(); });
+  requestAnimationFrame(() => { queued = false; if (hold(schedule)) return; if (editing()) { waiting = true; return; } render(); });
+}
+/* Pointer gate: a render between pointerdown and click replaces the pressed button, the click then lands on
+   a detached element and is lost. While a press inside the app is down, renders caused by the device (state,
+   ping, read answers, the focusout flush) wait; the click of that press releases them (window capture phase,
+   before any handler), as do pointercancel (a touch scroll), window blur and a safety timeout, so a lost
+   pointerup can never freeze rendering. Each waiting render then runs once. */
+let pressing = false; let pressTimer = 0; const held = new Set();
+// true: fn waits for the end of the press and runs once afterwards
+const hold = (fn) => { if (!pressing) return false; held.add(fn); return true; };
+function pressStart(ev) {
+  if (ev.button !== 0) return;   // a right / middle press fires no click
+  pressing = true; clearTimeout(pressTimer); pressTimer = setTimeout(pressEnd, 3000);
+}
+// pointerup without a click (released elsewhere): give the click a moment, then release
+function pressUp() { if (pressing) { clearTimeout(pressTimer); pressTimer = setTimeout(pressEnd, 500); } }
+function pressEnd() {
+  if (!pressing) return;
+  pressing = false; clearTimeout(pressTimer);
+  setTimeout(() => {   // after the click's own handlers
+    if (pressing) return;   // a new press already: it releases them
+    const fns = [...held]; held.clear(); fns.forEach((fn) => fn());
+  }, 0);
 }
 function tick() {
   const t = new Date(); const c = document.getElementById('clock');
@@ -2864,7 +2894,7 @@ function connectEvents() {
     if (d.id === N.accEntries) onAccessEntries();
     if (d.id === N.accProgram) onAccessProgram('name' in d || 'domain' in d);
     if (d.id === N.accEvent) onAccessEvent('name' in d || 'domain' in d);
-    if (d.id === N.fpNames && FP.sheet && !(document.activeElement && document.activeElement.id === 'fs-name')) renderFingerSheet();
+    if (d.id === N.fpNames && FP.sheet) fingerSheetChanged();
     checkSaves();
     if (S.wizard || ((d.id === N.userKey || d.id === N.userId) && !('name' in d || 'domain' in d))) onWizardState();
     if (d.id === N.shellyMac) S.smacDraft = null;   // a new value from the device replaces an unsaved entry
@@ -3232,12 +3262,20 @@ function bindEvents() {
       run('', () => post(N[key], 'set', { value: key === 'userId' ? t.value : t.value.trim() }));
     }
   });
+  // Focus left an input: the renders deferred while typing run now (keyboard), or after the click when a
+  // press moved the focus (the blur comes with mousedown, before the button's mouseup).
   document.addEventListener('focusout', () => {
-    if (waiting) { waiting = false; setTimeout(schedule, 0); }
-    if (S.sheet && S.sheet.needsRender) { S.sheet.needsRender = false; setTimeout(sheetChanged, 0); }
-    if (ACC.sheet && ACC.sheet.needsRender) { ACC.sheet.needsRender = false; setTimeout(accSheetChanged, 0); }
-    if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; setTimeout(renderWizard, 0); }
+    const later = (fn) => { if (!hold(fn)) setTimeout(fn, 0); };
+    if (waiting) { waiting = false; later(schedule); }
+    if (S.sheet && S.sheet.needsRender) { S.sheet.needsRender = false; later(sheetChanged); }
+    if (ACC.sheet && ACC.sheet.needsRender) { ACC.sheet.needsRender = false; later(accSheetChanged); }
+    if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; later(renderWizard); }
   });
+  appEl.addEventListener('pointerdown', pressStart, true);
+  window.addEventListener('pointerup', pressUp, true);
+  window.addEventListener('click', pressEnd, true);
+  window.addEventListener('pointercancel', pressEnd, true);
+  window.addEventListener('blur', pressEnd);
   // Enter in the new-key input does what "Add" does (no click that a deferred render could swallow).
   appEl.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && ev.target.id === 'acc-new') { ev.preventDefault(); accAddKey(); }
