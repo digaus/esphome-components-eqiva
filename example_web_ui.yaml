@@ -3,7 +3,7 @@
 # with a night lock run by the ESP, firmware updates from the UI - and an optional fingerprint sensor.
 #
 # - Web UI: copy web_ui/eqiva-ui.js next to this YAML (Home Assistant: /config/esphome/eqiva-ui.js).
-#   ESPHome embeds it gzip-compressed (about 56 KB of flash) and serves it instead of its own table.
+#   ESPHome embeds it gzip-compressed (about 61 KB of flash) and serves it instead of its own table.
 # - The web UI finds every part by the entity NAME: ESPHome's web server identifies entities by
 #   domain and name only. Do not rename the entities below, otherwise that part disappears from the UI
 #   (the README section "Web UI" lists all names). Parts whose entities are missing are simply hidden.
