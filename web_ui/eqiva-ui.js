@@ -1158,7 +1158,8 @@ const F = {
   log: () => known(N.lockLog) && known(N.bLogShow),
   pairing: () => known(N.card) && known(N.bPair),
   finger: () => known(N.fpEvent) && known(N.fpId) && known(N.bFpEnroll),
-  accesses: () => known(N.accEntries) && known(N.accKey) && known(N.bAccSave),
+  accesses: () => known(N.accEntries) && known(N.accProgram) && known(N.accKey) && known(N.accRights)
+    && known(N.accProgText) && known(N.bAccSave) && known(N.bAccRead) && known(N.bAccRemove),
   fwUpload: () => meta.ota === true,
   fwUrl: () => known(N.fwUrl) && known(N.bFwUpdate),
 };
@@ -2002,7 +2003,7 @@ function accSheetAnswer(key, letter) {
   sh.reading = false; clearTimeout(T.accRead);
   const r = ACC_LETTER[letter] || null;
   sh.exists = !!r; sh.orig = r;
-  if (r && !sh.rightsTouched) sh.rights = r;
+  if (!sh.rightsTouched) sh.rights = r || 'PERMANENT';   // U: no entry (any more) - same default as a new key
   const p = ACC.progs[key]; const ed = sh.ed;
   if (letter === 'T' && !(p && p.week)) {   // a program the page cannot parse: never overwritten by a blind save
     sh.unreadable = true; ed.known = false;
