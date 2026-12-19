@@ -42,6 +42,11 @@ const N = {
   fpId: 'number/Finger ID', fpScans: 'number/Num Scans', bFpEnroll: 'button/Enroll', bFpCancel: 'button/Cancel enroll',
   bFpDelete: 'button/Remove finger', bFpDeleteAll: 'button/Remove all',
   fpLedState: 'select/State', fpLedColor: 'select/Color', bFpLed: 'button/Set Color',
+  // Access entries (component eqiva_access, optional): rights of the openers the ESP checks itself (fingers,
+  // Home Assistant users). Key, rights and program go into the three inputs, then a button acts on that key.
+  accEntries: 'text_sensor/Access Entries', accProgram: 'text_sensor/Access Program', accEvent: 'text_sensor/Access Event',
+  accKey: 'text/Access Key', accRights: 'select/Access Rights', accProgText: 'text/Access Program Text',
+  bAccSave: 'button/Save Access', bAccRemove: 'button/Remove Access', bAccRead: 'button/Read Access',
   // Firmware (optional): download from "Firmware URL" (ota platform http_request). The upload (ota platform
   // web_server, POST /update) has no entity; the web server's first ping says "ota": true.
   fwUrl: 'text/Firmware URL', bFwUpdate: 'button/Firmware Update',
@@ -184,6 +189,8 @@ h2 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color:
 .pill.TIMED { background: var(--warn-soft); color: var(--warn); }
 .pill.BLOCKED { background: var(--danger-soft); color: var(--danger); }
 .chev { color: var(--muted); }
+.acc-row { flex-direction: column; align-items: stretch; gap: 8px; }
+.acc-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .bar { position: relative; height: 30px; border-radius: 9px; background: var(--surface-2); overflow: hidden; }
 .bar i { position: absolute; top: 0; bottom: 0; background: var(--ok); opacity: .85; }
 .bar.off i { background: var(--muted); opacity: .45; }
@@ -228,7 +235,6 @@ ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column;
 .week .bar { height: 10px; border-radius: 5px; }
 .week .bar i { background: var(--accent); opacity: 1; border-radius: 5px; }
 .week-ticks { margin-left: 34px; }
-.access-user { display: flex; flex-direction: column; gap: 8px; padding: 12px 2px; border: 0; background: transparent; text-align: left; cursor: pointer; width: 100%; }
 .access { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px; background: var(--surface-2); }
 .access .week .bar { background: var(--surface); }
 .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
@@ -372,7 +378,6 @@ const TXT = {
     movingLatch: (n, left) => `Turning ${n}× to the ${left ? 'left' : 'right'} and pulling the latch`,
     pullingLatch: 'Pulling the latch',
     daily: 'Daily',
-    noAccessTimes: 'No access times, so no access',
     periodOrder: (a, b) => `Period ${a}–${b}: “until” must be after “from”.`,
     period5: 'Only 5-minute steps (e.g. 07:05, 07:10).',
     periodOverlap: 'Periods must not overlap or touch.',
@@ -447,14 +452,6 @@ const TXT = {
     readWindowAgain: 'Read the time window again',
     saveToLock: 'Save to lock',
     lockNoDoor: 'The lock does not know whether the door is closed. If it is open, the bolt extends anyway.',
-    tooManyShow: 'Too many periods to show – please check in the eqiva app',
-    sentUnconfirmed: ' (sent, not confirmed yet)',
-    lastRead: ' (last read)',
-    accessHead: 'Access times Mon–Sun',
-    readAccessAgain: 'Read the access times again',
-    reading: 'Reading …',
-    accessHint: 'When timed users may lock and unlock: up to 3 periods per weekday, 5-minute steps. To edit, tap a user.',
-    noTimed: 'No user is timed. Set a user to “Timed” under “Users”.',
     cardEmpty: 'Complete text from the QR code, starts with M.',
     cardBad: 'Unknown format: expected M, 12-character MAC, K, 32-character key.',
     cardOk: (mac, repl) => `Key card recognised · pairs with MAC ${mac}${repl ? ' – replaces the entered MAC' : ''}`,
@@ -588,9 +585,6 @@ const TXT = {
     partAccess: 'access times',
     notConfirmed: (l) => `Not confirmed: ${l} – please check and save again.`,
     clearing: (n) => `Clearing slot ${n} …`,
-    noAdminRead: 'This device is not an admin, the access times cannot be read.',
-    saveThenRead: 'Saving – the access times are read afterwards.',
-    readingAccess: 'Reading the access times …',
     nightSwitched: (on) => `Night lock switched ${on ? 'on' : 'off'}.`,
     logAutoSwitched: (on) => `Automatic log check switched ${on ? 'on' : 'off'}.`,
     readingWindow: 'Reading the time window …',
@@ -660,6 +654,36 @@ const TXT = {
     fpLedColors: { RED: 'Red', BLUE: 'Blue', PURPLE: 'Purple', GREEN: 'Green', YELLOW: 'Yellow', CYAN: 'Cyan', WHITE: 'White' },
     fpLedModes: { BREATHING: 'Breathing', FLASHING: 'Flashing', ALWAYS_ON: 'On', ALWAYS_OFF: 'Off', GRADUAL_ON: 'Fade in', GRADUAL_OFF: 'Fade out' },
     fpOpensDoor: 'Every enrolled finger opens the door.',
+    fpOpensDoorAcc: 'Every enrolled finger opens the door unless its access says otherwise.',
+    fpDenied: (n, why) => `${n} recognised, but no access${why ? ` (${why})` : ''}`,
+    accHead: 'Accesses',
+    accHint: 'Openers the ESP checks itself, such as fingerprints and Home Assistant users. Times are the ESP’s local time. A finger without an entry opens the door (permanent).',
+    accNone: 'No access entries yet.',
+    accFingerMeta: (id) => `Fingerprint · ID ${id}`,
+    accHa: 'Home Assistant',
+    accTapTimes: 'Tap to show the times',
+    accNew: 'Add an access',
+    accNewHint: 'Key, e.g. ha:anna or finger:4 – letters, digits and _ . : @ -, up to 31 characters.',
+    accKeyBad: 'Not a valid key: only letters, digits and _ . : @ -, up to 31 characters.',
+    accKeyExists: 'Exists already – “Add” opens it.',
+    accKeyNew: 'New key – starts as permanent.',
+    accAdd: 'Add',
+    accLast: (who, ok, why) => `Last check: ${who} – ${ok ? 'allowed' : `denied (${why})`}`,
+    accError: (who) => `Not saved: ${who} – invalid entry or the list is full.`,
+    accReasons: { blocked: 'blocked', time: 'outside its times', notime: 'the ESP’s clock is not set yet', unknown: 'no entry' },
+    accRightsDesc: { PERMANENT: 'Opens at any time.', TIMED: 'Opens only during the access times below (the ESP’s local time).', BLOCKED: 'Never opens. The entry stays.' },
+    accNewEntry: 'No entry yet – “Save” creates it.',
+    accStReading: 'Reading from the ESP …',
+    accStRead: 'Read from the ESP.',
+    accStBad: 'These times cannot be shown here – read again.',
+    accApplyHint: 'Applying without a period means no access on these days. “Until 00:00” means until midnight. It is stored on the ESP only with “Save”.',
+    accSaved: 'Access saved.',
+    accNotSaved: 'Not confirmed by the ESP – please check and try again.',
+    accRemove: 'Remove access',
+    accRemoveWarn: (finger) => (finger ? 'The entry is deleted – afterwards the finger opens the door at any time.' : 'The entry is deleted – the ESP no longer knows this opener.'),
+    accRemoved: (n) => `${n} removed.`,
+    accFingerLabel: 'Access',
+    accFingerBtn: 'Access times …',
     firmware: 'Firmware',
     fwFile: 'Upload a file',
     fwChoose: 'Choose file',
@@ -740,7 +764,6 @@ const TXT = {
     movingLatch: (n, left) => `Dreht ${n}× ${left ? 'links' : 'rechts'} herum und zieht die Falle`,
     pullingLatch: 'Zieht die Falle',
     daily: 'Täglich',
-    noAccessTimes: 'Keine Zugangszeiten, also kein Zugang',
     periodOrder: (a, b) => `Zeitraum ${a}–${b}: „bis“ muss nach „von“ liegen.`,
     period5: 'Nur 5-Minuten-Schritte (z. B. 07:05, 07:10).',
     periodOverlap: 'Zeiträume dürfen sich nicht überschneiden oder direkt aneinandergrenzen.',
@@ -815,14 +838,6 @@ const TXT = {
     readWindowAgain: 'Zeitfenster neu lesen',
     saveToLock: 'Im Schloss speichern',
     lockNoDoor: 'Das Schloss weiß nicht, ob die Tür zu ist. Steht sie offen, fährt der Riegel trotzdem aus.',
-    tooManyShow: 'Zu viele Zeiträume zum Anzeigen – bitte in der eqiva-App prüfen',
-    sentUnconfirmed: ' (gesendet, noch nicht bestätigt)',
-    lastRead: ' (zuletzt gelesen)',
-    accessHead: 'Zugangszeiten Mo–So',
-    readAccessAgain: 'Zugangszeiten neu lesen',
-    reading: 'Wird gelesen …',
-    accessHint: 'Wann zeitgesteuerte Benutzer auf- und zuschließen dürfen: je Wochentag bis zu 3 Zeiträume, Raster 5 Minuten. Bearbeiten: Benutzer antippen.',
-    noTimed: 'Kein Benutzer ist zeitgesteuert. Stelle einen Benutzer unter „Benutzer“ auf „Zeitgesteuert“.',
     cardEmpty: 'Kompletter Text aus dem QR-Code, beginnt mit M.',
     cardBad: 'Unbekanntes Format: erwartet M, 12 Zeichen MAC, K, 32 Zeichen Schlüssel.',
     cardOk: (mac, repl) => `Schlüsselkarte erkannt · koppelt mit MAC ${mac}${repl ? ' – ersetzt die eingetragene MAC' : ''}`,
@@ -956,9 +971,6 @@ const TXT = {
     partAccess: 'Zugangszeiten',
     notConfirmed: (l) => `Nicht bestätigt: ${l} – bitte prüfen und erneut speichern.`,
     clearing: (n) => `Platz ${n} wird geleert …`,
-    noAdminRead: 'Dieses Gerät ist kein Admin, die Zugangszeiten lassen sich nicht lesen.',
-    saveThenRead: 'Speichern läuft – die Zugangszeiten werden danach gelesen.',
-    readingAccess: 'Zugangszeiten werden gelesen …',
     nightSwitched: (on) => `Nachtverriegelung ${on ? 'eingeschaltet' : 'ausgeschaltet'}.`,
     logAutoSwitched: (on) => `Automatische Protokollprüfung ${on ? 'eingeschaltet' : 'ausgeschaltet'}.`,
     readingWindow: 'Zeitfenster wird gelesen …',
@@ -1028,6 +1040,36 @@ const TXT = {
     fpLedColors: { RED: 'Rot', BLUE: 'Blau', PURPLE: 'Lila', GREEN: 'Grün', YELLOW: 'Gelb', CYAN: 'Cyan', WHITE: 'Weiß' },
     fpLedModes: { BREATHING: 'Atmen', FLASHING: 'Blinken', ALWAYS_ON: 'An', ALWAYS_OFF: 'Aus', GRADUAL_ON: 'Einblenden', GRADUAL_OFF: 'Ausblenden' },
     fpOpensDoor: 'Jeder angelernte Finger öffnet die Tür.',
+    fpOpensDoorAcc: 'Jeder angelernte Finger öffnet die Tür, außer sein Zugang sagt etwas anderes.',
+    fpDenied: (n, why) => `${n} erkannt, aber kein Zugang${why ? ` (${why})` : ''}`,
+    accHead: 'Zugänge',
+    accHint: 'Öffner, die der ESP selbst prüft, etwa Fingerabdrücke und Home-Assistant-Benutzer. Die Zeiten sind die Ortszeit des ESP. Ein Finger ohne Eintrag öffnet die Tür (dauerhaft).',
+    accNone: 'Noch keine Zugänge.',
+    accFingerMeta: (id) => `Fingerabdruck · ID ${id}`,
+    accHa: 'Home Assistant',
+    accTapTimes: 'Antippen zeigt die Zeiten',
+    accNew: 'Zugang hinzufügen',
+    accNewHint: 'Schlüssel, z. B. ha:anna oder finger:4 – Buchstaben, Ziffern und _ . : @ -, bis zu 31 Zeichen.',
+    accKeyBad: 'Kein gültiger Schlüssel: nur Buchstaben, Ziffern und _ . : @ -, bis zu 31 Zeichen.',
+    accKeyExists: 'Gibt es schon – „Hinzufügen“ öffnet ihn.',
+    accKeyNew: 'Neuer Schlüssel – startet als dauerhaft.',
+    accAdd: 'Hinzufügen',
+    accLast: (who, ok, why) => `Zuletzt geprüft: ${who} – ${ok ? 'erlaubt' : `abgelehnt (${why})`}`,
+    accError: (who) => `Nicht gespeichert: ${who} – ungültiger Eintrag oder die Liste ist voll.`,
+    accReasons: { blocked: 'gesperrt', time: 'außerhalb seiner Zeiten', notime: 'die Uhr des ESP ist noch nicht gestellt', unknown: 'kein Eintrag' },
+    accRightsDesc: { PERMANENT: 'Öffnet jederzeit.', TIMED: 'Öffnet nur zu den Zugangszeiten unten (Ortszeit des ESP).', BLOCKED: 'Öffnet nie. Der Eintrag bleibt.' },
+    accNewEntry: 'Noch kein Eintrag – „Speichern“ legt ihn an.',
+    accStReading: 'Wird vom ESP gelesen …',
+    accStRead: 'Vom ESP gelesen.',
+    accStBad: 'Diese Zeiten lassen sich hier nicht anzeigen – erneut lesen.',
+    accApplyHint: 'Übernehmen ohne Zeitraum heißt: an diesen Tagen kein Zugang. „Bis 00:00“ bedeutet bis Mitternacht. Im ESP gespeichert wird es erst mit „Speichern“.',
+    accSaved: 'Zugang gespeichert.',
+    accNotSaved: 'Vom ESP nicht bestätigt – bitte prüfen und erneut versuchen.',
+    accRemove: 'Zugang entfernen',
+    accRemoveWarn: (finger) => (finger ? 'Der Eintrag wird gelöscht – der Finger öffnet die Tür danach wieder jederzeit.' : 'Der Eintrag wird gelöscht – der ESP kennt diesen Öffner danach nicht mehr.'),
+    accRemoved: (n) => `${n} entfernt.`,
+    accFingerLabel: 'Zugang',
+    accFingerBtn: 'Zugangszeiten …',
     firmware: 'Firmware',
     fwFile: 'Datei hochladen',
     fwChoose: 'Datei wählen',
@@ -1116,6 +1158,8 @@ const F = {
   log: () => known(N.lockLog) && known(N.bLogShow),
   pairing: () => known(N.card) && known(N.bPair),
   finger: () => known(N.fpEvent) && known(N.fpId) && known(N.bFpEnroll),
+  accesses: () => known(N.accEntries) && known(N.accProgram) && known(N.accKey) && known(N.accRights)
+    && known(N.accProgText) && known(N.bAccSave) && known(N.bAccRead) && known(N.bAccRemove),
   fwUpload: () => meta.ota === true,
   fwUrl: () => known(N.fwUrl) && known(N.bFwUpdate),
 };
@@ -1393,12 +1437,6 @@ function dayLabel(idx) {
   runs.push([s, p]);
   return runs.map(([a, b]) => (a === b ? D[a] : b === a + 1 ? `${D[a]}, ${D[b]}` : `${D[a]}–${D[b]}`)).join(', ');
 }
-function summary(days) {
-  const g = new Map();
-  days.forEach((ps, i) => { if (!ps.length) return; const k = ps.map(([f, u]) => `${fmt(f)}–${fmt(u)}`).join(', '); if (!g.has(k)) g.set(k, []); g.get(k).push(i); });
-  if (!g.size) return tr.noAccessTimes;
-  return [...g].map(([k, idx]) => `${dayLabel(idx)} ${k}`).join(' · ');
-}
 const weekGrid = (days) => `<div class="week">${tr.days.map((d, i) => `<span>${d}</span><div class="bar">${segs(days[i])}</div>`).join('')}</div><div class="ticks week-ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`;
 function validPeriods(list) {   // same rules as the component: 5-minute steps, ascending, no overlap or touching
   const ps = list.map(([f, u]) => [f, u === 0 ? 1440 : u]).sort((a, b) => a[0] - b[0]);
@@ -1458,17 +1496,13 @@ function enqueueRead(slot) {
   readQ.list.push(slot); pumpReads();
 }
 const reading = (slot) => readQ.current === slot || readQ.list.includes(slot);
-function readTimedPrograms(all) {
-  const needsRead = (p) => !p || p.stale || p.unconfirmed;
-  users().filter((u) => u.rights === 'TIMED' && (all || needsRead(PROGRAMS[u.slot]))).forEach((u) => enqueueRead(u.slot));
-}
 function onUserProgram(listing) {
   const m = /^(\d+):\s*(.*)$/.exec(st(N.userProgram));
   if (!m) return;
   const slot = +m[1]; const body = m[2];
   if (listing) {
     // Replayed at every (re)connect: the last program this ESP read, possibly old. Only a first value
-    // for the overview; it never unlocks the editor, replaces a cache entry or answers a read.
+    // for the user sheet's grid; it never unlocks the editor, replaces a cache entry or answers a read.
     if (!PROGRAMS[slot] && !(savePending && savePending.slot === slot) && !body.endsWith('...')) {
       const w = parseProgramText(body);
       if (w) PROGRAMS[slot] = { week: w, truncated: false, stale: true };
@@ -1500,6 +1534,7 @@ function onUserProgram(listing) {
 const defaultTmpl = (days) => { const f = days.find((ps) => ps.length); return f ? f.slice(0, 3).map((x) => x.slice(0, 2)) : [[8 * 60, 17 * 60]]; };
 // Re-render the sheet, but not while one of its inputs is being edited (on blur instead).
 function sheetChanged() {
+  if (hold(sheetChanged)) return;   // not while a press is down (pointer gate)
   const a = document.activeElement;
   if (S.sheet && a && a.tagName === 'INPUT' && a.closest('#sheet')) { S.sheet.needsRender = true; return; }
   renderSheet();
@@ -1619,7 +1654,7 @@ const TABS = ['schloss', 'benutzer', 'zeitplan', 'einstellungen'];
 const TAB_ICONS = { schloss: 'lock', benutzer: 'users', zeitplan: 'clock', einstellungen: 'sliders' };
 // Tabs without content in this YAML are hidden once the first state listing is complete.
 const tabShown = (id) => !meta.listed || id === 'schloss' || id === 'einstellungen' ||
-  (id === 'benutzer' ? F.users() || F.finger() : F.night() || F.relock() || (F.access() && F.users()));
+  (id === 'benutzer' ? F.users() || F.finger() : F.night() || F.relock() || F.accesses());
 const currentTab = () => (tabShown(S.tab) ? S.tab : 'schloss');
 function renderTop() {
   const s = lockStatus();
@@ -1720,8 +1755,8 @@ function renderUsersCard() {
 
 /* ---------- Fingerprint sensor (fingerprint_grow, optional) ----------
    "Finger Event" (template text sensor of the YAML): ready | scanning | matched:<id>:<confidence> | unmatched |
-   misplaced | enroll_started:<id>:<scans> | enroll_scan:<id>:<n> | enrolled:<id> | enroll_failed:<id> |
-   enroll_cancelled | deleted:<id> | deleted_all. "Finger Names": "id:name;id:name", kept by this page - the
+   misplaced | denied:<id> (recognised, but its access entry refuses it) | enroll_started:<id>:<scans> |
+   enroll_scan:<id>:<n> | enrolled:<id> | enroll_failed:<id> | enroll_cancelled | deleted:<id> | deleted_all. "Finger Names": "id:name;id:name", kept by this page - the
    sensor itself can only count its fingers. Enrolling sets "Finger ID" and "Num Scans", then presses "Enroll". */
 // gone / allGone: deleted in this session - the sensor's "Last Finger ID" may still name such a finger.
 const FP = { enroll: null, pending: null, last: null, lastBad: null, confirmAll: false, sheet: null, form: null, gone: new Set(), allGone: false };
@@ -1773,12 +1808,18 @@ function onFingerEvent(listing) {
   else if (kind === 'deleted') FP.gone.add(id);
   else if (kind === 'deleted_all') FP.allGone = true;
   else if (kind === 'unmatched' || kind === 'misplaced') { FP.lastBad = { kind, at: Date.now() }; setTimeout(schedule, 15100); }
+  else if (kind === 'denied') { FP.lastBad = { kind, id, at: Date.now() }; FP.gone.delete(id); FP.allGone = false; setTimeout(schedule, 15100); }
 }
 function fpStatus() {
   const e = FP.enroll;
   if (e) return { cls: 'active', text: e.scan ? tr.fpScanOf(e.scan, e.scans) : tr.fpPlaceFinger };
   const recent = (x) => x && Date.now() - x.at < 15000;
   if (recent(FP.last) && !(recent(FP.lastBad) && FP.lastBad.at > FP.last.at)) return { cls: 'ok', text: tr.fpMatched(esc(fpNameOf(FP.last.id) || tr.fpIdName(FP.last.id))) };
+  if (recent(FP.lastBad) && FP.lastBad.kind === 'denied') {   // the reason comes with the "Access Event" of the same scan
+    const e = ACC.event; const id = FP.lastBad.id;
+    const why = e && e.verdict === 'denied' && e.key === `finger:${id}` && recent(e) ? accReason(e.reason) : '';
+    return { cls: 'warn', text: tr.fpDenied(esc(fpNameOf(id) || tr.fpIdName(id)), esc(why)) };
+  }
   if (recent(FP.lastBad)) return { cls: 'warn', text: FP.lastBad.kind === 'misplaced' ? tr.fpMisplaced : tr.fpUnmatched };
   return { cls: '', text: st(N.fpEvent) === 'scanning' ? tr.fpScanning : tr.fpReady };
 }
@@ -1796,10 +1837,13 @@ function renderFingerCard() {
   const lastName = fpNameOf(lastId);
   const unknown = count !== null ? Math.max(0, count - names.size) : 0;
   const f = FP.form || { name: '', id: String(fpSuggestId()), scans: String(num(N.fpScans) !== null ? Math.round(num(N.fpScans)) : 3) };   // raw input text
+  // Rights of each finger's access entry (no entry: the finger opens = Permanent), when the YAML has them.
+  const acc = F.accesses() ? accessEntries() : null;
+  const pill = (id) => { if (!acc) return ''; const r = acc.get(`finger:${id}`) || 'PERMANENT'; return `<span class="pill ${r}">${tr.rights[r].label}</span>`; };
   const rows = [...names].sort((a, b) => a[0] - b[0]).map(([id, n]) => `<button class="user" data-a="fpOpen" data-id="${id}">
       <span class="avatar">${esc(initials(n))}</span>
       <span class="who"><span class="name">${esc(n)}</span><span class="meta">${tr.fpId(id)}${lastId === id && FP.last ? ` · ${tr.fpLastShort}` : ''}</span></span>
-      <span class="chev">${ico('chev', 18)}</span></button>`).join('');
+      ${pill(id)}<span class="chev">${ico('chev', 18)}</span></button>`).join('');
   const color = st(N.fpLedColor); const mode = st(N.fpLedState);
   const off = !meta.online ? 'disabled' : '';
   return `<section class="card" data-card="finger" aria-label="${tr.fpTitle}">
@@ -1829,20 +1873,29 @@ function renderFingerCard() {
     ${known(N.fpLedColor) && known(N.bFpLed) ? `<div class="field"><span class="label">${tr.fpLed}</span>
       <div class="swatches" role="group" aria-label="${tr.fpLed}">${Object.keys(FP_COLORS).map((c) => `<button data-a="fpColor" data-v="${c}" style="background:${FP_COLORS[c]}" aria-pressed="${color === c}" aria-label="${tr.fpLedColors[c]}" title="${tr.fpLedColors[c]}" ${off}></button>`).join('')}</div>
       ${known(N.fpLedState) ? `<select id="fp-mode" class="input" aria-label="${tr.fpLedMode}" ${off}>${FP_MODES.map((m) => `<option value="${m}" ${mode === m ? 'selected' : ''}>${tr.fpLedModes[m]}</option>`).join('')}</select>` : ''}</div>` : ''}
-    <div class="note info">${ico('shield', 20)}<p>${tr.fpOpensDoor}</p></div>
+    <div class="note info">${ico('shield', 20)}<p>${F.accesses() ? tr.fpOpensDoorAcc : tr.fpOpensDoor}</p></div>
     ${known(N.bFpDeleteAll) ? (FP.confirmAll
       ? `<div class="note danger">${ico('warn', 20)}<p>${tr.fpDeleteAllWarn}</p></div>
          <div class="row"><button class="btn grow" data-a="fpDeleteAllCancel">${tr.cancel}</button><button class="btn danger solid grow" data-a="fpDeleteAll" ${off}>${tr.fpDeleteAll}</button></div>`
       : `<button class="btn danger" data-a="fpDeleteAll" ${off}>${ico('trash', 18)} ${tr.fpDeleteAll}</button>`) : ''}
   </section>`;
 }
+// A new name list re-renders an open finger sheet: not while its name is edited, not while a press is down.
+function fingerSheetChanged() {
+  if (hold(fingerSheetChanged)) return;
+  if (FP.sheet && !(document.activeElement && document.activeElement.id === 'fs-name')) renderFingerSheet();
+}
 // Sheet of one finger: rename (only the name list) or delete it from the sensor.
 function renderFingerSheet() {
   const box = document.getElementById('fsheet'); const f = FP.sheet;
   if (!f) { box.innerHTML = ''; return; }
   const name = fpNameOf(f.id);
+  const r = F.accesses() ? accessEntries().get(`finger:${f.id}`) || 'PERMANENT' : null;   // no entry: opens = Permanent
   const html = `<div class="sheet-head"><div><h3 id="fs-t">${esc(name || tr.fpIdName(f.id))}</h3><span class="hint">${tr.fpId(f.id)}</span></div>
       <button class="icon-btn" data-a="fpClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
+    ${r ? `<div class="field"><span class="label">${tr.accFingerLabel}</span>
+      <div class="row" style="flex-wrap:nowrap;align-items:center"><span class="pill ${r}">${tr.rights[r].label}</span>
+        <button class="btn sm" data-a="fpAccess">${ico('clock', 16)} ${tr.accFingerBtn}</button></div></div>` : ''}
     ${known(N.fpNames) ? `<div class="field"><label for="fs-name">${tr.name}</label><input id="fs-name" class="input" value="${esc(name || '')}" maxlength="24" autocomplete="off"></div>
     <button class="btn primary" data-a="fpSaveName">${tr.save}</button>` : ''}
     ${f.confirmDelete ? `<div class="note danger">${ico('warn', 20)}<p>${tr.fpDeleteWarn}</p></div>
@@ -1853,12 +1906,253 @@ function renderFingerSheet() {
   box.innerHTML = `<div class="overlay" data-a="fpCloseBg"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fs-t">${html}</div></div>`;
 }
 
+/* ---------- Access entries (component eqiva_access, optional) ----------
+   The ESP itself decides for openers the lock does not know (a finger, a Home Assistant user): each key
+   ("finger:3", "ha:dirk") has rights Permanent, Timed (own week program, lock user-program grammar) or Blocked.
+   "Access Entries": "key=L;key=L" in slot order, L = P|T|B; empty = no entries.
+   "Access Program": "<key>=<L>: <program>" of the last saved or read key (L = U: no entry, program "none").
+   "Access Event": allowed:<key> | denied:<key>:blocked|time|notime|unknown | error:<key> (a save was refused).
+   Programs are read only when a key's sheet opens: each read is a new state of the same text sensor, and
+   web_server coalesces successive states when its send buffer is backed up. */
+const ACC = { progs: {}, sheet: null, newKey: '', event: null };   // progs: key -> { rights, week }
+const ACC_KEY_RE = /^[A-Za-z0-9_.:@-]{1,31}$/;   // as the component: no ; = or spaces (separators above)
+const ACC_LETTER = { P: 'PERMANENT', T: 'TIMED', B: 'BLOCKED' };
+function accessEntries() {   // key -> PERMANENT | TIMED | BLOCKED
+  const m = new Map();
+  for (const part of st(N.accEntries).split(';')) {
+    const i = part.indexOf('=');
+    const r = i > 0 ? ACC_LETTER[part.slice(i + 1).trim()] : null;
+    if (r) m.set(part.slice(0, i).trim(), r);
+  }
+  return m;
+}
+function onAccessEntries() {   // a program of a removed key or of other rights is outdated
+  const e = accessEntries();
+  for (const k of Object.keys(ACC.progs)) if (e.get(k) !== ACC.progs[k].rights) delete ACC.progs[k];
+}
+function onAccessProgram(listing) {
+  // Also the replay of the listing: the ESP's store is the source, the last answer stays valid as long as the
+  // entry keeps its rights (onAccessEntries).
+  const m = /^([^=]+)=([PTBU]): (.*)$/.exec(st(N.accProgram));
+  if (!m) return;
+  const key = m[1];
+  if (m[2] === 'U') delete ACC.progs[key];
+  else ACC.progs[key] = { rights: ACC_LETTER[m[2]], week: m[2] === 'T' ? parseProgramText(m[3]) : emptyWeek() };
+  if (!listing) accSheetAnswer(key, m[2]);
+}
+// Keys contain ":" - the verdict is the text before the first ":", a denial's reason the text after the last.
+function parseAccessEvent(s) {
+  const i = s.indexOf(':');
+  if (i <= 0) return null;
+  const verdict = s.slice(0, i); const rest = s.slice(i + 1);
+  if (verdict === 'denied') {
+    const j = rest.lastIndexOf(':');
+    return j > 0 ? { verdict, key: rest.slice(0, j), reason: rest.slice(j + 1) } : null;
+  }
+  return verdict === 'allowed' || verdict === 'error' ? { verdict, key: rest, reason: '' } : null;
+}
+function onAccessEvent(listing) {
+  const e = parseAccessEvent(st(N.accEvent));
+  ACC.event = e ? Object.assign(e, { at: listing ? 0 : Date.now() }) : null;   // the listing repeats the last one
+  // The ESP refused the save of the open sheet (invalid program, list full): no need to wait for the timeout.
+  if (!listing && e && e.verdict === 'error' && SAVES.accSave && SAVES.accSave.key === e.key) finishSave('accSave', false, tr.accError(accLabel(e.key).name));
+}
+const accFingerId = (key) => { const m = /^finger:(\d+)$/.exec(key); return m ? +m[1] : null; };
+function accLabel(key) {   // { name, meta }: finger name / "Finger 3", the Home Assistant user, else the key
+  const id = accFingerId(key);
+  if (id !== null) return { name: fpNameOf(id) || tr.fpIdName(id), meta: tr.accFingerMeta(id) };
+  if (key.startsWith('ha:') && key.length > 3) return { name: key.slice(3), meta: tr.accHa };
+  return { name: key, meta: '' };
+}
+const accReason = (r) => tr.accReasons[r] || r;
+function accKeyHint(v) {
+  const k = v.trim();
+  if (!k) return { cls: '', text: tr.accNewHint };
+  if (!ACC_KEY_RE.test(k)) return { cls: 'bad', text: tr.accKeyBad };
+  return { cls: 'good', text: accessEntries().has(k) ? tr.accKeyExists : tr.accKeyNew };
+}
+/* Sheet of one key (#asheet): rights, week editor (Timed), save, remove. Only one sheet is open at a time.
+   ACC.sheet = { key, exists, orig, origText, rights, rightsTouched, reading, unreadable, confirmRemove, ed }
+   exists/orig: the entry as last known (Access Entries at the open, then the read); ed: weekEditor state.
+   Every open reads the key ("Read Access"): the week editor stays locked until the ESP answers. */
+const ACC_RIGHTS = ['PERMANENT', 'TIMED', 'BLOCKED'];
+function openAccess(key) {
+  if (!ACC_KEY_RE.test(key)) return;
+  if (S.sheet) { S.sheet = null; renderSheet(); }
+  if (FP.sheet) { FP.sheet = null; renderFingerSheet(); }
+  const rights = accessEntries().get(key) || null;   // null: no entry, starts as Permanent
+  const p = ACC.progs[key];
+  const week = p && p.week && p.rights === rights ? copyWeek(p.week) : emptyWeek();   // shown until the read answers
+  ACC.sheet = { key, exists: !!rights, orig: rights, origText: null, rights: rights || 'PERMANENT', rightsTouched: false,
+    reading: false, unreadable: false, confirmRemove: false,
+    ed: { days: week, daysDirty: false, known: false, sel: [0, 1, 2, 3, 4], tmpl: defaultTmpl(week), tmplTouched: false, err: '', confirmEmpty: false } };
+  renderAccessSheet();
+  readAccess();
+}
+function closeAccess() { ACC.sheet = null; clearTimeout(T.accRead); renderAccessSheet(); }
+// "Read Access" for the open sheet's key; the answer is the next live "Access Program" of that key.
+function readAccess() {
+  const sh = ACC.sheet;
+  if (!sh || sh.reading) return;
+  sh.reading = true; clearTimeout(T.accRead);
+  const key = sh.key;
+  const giveUp = () => { if (ACC.sheet === sh && sh.reading) { sh.reading = false; accSheetChanged(); } };
+  exclusive(async () => { await post(N.accKey, 'set', { value: key }); await sleep(300); await press(N.bAccRead); })
+    .then(() => { if (ACC.sheet === sh && sh.reading) T.accRead = setTimeout(giveUp, 4000); })
+    .catch((e) => { giveUp(); toast(tr.error(e.message)); });
+  accSheetChanged();
+}
+// Answer to the sheet's read (letter P|T|B|U): rights and week of the entry; editing may start.
+function accSheetAnswer(key, letter) {
+  const sh = ACC.sheet;
+  if (!sh || sh.key !== key || !sh.reading) return;
+  sh.reading = false; clearTimeout(T.accRead);
+  const r = ACC_LETTER[letter] || null;
+  sh.exists = !!r; sh.orig = r;
+  if (!sh.rightsTouched) sh.rights = r || 'PERMANENT';   // U: no entry (any more) - same default as a new key
+  const p = ACC.progs[key]; const ed = sh.ed;
+  if (letter === 'T' && !(p && p.week)) {   // a program the page cannot parse: never overwritten by a blind save
+    sh.unreadable = true; ed.known = false;
+  } else {
+    const w = p && p.week ? p.week : emptyWeek();
+    sh.unreadable = false; ed.known = true;
+    sh.origText = letter === 'T' ? programText(w) : null;
+    if (!ed.daysDirty) { ed.days = copyWeek(w); if (!ed.tmplTouched) ed.tmpl = defaultTmpl(ed.days); }
+  }
+  accSheetChanged();
+}
+// Re-render the sheet, but not while one of its inputs is being edited (on blur instead).
+function accSheetChanged() {
+  if (hold(accSheetChanged)) return;   // not while a press is down (pointer gate)
+  const a = document.activeElement;
+  if (ACC.sheet && a && a.tagName === 'INPUT' && a.closest('#asheet')) { ACC.sheet.needsRender = true; return; }
+  renderAccessSheet();
+}
+function accSheetHtml(sh) {
+  const l = accLabel(sh.key); const ed = sh.ed; const timed = sh.rights === 'TIMED';
+  const busy = !!(SAVES.accSave || SAVES.accRemove);
+  const status = sh.reading ? tr.accStReading : sh.unreadable ? tr.accStBad : !ed.known ? tr.stNotRead : tr.accStRead;
+  const finger = accFingerId(sh.key) !== null;
+  return `<div class="sheet-head"><div><h3 id="as-t">${esc(l.name)}</h3><span class="hint">${l.meta ? `${esc(l.meta)} · ` : ''}<span class="mono">${esc(sh.key)}</span></span></div>
+        <button class="icon-btn" data-a="accClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
+      ${!sh.exists && !sh.reading ? `<p class="hint">${tr.accNewEntry}</p>` : ''}
+      <fieldset class="sheet-form" ${busy ? 'disabled' : ''}>
+      <div class="field"><span class="label">${tr.rightsLabel}</span>
+        <div class="seg" role="group" aria-label="${tr.rightsLabel}">${ACC_RIGHTS.map((k) => `<button data-a="accRights" data-v="${k}" aria-pressed="${sh.rights === k}">${tr.rights[k].label}</button>`).join('')}</div>
+        <p class="hint">${tr.accRightsDesc[sh.rights]}</p></div>
+      ${timed ? `<div class="access">
+        <div class="card-head"><span class="label">${tr.accessTimes}</span>
+          <button class="btn sm" data-a="accRead" ${sh.reading ? 'disabled' : ''}>${ico('refresh', 16)} ${tr.read}</button></div>
+        <p class="hint access-state">${status}</p>
+        ${weekGrid(ed.days)}
+        ${weekEditor(ed, { hint: tr.accApplyHint })}
+      </div>` : ''}
+      ${ed.confirmEmpty ? `<div class="note danger">${ico('warn', 20)}<p>${tr.noAccessConfirm(esc(l.name))}</p></div>` : ''}
+      </fieldset>
+      ${saveButton('accSave', 'btn primary', `data-a="accSave" id="as-save" ${sh.reading || SAVES.accRemove || (timed && programBlocked(ed)) ? 'disabled' : ''}`, ed.confirmEmpty ? tr.saveAnyway : tr.save)}
+      ${!sh.exists || SAVES.accSave ? '' : sh.confirmRemove
+        ? `<div class="note danger">${ico('warn', 20)}<p>${tr.accRemoveWarn(finger)}</p></div>
+           <div class="row"><button class="btn grow" data-a="accRemoveCancel" ${busy ? 'disabled' : ''}>${tr.cancel}</button>${saveButton('accRemove', 'btn danger solid grow', 'data-a="accRemove"', tr.removeForever)}</div>`
+        : `<button class="btn danger" data-a="accRemove">${ico('trash', 18)} ${tr.accRemove}</button>`}`;
+}
+// Like renderSheet: an open sheet keeps its overlay and scroll position, only the content is replaced.
+function renderAccessSheet() {
+  const box = document.getElementById('asheet');
+  const sh = ACC.sheet;
+  if (!sh) { box.innerHTML = ''; delete box.dataset.key; return; }
+  const el = box.querySelector('.sheet');
+  if (el && box.dataset.key === sh.key) {
+    const top = el.scrollTop;
+    el.innerHTML = accSheetHtml(sh);
+    el.scrollTop = top;
+    return;
+  }
+  box.dataset.key = sh.key;
+  box.innerHTML = `<div class="overlay" data-a="accCloseBg">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="as-t">${accSheetHtml(sh)}</div></div>`;
+}
+// Save: key, rights and program go to the ESP, then "Save Access"; done when "Access Program" reports them.
+function saveAccess() {
+  const sh = ACC.sheet;
+  if (!sh || sh.reading || SAVES.accSave || SAVES.accRemove) return;
+  const { key, rights, ed } = sh; const timed = rights === 'TIMED';
+  if (timed && programBlocked(ed)) return;
+  const text = timed ? programText(ed.days) : 'none';
+  if (timed && text === 'none' && !ed.confirmEmpty) { ed.confirmEmpty = true; renderAccessSheet(); return; }
+  if (sh.exists && ed.known && rights === sh.orig && (!timed || text === sh.origText)) { closeAccess(); toast(tr.nothingChanged); return; }
+  ed.confirmEmpty = false;
+  const before = ACC.progs[key];   // every answer is a new object: an older one never confirms this save
+  watchSave('accSave', { ms: 10000, key, okText: tr.accSaved,
+    ok: () => { const p = ACC.progs[key]; return !!p && p !== before && p.rights === rights && (!timed || (!!p.week && programText(p.week) === text)); },
+    fail: () => tr.accNotSaved,
+    done: (ok) => { if (ok && ACC.sheet && ACC.sheet.key === key) ACC.sheet = null; accSheetChanged(); } });
+  renderAccessSheet();
+  exclusive(async () => {
+    await post(N.accKey, 'set', { value: key });
+    await post(N.accRights, 'set', { option: RIGHTS[rights].opt });
+    await post(N.accProgText, 'set', { value: text });
+    await sleep(300); await press(N.bAccSave);
+  }).catch((e) => failSave('accSave', e));
+}
+// Remove (second tap): done when "Access Entries" does not list the key - a current-state check, so a key that
+// is already gone completes too (the component publishes nothing for it).
+function removeAccess() {
+  const sh = ACC.sheet;
+  if (!sh || SAVES.accSave || SAVES.accRemove) return;
+  if (!sh.confirmRemove) { sh.confirmRemove = true; renderAccessSheet(); return; }
+  const key = sh.key;
+  watchSave('accRemove', { ms: 10000, key, okText: tr.accRemoved(accLabel(key).name),
+    ok: () => !accessEntries().has(key),
+    fail: () => tr.accNotSaved,
+    done: (ok) => { if (ok && ACC.sheet && ACC.sheet.key === key) ACC.sheet = null; accSheetChanged(); } });
+  renderAccessSheet();
+  exclusive(async () => { await post(N.accKey, 'set', { value: key }); await sleep(300); await press(N.bAccRemove); })
+    .catch((e) => failSave('accRemove', e));
+}
+// "Add" or Enter in the new-key input: opens the sheet of that key; the input is emptied.
+function accAddKey() {
+  const inp = document.getElementById('acc-new');
+  const key = (inp ? inp.value : ACC.newKey).trim();
+  if (!ACC_KEY_RE.test(key)) { toast(tr.accKeyBad); return; }
+  ACC.newKey = '';
+  if (inp) { inp.value = ''; inp.blur(); }   // a render deferred while typing runs now (focusout)
+  schedule();
+  openAccess(key);
+}
+function renderAccessesCard() {
+  const entries = accessEntries();
+  const rows = [...entries].map(([key, rights]) => {
+    const l = accLabel(key); const p = ACC.progs[key];
+    const grid = rights !== 'TIMED' ? ''
+      : p && p.rights === 'TIMED' && p.week ? `<span style="width:100%">${weekGrid(p.week)}</span>` : `<span class="hint">${tr.accTapTimes}</span>`;
+    return `<button class="user acc-row" data-a="accOpen" data-key="${esc(key)}">
+        <span class="acc-top"><span class="who"><span class="name">${esc(l.name)}</span>${l.meta ? `<span class="meta">${esc(l.meta)}</span>` : ''}</span>
+        <span class="pill ${rights}">${tr.rights[rights].label}</span><span class="chev">${ico('chev', 18)}</span></span>
+        ${grid}
+      </button>`;
+  }).join('');
+  const e = ACC.event;
+  const last = !e ? '' : e.verdict === 'error' ? tr.accError(esc(accLabel(e.key).name))
+    : tr.accLast(esc(accLabel(e.key).name), e.verdict === 'allowed', esc(accReason(e.reason)));
+  const h = accKeyHint(ACC.newKey);
+  return `<section class="card" data-card="accesses" aria-label="${tr.accHead}">
+    <div class="card-head"><h2>${tr.accHead}</h2><span class="tag">ESP</span></div>
+    <p class="hint">${tr.accHint}</p>
+    ${entries.size ? `<div class="list">${rows}</div>` : `<p class="hint">${tr.accNone}</p>`}
+    ${last ? `<p class="hint">${last}${e.at ? ` · <span data-ago="${e.at}">${ago(e.at)}</span>` : ''}</p>` : ''}
+    <div class="field"><label for="acc-new">${tr.accNew}</label>
+      <div class="row" style="flex-wrap:nowrap"><input id="acc-new" class="input mono" value="${esc(ACC.newKey)}" maxlength="31" placeholder="ha:anna" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button class="btn" data-a="accAdd" ${h.cls === 'good' ? '' : 'disabled'}>${ico('plus', 18)} ${tr.accAdd}</button></div>
+      <span class="counter ${h.cls}" id="acc-new-state">${esc(h.text)}</span></div>
+  </section>`;
+}
+
 /* ---------- Tab: Zeitplan ---------- */
 function renderZeitplan() {
   return `${offlineNote()}
   ${F.night() ? renderNightCard() : ''}
   ${F.relock() ? renderRelockCard() : ''}
-  ${F.access() && F.users() ? renderAccessCard() : ''}`;
+  ${F.accesses() ? renderAccessesCard() : ''}`;
 }
 function renderNightCard() {
   const on = isOn(N.nightOn);
@@ -1919,28 +2213,6 @@ function renderRelockCard() {
     <div class="note warn">${ico('warn', 20)}<p>${tr.lockNoDoor}</p></div>
   </section>`;
 }
-function renderAccessCard() {
-  const timed = users().filter((u) => u.rights === 'TIMED');
-  const rows = timed.map((u) => {
-    const p = PROGRAMS[u.slot];
-    const state = p && p.truncated ? tr.tooManyShow
-      : p && p.week ? summary(p.week) + (p.unconfirmed ? tr.sentUnconfirmed : p.stale ? tr.lastRead : '')
-      : tr.notReadYet;   // stays while reading (no flicker); the head button shows the read
-    return `<button class="access-user" data-a="editUser" data-slot="${u.slot}">
-        <span class="row" style="justify-content:space-between;width:100%"><strong>${esc(u.name || tr.noName)}</strong><span class="chev">${ico('chev', 18)}</span></span>
-        <span class="hint">${esc(state)}</span>
-        ${p && p.week && !p.truncated ? `<span style="width:100%">${weekGrid(p.week)}</span>` : ''}
-      </button>`;
-  }).join('');
-  const busy = timed.some((u) => reading(u.slot));
-  return `<section class="card">
-    <div class="card-head"><h2>${tr.accessHead}</h2>
-      <button class="icon-btn" data-a="readAllPrograms" aria-label="${tr.readAccessAgain}" title="${busy ? tr.reading : tr.readAccessAgain}" ${busy ? 'disabled aria-busy="true"' : ''}>${ico('refresh', 18)}</button></div>
-    <p class="hint">${tr.accessHint}</p>
-    ${timed.length ? `<div class="list">${rows}</div>` : `<p class="hint">${tr.noTimed}</p>`}
-  </section>`;
-}
-
 /* ---------- Tab: Einstellungen ---------- */
 const DIR_OPT = { L: 'Left', R: 'Right' }; const POS_OPT = { V: 'Vertical', H: 'Horizontal' };
 function seg(key, opts, current, labels) {
@@ -2185,6 +2457,7 @@ function nameState(name) {
 function openUser(slot) {
   const u = users().find((x) => x.slot === slot);
   if (!u) return;
+  if (ACC.sheet) closeAccess();   // one sheet at a time
   const p = PROGRAMS[slot];
   // The editor writes a whole week, so it starts only from the lock's current week: a read that
   // arrives while the sheet is open, or the week this page just saved (its read-back is pending).
@@ -2197,10 +2470,8 @@ function openUser(slot) {
   renderSheet();
 }
 function accessEditor(sh) {
-  const tooMany = sh.days.some((ps) => ps.length > 3);
   const p = PROGRAMS[sh.slot];
   const busy = reading(sh.slot); const noAdmin = adminKnownNo();
-  const D = tr.days;
   // Same structure in every state: a read changes only the status words, the values and whether the
   // editor is enabled - nothing jumps. Editing starts only from the lock's week ("Save" replaces
   // all days).
@@ -2215,36 +2486,73 @@ function accessEditor(sh) {
       <p class="hint access-state">${status}</p>
       ${p && p.truncated ? `<p class="err">${tr.tooManyBlocked}</p>` : ''}
       ${weekGrid(sh.days)}
-      <fieldset class="access-edit" ${sh.known ? '' : 'disabled'}>
+      ${weekEditor(sh)}
+    </div>`;
+}
+/* Week editor (Mo-Su, up to 3 periods per day) of a sheet. Its state `ed` is the sheet's own object:
+   { days, daysDirty, sel, tmpl, tmplTouched, known, err, confirmEmpty } - known: the stored week has
+   arrived (the editor stays disabled before). Its clicks and time inputs go to activeEditor().
+   opts.hint: the text under "Apply" (default tr.applyHint). */
+function weekEditor(ed, opts = {}) {
+  const tooMany = ed.days.some((ps) => ps.length > 3);
+  const D = tr.days;
+  return `<fieldset class="access-edit" ${ed.known ? '' : 'disabled'}>
       ${tooMany ? `<p class="err">${tr.fourPeriods}</p>` : ''}
-      ${!tooMany && dayErrors(sh.days) ? `<p class="err">${esc(tr.setDayAgain(dayErrors(sh.days)))}</p>` : ''}
+      ${!tooMany && dayErrors(ed) ? `<p class="err">${esc(tr.setDayAgain(dayErrors(ed)))}</p>` : ''}
       <span class="label">${tr.editDays}</span>
-      <div class="days">${D.map((d, i) => `<button data-a="day" data-i="${i}" aria-pressed="${sh.sel.includes(i)}">${d}</button>`).join('')}</div>
+      <div class="days">${D.map((d, i) => `<button data-a="day" data-i="${i}" aria-pressed="${ed.sel.includes(i)}">${d}</button>`).join('')}</div>
       <div class="quick"><button data-a="quick" data-v="wd">${D[0]}–${D[4]}</button><button data-a="quick" data-v="we">${D[5]}+${D[6]}</button><button data-a="quick" data-v="all">${tr.daily}</button></div>
       <span class="label">${tr.periods}</span>
-      ${sh.tmpl.map((q, k) => `<div class="period">
+      ${ed.tmpl.map((q, k) => `<div class="period">
         <input class="input mono" type="time" step="300" value="${fmt(q[0])}" data-k="${k}" data-f="0" aria-label="${tr.periodFrom(k + 1)}">
         <span class="hint">${tr.to}</span>
         <input class="input mono" type="time" step="300" value="${fmt(q[1] % 1440)}" data-k="${k}" data-f="1" aria-label="${tr.periodUntil(k + 1)}">
         <button class="icon-btn" data-a="delPeriod" data-k="${k}" aria-label="${tr.periodDelete(k + 1)}">${ico('trash', 18)}</button></div>`).join('')}
-      ${sh.tmpl.length < 3 ? `<button class="btn ghost sm" data-a="addPeriod">${ico('plus', 16)} ${tr.period}</button>` : ''}
-      ${sh.err ? `<p class="err">${esc(sh.err)}</p>` : ''}
-      <button class="btn" data-a="apply" ${sh.sel.length ? '' : 'disabled'}>${sh.sel.length ? tr.applyTo(dayLabel(sh.sel)) : tr.chooseDays}</button>
-      <p class="hint">${tr.applyHint}</p>
-      </fieldset>
-    </div>`;
+      ${ed.tmpl.length < 3 ? `<button class="btn ghost sm" data-a="addPeriod">${ico('plus', 16)} ${tr.period}</button>` : ''}
+      ${ed.err ? `<p class="err">${esc(ed.err)}</p>` : ''}
+      <button class="btn" data-a="apply" ${ed.sel.length ? '' : 'disabled'}>${ed.sel.length ? tr.applyTo(dayLabel(ed.sel)) : tr.chooseDays}</button>
+      <p class="hint">${opts.hint || tr.applyHint}</p>
+      </fieldset>`;
+}
+// The open sheet whose week editor gets the clicks and time inputs: { ed, render } or null.
+function activeEditor() {
+  if (S.sheet) return { ed: S.sheet, render: renderSheet };
+  if (ACC.sheet && ACC.sheet.rights === 'TIMED') return { ed: ACC.sheet.ed, render: renderAccessSheet };
+  return null;
+}
+// A click inside the week editor (data-a day, quick, addPeriod, delPeriod, apply): changes only `ed`.
+function editorAction(ed, a, el) {
+  switch (a) {
+    case 'day': { const i = +el.dataset.i; ed.sel = ed.sel.includes(i) ? ed.sel.filter((x) => x !== i) : [...ed.sel, i].sort(); return; }
+    case 'quick': { const v = el.dataset.v; ed.sel = v === 'wd' ? [0, 1, 2, 3, 4] : v === 'we' ? [5, 6] : [0, 1, 2, 3, 4, 5, 6]; return; }
+    case 'addPeriod': {
+      const last = ed.tmpl[ed.tmpl.length - 1];
+      const f = last ? Math.min((last[1] % 1440) + 60, 22 * 60) : 8 * 60;
+      ed.tmpl.push([f, Math.min(f + 120, 23 * 60 + 55)]); ed.tmplTouched = true; return;
+    }
+    case 'delPeriod': ed.tmpl.splice(+el.dataset.k, 1); ed.tmplTouched = true; ed.err = ''; return;
+    case 'apply': {
+      const r = validPeriods(ed.tmpl);
+      if (r.err) { ed.err = r.err; return; }
+      ed.err = ''; ed.confirmEmpty = false; ed.daysDirty = true;
+      ed.sel.forEach((i) => { ed.days[i] = r.ps.map((p) => p.slice()); });
+      return;
+    }
+    default:
+  }
 }
 // First day whose periods the component would reject (e.g. stored by another tool), as a message.
-function dayErrors(days) {
+function dayErrors(ed) {
   for (let i = 0; i < 7; i++) {
-    if (!days[i].length) continue;
-    const r = validPeriods(days[i]);
+    if (!ed.days[i].length) continue;
+    const r = validPeriods(ed.days[i]);
     if (r.err) return `${tr.days[i]}: ${r.err}`;
   }
   return '';
 }
-const programBlocked = (sh) => !sh.known || sh.days.some((ps) => ps.length > 3) || !!dayErrors(sh.days) ||
-  !!(PROGRAMS[sh.slot] && PROGRAMS[sh.slot].truncated);
+// Saving the week is blocked: not read yet, a day the component rejects, or (user sheet) a truncated read.
+const programBlocked = (ed) => !ed.known || ed.days.some((ps) => ps.length > 3) || !!dayErrors(ed) ||
+  (ed.slot !== undefined && !!(PROGRAMS[ed.slot] && PROGRAMS[ed.slot].truncated));
 function sheetHtml(sh) {
   const own = sh.slot === ownSlot();
   const ns = nameState(sh.name);
@@ -2352,7 +2660,7 @@ const needsPairing = () => F.pairing() && known(N.userKey) && known(N.userId) &&
 function maybeStartWizard() {
   if (S.wizard || S.wizardDismissed || !meta.online) return;
   if (meta.listingUntil && Date.now() < meta.listingUntil) return;
-  if (needsPairing()) { S.wizard = { step: 'pair', pairingSince: 0 }; renderWizard(); }
+  if (needsPairing()) { S.wizard = { step: 'pair', pairingSince: 0 }; wizardChanged(); }
 }
 function onWizardState() {
   const w = S.wizard;
@@ -2366,6 +2674,7 @@ function onWizardState() {
 }
 // Re-render the wizard, but not while one of its inputs is being edited (on blur instead).
 function wizardChanged() {
+  if (hold(wizardChanged)) return;   // not while a press is down (pointer gate)
   const a = document.activeElement;
   if (S.wizard && a && a.tagName === 'INPUT' && a.closest('#wizard')) { S.wizard.needsRender = true; return; }
   renderWizard();
@@ -2462,7 +2771,31 @@ const editing = () => { const a = document.activeElement; return !!(a && (a.tagN
 function schedule() {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; if (editing()) { waiting = true; return; } render(); });
+  requestAnimationFrame(() => { queued = false; if (hold(schedule)) return; if (editing()) { waiting = true; return; } render(); });
+}
+/* Pointer gate: a render between pointerdown and click replaces the pressed button, the click then lands on
+   a detached element and is lost. While a press inside the app is down, renders caused by the device (state,
+   ping, read answers, the focusout flush) wait; the click of that press releases them (window capture phase,
+   before any handler), as do pointercancel (a touch scroll), window blur and a safety timeout, so a lost
+   pointerup can never freeze rendering. Each waiting render then runs once. */
+let pressing = false; let pressTimer = 0; const held = new Set();
+// true: fn waits for the end of the press and runs once afterwards
+const hold = (fn) => { if (!pressing) return false; held.add(fn); return true; };
+function pressStart(ev) {
+  if (ev.button !== 0) return;   // a right / middle press fires no click
+  pressing = true; clearTimeout(pressTimer); pressTimer = setTimeout(pressEnd, 3000);
+}
+// pointerup without a click (released elsewhere): give the click a moment, then release
+function pressUp() { if (pressing) { clearTimeout(pressTimer); pressTimer = setTimeout(pressEnd, 500); } }
+function pressEnd() {
+  if (!pressing) return;
+  pressing = false; clearTimeout(pressTimer);
+  setTimeout(() => {   // after the click's own handlers
+    if (pressing) return;   // a new press already: it releases them
+    const fns = [...held]; held.clear();
+    // each on its own: one render that throws must not drop the others
+    fns.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
+  }, 0);
 }
 function tick() {
   const t = new Date(); const c = document.getElementById('clock');
@@ -2557,11 +2890,13 @@ function connectEvents() {
     if (d.id === N.program && S.draft && !S.draftDirty) S.draft = null;
     // The state listing at every (re)connect carries name/domain; live updates carry only id/value/state.
     if (d.id === N.userProgram) onUserProgram('name' in d || 'domain' in d);
-    if (d.id === N.users && S.tab === 'zeitplan') readTimedPrograms(false);
     if (d.id === N.lockLog) onLockLog('name' in d || 'domain' in d);
     if (d.id === N.lastLogEntry) onLastLogEntry('name' in d || 'domain' in d);
     if (d.id === N.fpEvent) onFingerEvent('name' in d || 'domain' in d);
-    if (d.id === N.fpNames && FP.sheet && !(document.activeElement && document.activeElement.id === 'fs-name')) renderFingerSheet();
+    if (d.id === N.accEntries) onAccessEntries();
+    if (d.id === N.accProgram) onAccessProgram('name' in d || 'domain' in d);
+    if (d.id === N.accEvent) onAccessEvent('name' in d || 'domain' in d);
+    if (d.id === N.fpNames && FP.sheet) fingerSheetChanged();
     checkSaves();
     if (S.wizard || ((d.id === N.userKey || d.id === N.userId) && !('name' in d || 'domain' in d))) onWizardState();
     if (d.id === N.shellyMac) S.smacDraft = null;   // a new value from the device replaces an unsaved entry
@@ -2599,7 +2934,7 @@ function bindEvents() {
     const el = ev.target.closest('[data-a]');
     if (!el || el.disabled || el.matches(':disabled')) return;   // also controls disabled through a fieldset
     const a = el.dataset.a; const v = el.dataset.v; const sh = S.sheet;
-    if ((a === 'closeBg' || a === 'pairCancelBg' || a === 'resetCancelBg' || a === 'fpCloseBg' || a === 'fwCancelBg') && ev.target !== el) return;
+    if ((a === 'closeBg' || a === 'pairCancelBg' || a === 'resetCancelBg' || a === 'fpCloseBg' || a === 'fwCancelBg' || a === 'accCloseBg') && ev.target !== el) return;
     switch (a) {
       case 'tab': if (location.hash !== `#${v}`) location.hash = v; else { S.tab = v; render(); } return;
       case 'mode': S.mode = v; try { localStorage.setItem('eqiva-ui-mode', v); } catch (e) { /* no storage */ } render(); return;
@@ -2651,11 +2986,11 @@ function bindEvents() {
         ].filter(Boolean);
         watchSave(key, { ms: 30000, ok: () => parts.every(([, ok]) => ok()),
           fail: () => tr.notConfirmed(parts.filter(([, ok]) => !ok()).map(([w]) => w()).join(', ')),
-          done: (ok) => { if (ok && S.sheet && S.sheet.slot === slot) S.sheet = null; renderSheet(); } });
+          done: (ok) => { if (ok && S.sheet && S.sheet.slot === slot) S.sheet = null; sheetChanged(); } });
         renderSheet();
         const restore = () => {   // a POST failed: the save may or may not have reached the ESP
           if (newProgram !== null && PROGRAMS[slot] && PROGRAMS[slot].unconfirmed) {
-            // previous week, marked "last read" so that the Zeitplan tab reads it again
+            // previous week, marked stale ("last read"): the user sheet reads it again when it opens
             if (prevEntry) PROGRAMS[slot] = Object.assign({}, prevEntry, { stale: true, unconfirmed: false }); else delete PROGRAMS[slot];
             savePending = null;
           }
@@ -2685,26 +3020,10 @@ function bindEvents() {
         }));
         return;
       }
-      case 'day': { const i = +el.dataset.i; sh.sel = sh.sel.includes(i) ? sh.sel.filter((x) => x !== i) : [...sh.sel, i].sort(); renderSheet(); return; }
-      case 'quick': sh.sel = v === 'wd' ? [0, 1, 2, 3, 4] : v === 'we' ? [5, 6] : [0, 1, 2, 3, 4, 5, 6]; renderSheet(); return;
-      case 'addPeriod': {
-        const last = sh.tmpl[sh.tmpl.length - 1];
-        const f = last ? Math.min((last[1] % 1440) + 60, 22 * 60) : 8 * 60;
-        sh.tmpl.push([f, Math.min(f + 120, 23 * 60 + 55)]); sh.tmplTouched = true; renderSheet(); return;
+      case 'day': case 'quick': case 'addPeriod': case 'delPeriod': case 'apply': {   // week editor
+        const w = activeEditor(); if (!w) return;
+        editorAction(w.ed, a, el); w.render(); return;
       }
-      case 'delPeriod': sh.tmpl.splice(+el.dataset.k, 1); sh.tmplTouched = true; sh.err = ''; renderSheet(); return;
-      case 'apply': {
-        const r = validPeriods(sh.tmpl);
-        if (r.err) { sh.err = r.err; renderSheet(); return; }
-        sh.err = ''; sh.confirmEmpty = false; sh.daysDirty = true;
-        sh.sel.forEach((i) => { sh.days[i] = r.ps.map((p) => p.slice()); });
-        renderSheet(); return;
-      }
-      case 'readAllPrograms':
-        if (adminKnownNo()) { toast(tr.noAdminRead); return; }
-        readTimedPrograms(true);
-        toast(savingNow() ? tr.saveThenRead : tr.readingAccess);
-        return;
       case 'cancelRemove': sh.confirmRemove = false; renderSheet(); return;
       case 'nightToggle': {
         const on = isOn(N.nightOn);
@@ -2796,14 +3115,15 @@ function bindEvents() {
         S.resetConfirm = false; renderDialog();
         press(N.bReset).then(() => {
           toast(tr.resetDone);
-          if (F.pairing()) { S.wizardDismissed = false; S.wizard = { step: 'pair', pairingSince: 0 }; renderWizard(); }
+          if (F.pairing()) { S.wizardDismissed = false; S.wizard = { step: 'pair', pairingSince: 0 }; wizardChanged(); }
         }).catch((e) => toast(tr.error(e.message)));
         return;
       case 'wizardClose': case 'wizardDone': S.wizard = null; S.wizardDismissed = true; renderWizard(); schedule(); return;
       case 'wizardNext': if (S.wizard) { S.wizard.step = v; renderWizard(); } return;
       case 'pairConfirm': { const card = S.pairConfirm && S.pairConfirm.card; S.pairConfirm = null; renderDialog(); if (card) startPairing(card); return; }
       // --- Fingerprint sensor ---
-      case 'fpOpen': FP.sheet = { id: +el.dataset.id, confirmDelete: false }; renderFingerSheet(); return;
+      case 'fpOpen': if (ACC.sheet) closeAccess(); FP.sheet = { id: +el.dataset.id, confirmDelete: false }; renderFingerSheet(); return;
+      case 'fpAccess': { const id = FP.sheet.id; FP.sheet = null; renderFingerSheet(); openAccess(`finger:${id}`); return; }
       case 'fpClose': case 'fpCloseBg': FP.sheet = null; renderFingerSheet(); return;
       case 'fpSaveName': {
         const id = FP.sheet.id; const name = cleanFingerName((document.getElementById('fs-name') || { value: '' }).value);
@@ -2845,6 +3165,20 @@ function bindEvents() {
         render(); return;
       case 'fpDeleteAllCancel': FP.confirmAll = false; clearTimeout(T.fpAll); render(); return;
       case 'fpColor': run('', async () => { await post(N.fpLedColor, 'set', { option: v }); await sleep(200); await press(N.bFpLed); }); return;
+      // --- Access entries ---
+      case 'accOpen': openAccess(el.dataset.key); return;
+      case 'accAdd': accAddKey(); return;
+      case 'accClose': case 'accCloseBg': closeAccess(); return;
+      case 'accRights': {
+        const s2 = ACC.sheet;
+        s2.rights = v; s2.rightsTouched = true; s2.ed.confirmEmpty = false;
+        if (v === 'TIMED' && !s2.ed.known && !s2.unreadable) readAccess();   // the editor needs the stored week
+        renderAccessSheet(); return;
+      }
+      case 'accRead': readAccess(); return;
+      case 'accSave': saveAccess(); return;
+      case 'accRemove': removeAccess(); return;
+      case 'accRemoveCancel': ACC.sheet.confirmRemove = false; renderAccessSheet(); return;
       // --- Firmware ---
       case 'fwPick': if (fwFileEl) fwFileEl.click(); return;
       case 'fwInstall': if (FW.file && !FW.file.problem && !FW.phase) { FW.confirm = { kind: 'file', name: FW.file.name }; renderDialog(); } return;
@@ -2882,6 +3216,11 @@ function bindEvents() {
       const g = (i) => document.getElementById(i);
       FP.form = { name: g('fp-name') ? g('fp-name').value : '', id: g('fp-id').value, scans: g('fp-scans').value };
       if (t.id === 'fp-id') { const h = g('fp-id-hint'); if (h) h.innerHTML = fpIdHint(parseInt(t.value, 10), fingerNames()); }
+    } else if (t.id === 'acc-new') {   // the new key survives re-renders
+      ACC.newKey = t.value;
+      const h = accKeyHint(t.value); const s = document.getElementById('acc-new-state');
+      if (s) { s.textContent = h.text; s.className = `counter ${h.cls}`; }
+      const b = appEl.querySelector('[data-a="accAdd"]'); if (b) b.disabled = h.cls !== 'good';
     } else if (t.id === 'w-card') {
       const s = document.getElementById('w-card-state'); s.textContent = cardHint(t.value, st(N.mac)); s.className = `counter ${cardClass(t.value)}`;
     } else if (t.id === 'fw-url') {
@@ -2892,9 +3231,10 @@ function bindEvents() {
   });
   appEl.addEventListener('change', (ev) => {
     const t = ev.target;
-    if (S.sheet && t.type === 'time' && t.dataset.k !== undefined) {   // period inputs of the access editor
+    const w = activeEditor();
+    if (w && t.type === 'time' && t.dataset.k !== undefined) {   // period inputs of the week editor
       const m = parseHm(t.value);
-      if (m !== null && S.sheet.tmpl[+t.dataset.k]) { S.sheet.tmpl[+t.dataset.k][+t.dataset.f] = m; S.sheet.tmplTouched = true; }
+      if (m !== null && w.ed.tmpl[+t.dataset.k]) { w.ed.tmpl[+t.dataset.k][+t.dataset.f] = m; w.ed.tmplTouched = true; }
       return;
     }
     if (t.dataset.night) {
@@ -2924,10 +3264,23 @@ function bindEvents() {
       run('', () => post(N[key], 'set', { value: key === 'userId' ? t.value : t.value.trim() }));
     }
   });
+  // Focus left an input: the renders deferred while typing run now (keyboard), or after the click when a
+  // press moved the focus (the blur comes with mousedown, before the button's mouseup).
   document.addEventListener('focusout', () => {
-    if (waiting) { waiting = false; setTimeout(schedule, 0); }
-    if (S.sheet && S.sheet.needsRender) { S.sheet.needsRender = false; setTimeout(sheetChanged, 0); }
-    if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; setTimeout(renderWizard, 0); }
+    const later = (fn) => { if (!hold(fn)) setTimeout(fn, 0); };
+    if (waiting) { waiting = false; later(schedule); }
+    if (S.sheet && S.sheet.needsRender) { S.sheet.needsRender = false; later(sheetChanged); }
+    if (ACC.sheet && ACC.sheet.needsRender) { ACC.sheet.needsRender = false; later(accSheetChanged); }
+    if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; later(wizardChanged); }
+  });
+  appEl.addEventListener('pointerdown', pressStart, true);
+  window.addEventListener('pointerup', pressUp, true);
+  window.addEventListener('click', pressEnd, true);
+  window.addEventListener('pointercancel', pressEnd, true);
+  window.addEventListener('blur', pressEnd);
+  // Enter in the new-key input does what "Add" does (no click that a deferred render could swallow).
+  appEl.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && ev.target.id === 'acc-new') { ev.preventDefault(); accAddKey(); }
   });
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
@@ -2935,6 +3288,7 @@ function bindEvents() {
     if (FP.sheet) { FP.sheet = null; renderFingerSheet(); return; }
     if (S.resetConfirm) { S.resetConfirm = false; renderDialog(); return; }
     if (S.pairConfirm) { S.pairConfirm = null; renderDialog(); return; }
+    if (ACC.sheet) { closeAccess(); return; }
     if (S.sheet) { S.sheet = null; renderSheet(); }
   });
 }
@@ -2942,7 +3296,7 @@ function bindEvents() {
 /* ---------- Start ---------- */
 function route() {
   const h = location.hash.slice(1); S.tab = TABS.includes(h) ? h : 'schloss';
-  if (S.tab !== 'zeitplan') { S.draft = null; S.draftDirty = false; } else readTimedPrograms(false);
+  if (S.tab !== 'zeitplan') { S.draft = null; S.draftDirty = false; }
   S.smacDraft = null; FW.urlDraft = null;   // an unsaved invalid entry does not outlive the tab
   if (S.pairConfirm) { S.pairConfirm = null; renderDialog(); }
   render(); window.scrollTo(0, 0);
@@ -2952,7 +3306,7 @@ function setLang(pref) {
   langPref = pref;
   try { localStorage.setItem('eqiva-ui-lang', pref); } catch (e) { /* no storage */ }
   applyLang();
-  render(); renderSheet(); renderWizard(); renderFingerSheet();
+  render(); renderSheet(); renderWizard(); renderFingerSheet(); renderAccessSheet();
   if (S.resetConfirm || S.pairConfirm || FW.confirm) renderDialog();
 }
 function start() {
@@ -2962,7 +3316,7 @@ function start() {
   if (old) old.remove();
   document.body.insertAdjacentHTML('beforeend', `<div class="app" id="app" data-mode="auto" data-state="UNKNOWN">
     <header class="top" id="top"></header><main class="wrap" id="main"></main><nav class="nav" id="nav" aria-label="${tr.navLabel}"></nav>
-    <div id="sheet"></div><div id="fsheet"></div><div id="wizard"></div><div id="dialog"></div><div class="toast" id="toast" role="status" aria-live="polite" hidden></div></div>`);
+    <div id="sheet"></div><div id="fsheet"></div><div id="asheet"></div><div id="wizard"></div><div id="dialog"></div><div class="toast" id="toast" role="status" aria-live="polite" hidden></div></div>`);
   appEl = document.getElementById('app'); toastEl = document.getElementById('toast');
   fwFileEl = document.createElement('input');
   Object.assign(fwFileEl, { type: 'file', hidden: true, tabIndex: -1 });

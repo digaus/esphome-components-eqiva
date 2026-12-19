@@ -6,7 +6,9 @@
    EventSource / XMLHttpRequest are not kept, unknown requests are answered locally (404 / onerror).
    Query parameters of the page:
      set=<sets joined by +>  entity sets; absent: finger+fw+demo, empty (set=): none
-       finger    fingerprint_grow device (fingerprint.yaml): 3 fingers, 2 of them named
+       finger    fingerprint_grow device (fingerprint.yaml): 3 fingers, 2 of them named, and the access entries
+                 of eqiva_access (example_web_ui.yaml pairs them): finger:1 Permanent, finger:2 Timed,
+                 finger:3 Blocked, ha:anna Timed
        fw        ota platforms web_server (upload, ping "ota": true) and http_request ("Firmware URL")
        demo      title "Front Door", no "Write timeout" warning in the log stream (it would show a toast)
        live      like demo, title "Demo" (the public live demo)
@@ -23,6 +25,7 @@
        unpaired    no user key / id: the UI opens its setup wizard; "Pair" completes within ~3 s
        pairnoscan  like unpaired, but the lock is never found
        fpmatch     an unnamed finger (ID 5) is recognised 3 s after connecting
+       fpdenied    finger 3 (Blocked) is recognised 3 s after connecting and refused by its access entry
        fpfail      enrolling a finger fails after the last scan
        fwbusy      the firmware upload is refused as busy
        fwnolog     the update from "Firmware URL" writes no log lines
@@ -38,7 +41,7 @@ const query = new URLSearchParams(location.search);
 const words = (v) => (v || '').split(/[+ ,]/).filter(Boolean);
 const SET_NAMES = ['noshelly', 'nomac', 'minimal', 'finger', 'fw', 'demo', 'live'];
 const MODE_NAMES = ['noread', 'slowsave', 'nolog', 'skippage', 'relockfail', 'dropfirst', 'unpaired', 'pairnoscan',
-  'fpmatch', 'fpfail', 'fwbusy', 'fwnolog'];
+  'fpmatch', 'fpdenied', 'fpfail', 'fwbusy', 'fwnolog'];
 const SETS = new Set(query.has('set') ? words(query.get('set')).filter((s) => {
   if (SET_NAMES.includes(s)) return true;
   console.warn(`demo-mock: unknown set "${s}" ignored`);
@@ -133,6 +136,12 @@ if (SETS.has('minimal')) {   // a plain lock YAML: no administration, door senso
     'button/Connect', 'button/Disconnect', 'button/Request Status', 'sensor/Lock Status Uptime'];
   STATES = STATES.filter(([i]) => KEEP.includes(i));
 }
+// Access entries (eqiva_access) in slot order: [key, rights letter, program as the component formats it].
+// A removed entry frees its slot, a new key takes the first free one (max_entries: 20 like the example YAML).
+const ACCESS_SLOTS = 20;
+const ACCESS = [['finger:1', 'P', 'none'], ['finger:2', 'T', 'Mo-Fr 0700-1800'], ['finger:3', 'B', 'none'],
+  ['ha:anna', 'T', 'Sa,Su 0900-2100']];
+const accessList = () => ACCESS.filter(Boolean).map(([k, l]) => `${k}=${l}`).join(';');
 if (SETS.has('finger')) {   // fingerprint_grow device (fingerprint.yaml): 3 fingers, 2 of them named
   STATES = STATES.concat([
     ['text_sensor/Finger Event', 'ready', 'ready'], ['text/Finger Names', '1:Alex;2:Kim', null],
@@ -140,7 +149,12 @@ if (SETS.has('finger')) {   // fingerprint_grow device (fingerprint.yaml): 3 fin
     ['sensor/Fingerprint Security Level', 3, '3'], ['sensor/Fingerprint Last Finger ID', 2, '2'],
     ['sensor/Fingerprint Last Confidence', 140, '140'], ['number/Finger ID', '0', '0'], ['number/Num Scans', '3', '3'],
     ['select/State', 'ALWAYS_OFF', 'ALWAYS_OFF'], ['select/Color', 'BLUE', 'BLUE'],
-  ], ['Enroll', 'Cancel enroll', 'Remove finger', 'Remove all', 'Set Color'].map((b) => ['button/' + b, null, null]));
+    // eqiva_access: "Access Program" holds the last read entry, "Access Event" the last decision
+    ['text_sensor/Access Entries', accessList(), null], ['text_sensor/Access Program', 'ha:anna=T: Sa,Su 0900-2100', null],
+    ['text_sensor/Access Event', 'allowed:finger:1', null], ['text/Access Key', '', null],
+    ['select/Access Rights', 'Permanent', 'Permanent'], ['text/Access Program Text', '', null],
+  ], ['Enroll', 'Cancel enroll', 'Remove finger', 'Remove all', 'Set Color', 'Save Access', 'Remove Access',
+    'Read Access'].map((b) => ['button/' + b, null, null]));
 }
 if (SETS.has('fw')) {   // ota platforms web_server (upload) and http_request ("Firmware URL" + "Firmware Update")
   STATES = STATES.concat([['text/Firmware URL', '', null], ['button/Firmware Update', null, null]]);
@@ -248,6 +262,15 @@ class FakeEventSource extends EventTarget {
       }, 3000);
       setTimeout(() => publish('text_sensor/Finger Event', 'ready'), 4000);
     }
+    if (MODE === 'fpdenied') {   // like the YAML: the condition decides, the LED blinks 1.5 s, then "denied:<id>"
+      setTimeout(() => {
+        publish('sensor/Fingerprint Last Finger ID', 3);
+        publish('sensor/Fingerprint Last Confidence', 150);
+        publish('text_sensor/Access Event', 'denied:finger:3:blocked');
+      }, 3000);
+      setTimeout(() => publish('text_sensor/Finger Event', 'denied:3'), 4500);
+      setTimeout(() => publish('text_sensor/Finger Event', 'ready'), 5500);
+    }
     this._interval = setInterval(() => this._beat(), 250);
   }
   _beat() {
@@ -280,6 +303,87 @@ function publishUsers() {
   const text = [...MOCK.users.keys()].sort((a, b) => a - b)
     .map((k) => { const [n, r] = MOCK.users.get(k); return `${k}:${n}(${r})`; }).join(', ');
   publish('text_sensor/Users', text);
+}
+
+/* ---------- Access entries (components/eqiva_access, set "finger") ---------- */
+const DAY_CODES = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+// "HHMM" or "HH:MM", 5-minute steps, up to 24:00 -> minutes, else NaN (eq3admin parseClock).
+function accClock(raw) {
+  const m = /^(\d\d):?(\d\d)$/.exec(raw.trim());
+  const t = m ? +m[1] * 60 + +m[2] : NaN;
+  return m && +m[2] <= 59 && +m[2] % 5 === 0 && t <= 1440 ? t : NaN;
+}
+// eq3admin::parseUserProgram: week (7 lists of [from, until]) or null when the component refuses the text.
+function accParse(text) {
+  const all = String(text).trim(); const week = DAY_CODES.map(() => []); const seen = new Set();
+  if (!all) return null;
+  if (all.toLowerCase() === 'none') return week;
+  for (const raw of all.split(';')) {
+    const g = raw.trim(); const i = g.search(/\d/);
+    if (i <= 0) return null;
+    const sel = new Set();   // per group, like the component's bool set: a day named twice here is fine
+    for (const item of g.slice(0, i).split(',')) {
+      const dash = item.indexOf('-'); const day = (x) => DAY_CODES.findIndex((c) => c.toLowerCase() === x.trim().toLowerCase());
+      const a = day(dash < 0 ? item : item.slice(0, dash)); const b = dash < 0 ? a : day(item.slice(dash + 1));
+      if (a < 0 || b < 0 || b < a) return null;
+      for (let d = a; d <= b; d++) sel.add(d);
+    }
+    const periods = [];
+    for (const p of g.slice(i).split(',')) {
+      const dash = p.indexOf('-'); const f = accClock(p.slice(0, dash)); const u = accClock(p.slice(dash + 1));
+      if (dash < 0 || !(f < u) || periods.length === 3 || (periods.length && f <= periods[periods.length - 1][1])) return null;
+      periods.push([f, u]);
+    }
+    for (const d of sel) { if (seen.has(d)) return null; seen.add(d); week[d] = periods; }
+  }
+  return week;
+}
+// eq3admin::formatUserProgram: days with the same periods grouped, "Mo-Fr" for runs of 3 or more.
+function accFormat(week) {
+  const per = (ps) => ps.map((x) => x.map((m) => pad(Math.floor(m / 60)) + pad(m % 60)).join('-')).join(',');
+  const done = new Set(); const out = [];
+  week.forEach((ps, d) => {
+    if (done.has(d) || !ps.length) return;
+    const sel = []; for (let e = d; e < 7; e++) if (!done.has(e) && per(week[e]) === per(ps)) { sel.push(e); done.add(e); }
+    const days = [];
+    for (let i = 0; i < sel.length;) {
+      let j = i; while (j + 1 < sel.length && sel[j + 1] === sel[j] + 1) j++;
+      if (j - i >= 2) days.push(`${DAY_CODES[sel[i]]}-${DAY_CODES[sel[j]]}`);
+      else for (let k = i; k <= j; k++) days.push(DAY_CODES[sel[k]]);
+      i = j + 1;
+    }
+    out.push(`${days.join(',')} ${per(ps)}`);
+  });
+  return out.length ? out.join('; ') : 'none';
+}
+const ACC_KEY_RE = /^[A-Za-z0-9_.:@-]{1,31}$/;
+const accSlot = (key) => ACCESS.findIndex((e) => e && e[0] === key);
+const accValue = (id) => { const e = current.get(id); return e && e.value !== null ? String(e.value) : ''; };
+const accRequest = (key) => {   // "Read Access" and every successful save: <key>=<P|T|B|U>: <program>
+  const e = ACCESS[accSlot(key)];
+  publish('text_sensor/Access Program', `${key}=${e ? `${e[1]}: ${e[2]}` : 'U: none'}`);
+};
+// "Save Access": refused saves publish "error:<key>" (eqiva_access sanitizeKey: the key's UTF-8 bytes cut to 31,
+// every byte that is not a key character as "?", so "ä" becomes "??").
+const accSanitize = (key) => [...new TextEncoder().encode(key)].slice(0, 31)
+  .map((b) => /[A-Za-z0-9_.:@-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : '?').join('');
+function accSet(key, rights, program) {
+  const error = () => publish('text_sensor/Access Event', 'error:' + accSanitize(key));
+  const letter = { permanent: 'P', timed: 'T', blocked: 'B' }[rights.toLowerCase()];
+  const week = letter === 'T' ? accParse(program) : [];
+  if (!ACC_KEY_RE.test(key) || !letter || !week) { error(); return; }
+  let slot = accSlot(key);
+  if (slot < 0) for (let i = 0; i < ACCESS_SLOTS && slot < 0; i++) if (!ACCESS[i]) slot = i;
+  if (slot < 0) { error(); return; }   // full
+  ACCESS[slot] = [key, letter, letter === 'T' ? accFormat(week) : 'none'];
+  publish('text_sensor/Access Entries', accessList());
+  accRequest(key);
+}
+// eqiva_access.remove / remove_prefix: publish the list only when something was removed (like the component).
+function accRemove(match) {
+  let n = 0;
+  ACCESS.forEach((e, i) => { if (e && match(e[0])) { ACCESS[i] = null; n++; } });
+  if (n && SETS.has('finger')) publish('text_sensor/Access Entries', accessList());
 }
 
 // Lock commands (not in the Python mock): the lock turns, then reports the target; "open" springs back.
@@ -385,6 +489,7 @@ function handlePost(path, params) {
     } else {
       after(1.2 * n + 0.5, () => {
         if (MOCK.fp_gen !== gen) return;
+        accRemove((k) => k === `finger:${fid}`);   // on_enrollment_done: a new finger never inherits old rights
         MOCK.fp_count += 1;
         publish('sensor/Fingerprint Count', MOCK.fp_count);
         publish('text_sensor/Finger Event', `enrolled:${fid}`);
@@ -396,11 +501,19 @@ function handlePost(path, params) {
   } else if (path === '/button/Remove finger/press') {
     MOCK.fp_count = Math.max(0, MOCK.fp_count - 1);
     publish('sensor/Fingerprint Count', MOCK.fp_count);
+    accRemove((k) => k === `finger:${MOCK.fp_id}`);
     publish('text_sensor/Finger Event', `deleted:${MOCK.fp_id}`);
   } else if (path === '/button/Remove all/press') {
     MOCK.fp_count = 0;
     publish('sensor/Fingerprint Count', 0);
+    accRemove((k) => k.startsWith('finger:'));
     publish('text_sensor/Finger Event', 'deleted_all');
+  } else if (path === '/button/Save Access/press') {   // the YAML's lambdas read the three template entities
+    accSet(accValue('text/Access Key'), accValue('select/Access Rights'), accValue('text/Access Program Text'));
+  } else if (path === '/button/Remove Access/press') {
+    accRemove((k) => k === accValue('text/Access Key'));   // a key without entry: nothing is published
+  } else if (path === '/button/Read Access/press') {
+    accRequest(accValue('text/Access Key'));
   } else if (path === '/text/New User Name/set') {
     MOCK.name = value;
   } else if (path === '/button/Rename User/press' && MODE !== 'relockfail') {

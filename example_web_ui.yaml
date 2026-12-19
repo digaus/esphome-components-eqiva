@@ -3,7 +3,7 @@
 # with a night lock run by the ESP, firmware updates from the UI - and an optional fingerprint sensor.
 #
 # - Web UI: copy web_ui/eqiva-ui.js next to this YAML (Home Assistant: /config/esphome/eqiva-ui.js).
-#   ESPHome embeds it gzip-compressed (about 56 KB of flash) and serves it instead of its own table.
+#   ESPHome embeds it gzip-compressed (about 61 KB of flash) and serves it instead of its own table.
 # - The web UI finds every part by the entity NAME: ESPHome's web server identifies entities by
 #   domain and name only. Do not rename the entities below, otherwise that part disappears from the UI
 #   (the README section "Web UI" lists all names). Parts whose entities are missing are simply hidden.
@@ -25,10 +25,17 @@
 #   "Firmware Update" to load "<Firmware URL>.bin" checked against "<Firmware URL>.md5" (a file with the
 #   32-character MD5 hash; ota platform http_request). The .bin contains your Wi-Fi credentials: do not
 #   host it publicly.
-# - Optional fingerprint sensor (fingerprint_grow, e.g. R503): every enrolled finger opens the door. Without
-#   a sensor remove uart:, fingerprint_grow:, the "- script.execute: set_color" line in wifi: on_connect and
-#   every part below a "--- Fingerprint sensor (optional) ---" line (buttons, text, numbers, selects,
-#   text sensor, sensors, script, sorting groups).
+# - Optional fingerprint sensor (fingerprint_grow, e.g. R503): every enrolled finger opens the door unless its
+#   access entry denies it. Without a sensor remove uart:, fingerprint_grow:, the "- script.execute: set_color"
+#   line in wifi: on_connect and every part below a "--- Fingerprint sensor (optional) ---" line (buttons,
+#   text, numbers, selects, text sensor, sensors, script, sorting groups). The access entries work without it.
+# - Optional access entries (eqiva_access): own rights per finger (key "finger:<id>") or e.g. per Home
+#   Assistant user ("ha:<name>") - Permanent, Timed with an own week program, or Blocked - checked by the ESP
+#   before it opens. A finger without an entry opens as before. Without access entries remove the
+#   eqiva_access: block, every part below a "--- Access entries (optional) ---" line (buttons, text, select,
+#   sorting group), the if:/condition:/else: wrapper in on_finger_scan_matched (keep the actions under
+#   then:) and the eqiva_access.remove / eqiva_access.remove_prefix lines in the buttons "Remove finger" and
+#   "Remove all" and in on_enrollment_done.
 
 esphome:
   name: eqiva-lock
@@ -51,6 +58,22 @@ logger:
 api:
   encryption:
     key: !secret api_encryption_key
+  # --- Access entries (optional): open as a Home Assistant user, e.g. action "esphome.eqiva_lock_open_as"
+  # with who: dirk - opens only if the entry "ha:dirk" allows it now (names without an entry are denied).
+  # A policy, not authentication: the ESP cannot check who calls the action; anyone who may call it can
+  # pass any name.
+  # actions:
+  #   - action: open_as
+  #     variables:
+  #       who: string
+  #     then:
+  #       - if:
+  #           condition:
+  #             eqiva_access.allowed:
+  #               key: !lambda 'return "ha:" + who;'
+  #               unknown: deny
+  #           then:
+  #             - eqiva_key_ble.open:
 
 ota:
   # Native OTA ("Install wirelessly") encrypted with the API key: an empty encryption block takes over the
@@ -120,6 +143,10 @@ web_server:
     - id: sorting_group_fingerprint_state
       name: "Fingerprint State"
       sorting_weight: 0
+    # --- Access entries (optional) ---
+    - id: sorting_group_access
+      name: "Accesses"
+      sorting_weight: 3
 
 safe_mode:
 
@@ -485,6 +512,8 @@ button:
       sorting_group_id: sorting_group_fingerprint_settings
     on_press:
       - fingerprint_grow.delete_all:
+      - eqiva_access.remove_prefix:   # access entries (optional): no finger keeps old rights
+          prefix: "finger:"
       - text_sensor.template.publish:
           id: fingerprint_state
           state: "deleted_all"
@@ -498,6 +527,8 @@ button:
     on_press:
       - fingerprint_grow.delete:
           finger_id: !lambda 'return id(finger_id).state;'
+      - eqiva_access.remove:   # access entries (optional)
+          key: !lambda 'return "finger:" + std::to_string((int) id(finger_id).state);'
       - text_sensor.template.publish:
           id: fingerprint_state
           state: !lambda 'return "deleted:" + std::to_string((int) id(finger_id).state);'
@@ -533,6 +564,38 @@ button:
       - fingerprint_grow.enroll:
           finger_id: !lambda 'return id(finger_id).state;'
           num_scans: !lambda 'return id(num_scans).state;'
+
+  # --- Access entries (optional): editor of the web UI ---------------------------
+  # Set "Access Key", "Access Rights" and (Timed) "Access Program Text", then press "Save Access".
+  - platform: template
+    id: access_save
+    name: Save Access
+    icon: "mdi:account-key"
+    web_server:
+      sorting_group_id: sorting_group_access
+    on_press:
+      - eqiva_access.set:
+          key: !lambda 'return id(access_key).state;'
+          rights: !lambda 'return id(access_rights).current_option().str();'
+          program: !lambda 'return id(access_program_text).state;'
+  - platform: template
+    id: access_remove
+    name: Remove Access
+    icon: "mdi:account-key-outline"
+    web_server:
+      sorting_group_id: sorting_group_access
+    on_press:
+      - eqiva_access.remove:
+          key: !lambda 'return id(access_key).state;'
+  - platform: template
+    id: access_read
+    name: Read Access
+    icon: "mdi:calendar-search"
+    web_server:
+      sorting_group_id: sorting_group_access
+    on_press:
+      - eqiva_access.request:   # -> "Access Program"
+          key: !lambda 'return id(access_key).state;'
 
 switch:
   # Night lock on/off (kept across reboots).
@@ -669,6 +732,25 @@ text:
     restore_value: true
     web_server:
       sorting_group_id: sorting_group_fingerprint_settings
+  # --- Access entries (optional) -------------------------------------------------
+  - platform: template
+    id: access_key
+    name: Access Key                  # e.g. finger:3 or ha:dirk (A-Z a-z 0-9 _ . : @ -)
+    icon: "mdi:key-variant"
+    mode: text
+    max_length: 31
+    optimistic: true
+    web_server:
+      sorting_group_id: sorting_group_access
+  - platform: template
+    id: access_program_text
+    name: Access Program Text         # Timed only, e.g. "Mo-Fr 0700-1800; Sa 0900-1200" or "none"
+    icon: "mdi:calendar-text"
+    mode: text
+    max_length: 255
+    optimistic: true
+    web_server:
+      sorting_group_id: sorting_group_access
 
 number:
   # Night lock: seconds the door must be closed before the ESP locks.
@@ -863,6 +945,19 @@ select:
     restore_value: true
     web_server:
       sorting_group_id: sorting_group_fingerprint_led
+  # --- Access entries (optional) -------------------------------------------------
+  - platform: template
+    id: access_rights
+    name: Access Rights
+    icon: "mdi:shield-key"
+    options:
+      - "Permanent"
+      - "Timed"
+      - "Blocked"
+    initial_option: "Permanent"
+    optimistic: true
+    web_server:
+      sorting_group_id: sorting_group_access
 
 datetime:
   # --- Night lock window of the ESP (any minute, may cross midnight; From == Until = all day) ---
@@ -912,6 +1007,28 @@ datetime:
       sorting_weight: 11
       sorting_group_id: sorting_group_lock_relock
 
+# --- Access entries (optional): rights per opener the ESP checks itself -------------
+# Up to max_entries keys ("finger:<id>", "ha:<name>", ...) with Permanent, Timed (own week program in the
+# local time of time:) or Blocked, kept in flash. Timed is denied while the clock is not set yet.
+eqiva_access:
+  id: access_store   # not "access": that name clashes with the C function access()
+  max_entries: 20
+  entries:
+    name: Access Entries     # e.g. finger:1=P;finger:3=T;ha:dirk=B (P permanent, T timed, B blocked)
+    icon: "mdi:key-chain"
+    web_server:
+      sorting_group_id: sorting_group_access
+  program:
+    name: Access Program     # last read entry, e.g. finger:3=T: Mo-Fr 0700-1800 (U = no entry)
+    icon: "mdi:calendar-account"
+    web_server:
+      sorting_group_id: sorting_group_access
+  event:
+    name: Access Event       # allowed:<key> | denied:<key>:blocked|time|notime|unknown | error:<key>
+    icon: "mdi:shield-check"
+    web_server:
+      sorting_group_id: sorting_group_access
+
 # --- Fingerprint sensor (optional): UART and fingerprint_grow ---------------------
 uart:
   rx_pin: GPIO16
@@ -921,20 +1038,52 @@ uart:
 fingerprint_grow:
   # sensing_pin: GPIO4   # optional: the sensor's touch output; without it the sensor is polled
   on_finger_scan_matched:
-    - eqiva_key_ble.open:
-    - fingerprint_grow.aura_led_control:
-        state: BREATHING
-        speed: 25
-        color: GREEN
-        count: 2
-    - text_sensor.template.publish:
-        id: fingerprint_state
-        state: !lambda 'return "matched:" + std::to_string(finger_id) + ":" + std::to_string(confidence);'
-    - script.execute: set_color
-    - delay: 1s
-    - text_sensor.template.publish:
-        id: fingerprint_state
-        state: "ready"
+    # Access entries (optional): a finger without an entry opens (unknown: allow).
+    - if:
+        condition:
+          eqiva_access.allowed:
+            key: !lambda 'return "finger:" + std::to_string(finger_id);'
+            unknown: allow
+        then:
+          - eqiva_key_ble.open:
+          - fingerprint_grow.aura_led_control:
+              state: BREATHING
+              speed: 25
+              color: GREEN
+              count: 2
+          - text_sensor.template.publish:
+              id: fingerprint_state
+              state: !lambda 'return "matched:" + std::to_string(finger_id) + ":" + std::to_string(confidence);'
+          - script.execute: set_color
+          - delay: 1s
+          - text_sensor.template.publish:
+              id: fingerprint_state
+              state: "ready"
+        else:
+          # Denied (the reason is in "Access Event"): LED alternates green/red three times.
+          - repeat:
+              count: 3
+              then:
+                - fingerprint_grow.aura_led_control:
+                    state: ALWAYS_ON
+                    speed: 0
+                    color: GREEN
+                    count: 0
+                - delay: 250ms
+                - fingerprint_grow.aura_led_control:
+                    state: ALWAYS_ON
+                    speed: 0
+                    color: RED
+                    count: 0
+                - delay: 250ms
+          - text_sensor.template.publish:
+              id: fingerprint_state
+              state: !lambda 'return "denied:" + std::to_string(finger_id);'
+          - script.execute: set_color
+          - delay: 1s
+          - text_sensor.template.publish:
+              id: fingerprint_state
+              state: "ready"
   on_finger_scan_start:
     - fingerprint_grow.aura_led_control:
         state: BREATHING
@@ -988,6 +1137,8 @@ fingerprint_grow:
         id: fingerprint_state
         state: !lambda 'return "enroll_scan:" + std::to_string(finger_id) + ":" + std::to_string(scan_num);'
   on_enrollment_done:
+    - eqiva_access.remove:   # access entries (optional): a new finger never inherits old rights
+        key: !lambda 'return "finger:" + std::to_string(finger_id);'
     - fingerprint_grow.aura_led_control:
         state: BREATHING
         speed: 100
@@ -1102,7 +1253,7 @@ text_sensor:
         sorting_weight: 31
         sorting_group_id: sorting_group_lock_users
   # --- Fingerprint sensor (optional): what the sensor does, for the web UI and Home Assistant ---
-  # ready | scanning | matched:<id>:<confidence> | unmatched | misplaced | enroll_started:<id>:<scans> |
+  # ready | scanning | matched:<id>:<confidence> | denied:<id> | unmatched | misplaced | enroll_started:<id>:<scans> |
   # enroll_scan:<id>:<n> | enrolled:<id> | enroll_failed:<id> | enroll_cancelled | deleted:<id> | deleted_all
   - platform: template
     id: fingerprint_state
