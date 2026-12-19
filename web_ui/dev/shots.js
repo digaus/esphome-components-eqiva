@@ -3,7 +3,8 @@
    and logs "SHOT <name> ready h=<page height> posts=<requests answered by the mock> mock=<1 if fetch is the
    demo mock>", or "SHOT <name> MISSING <selector>" when an element is not there. A "crop" step logs
    "SHOT <name> crop=<top>,<height>" of the element's card (CSS px): headless Chrome captures the page from
-   the top even after scrolling, so screenshots.sh shoots the whole page and cuts that card out.
+   the top even after scrolling, so screenshots.sh shoots the whole page and cuts that card out. An "until"
+   step waits for an element (e.g. one that appears with the mock's answer) and fails like a missing click target.
    /delay is root-relative and only served by web_ui/dev/serve.py: shot mode is local-only. */
 (() => {
   const name = new URLSearchParams(location.search).get('shot'); if (!name) return;
@@ -19,6 +20,10 @@
     'user-editor': [{ hash: 'benutzer' }, { click: '[data-a=editUser][data-slot="2"]' }],
     'fingerprint': [{ hash: 'benutzer' }, { click: '[data-a=fpOpen][data-id="1"]' }],
     'schedule': [{ hash: 'zeitplan' }],
+    'accesses': [{ hash: 'zeitplan' }, { crop: '[data-card=accesses]' }],
+    // the sheet reads the entry first: the week editor unlocks with the answer of "Read Access"
+    'access-editor': [{ hash: 'zeitplan' }, { click: '[data-a=accOpen][data-key="finger:2"]' },
+      { until: '#asheet .access-edit:not([disabled])' }],
     'settings': [{ hash: 'einstellungen' }],
     'log': [{ hash: 'einstellungen' }, { click: '[data-a=logShow]' }, { crop: '[data-a=logShow]', wait: 2500 }],
     'firmware': [{ hash: 'einstellungen' }, { crop: '[data-card=firmware]' }],
@@ -38,9 +43,10 @@
     for (const s of steps) {
       // hashchange is async and route() renders then (and scrolls to the top): wait after every step.
       if (s.hash) { location.hash = s.hash; await sleep(400); continue; }
-      const sel = s.click || s.crop; const e = await waitFor(sel, 2000);
+      const sel = s.click || s.crop || s.until; const e = await waitFor(sel, 2000);
       if (!e) { console.log(`SHOT ${name} MISSING ${sel}`); return; }
       if (s.click) { e.click(); await sleep(400); continue; }
+      if (s.until) continue;   // an element that only appears after an answer of the mock
       await sleep(s.wait || 600);   // let the card finish rendering (the log pages arrive one by one)
       // Query again: a re-render replaces the elements, and a detached one measures 0.
       const cur = document.querySelector(sel); const box = cur && (cur.closest('section') || cur);
