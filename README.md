@@ -133,7 +133,7 @@ web_server:
 
 > [!NOTE]
 > **Flash:** the UI takes about 61 KB (gzip). [`example_web_ui.yaml`](example_web_ui.yaml) with every part
-> (fingerprint sensor, access entries and both firmware update paths included) uses about 1.75 MB, 95.4 % of the
+> (fingerprint sensor, access entries and both firmware update paths included) uses about 1.75 MB, 95.5 % of the
 > 1.8 MB app partition of a 4 MB ESP32 - fine for the example, but little room for more components. Boards with 8 MB
 > flash, or leaving out optional parts, give more room.
 
