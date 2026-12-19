@@ -3115,7 +3115,7 @@ function bindEvents() {
         S.resetConfirm = false; renderDialog();
         press(N.bReset).then(() => {
           toast(tr.resetDone);
-          if (F.pairing()) { S.wizardDismissed = false; S.wizard = { step: 'pair', pairingSince: 0 }; renderWizard(); }
+          if (F.pairing()) { S.wizardDismissed = false; S.wizard = { step: 'pair', pairingSince: 0 }; wizardChanged(); }
         }).catch((e) => toast(tr.error(e.message)));
         return;
       case 'wizardClose': case 'wizardDone': S.wizard = null; S.wizardDismissed = true; renderWizard(); schedule(); return;
