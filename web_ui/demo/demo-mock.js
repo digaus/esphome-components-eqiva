@@ -321,12 +321,12 @@ function accParse(text) {
   for (const raw of all.split(';')) {
     const g = raw.trim(); const i = g.search(/\d/);
     if (i <= 0) return null;
-    const sel = [];
+    const sel = new Set();   // per group, like the component's bool set: a day named twice here is fine
     for (const item of g.slice(0, i).split(',')) {
       const dash = item.indexOf('-'); const day = (x) => DAY_CODES.findIndex((c) => c.toLowerCase() === x.trim().toLowerCase());
       const a = day(dash < 0 ? item : item.slice(0, dash)); const b = dash < 0 ? a : day(item.slice(dash + 1));
       if (a < 0 || b < 0 || b < a) return null;
-      for (let d = a; d <= b; d++) sel.push(d);
+      for (let d = a; d <= b; d++) sel.add(d);
     }
     const periods = [];
     for (const p of g.slice(i).split(',')) {
@@ -363,9 +363,12 @@ const accRequest = (key) => {   // "Read Access" and every successful save: <key
   const e = ACCESS[accSlot(key)];
   publish('text_sensor/Access Program', `${key}=${e ? `${e[1]}: ${e[2]}` : 'U: none'}`);
 };
-// "Save Access": refused saves publish "error:<key>" (an invalid key with every other byte as "?", cut to 31).
+// "Save Access": refused saves publish "error:<key>" (eqiva_access sanitizeKey: the key's UTF-8 bytes cut to 31,
+// every byte that is not a key character as "?", so "ä" becomes "??").
+const accSanitize = (key) => [...new TextEncoder().encode(key)].slice(0, 31)
+  .map((b) => /[A-Za-z0-9_.:@-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : '?').join('');
 function accSet(key, rights, program) {
-  const error = () => publish('text_sensor/Access Event', 'error:' + key.replace(/[^A-Za-z0-9_.:@-]/g, '?').slice(0, 31));
+  const error = () => publish('text_sensor/Access Event', 'error:' + accSanitize(key));
   const letter = { permanent: 'P', timed: 'T', blocked: 'B' }[rights.toLowerCase()];
   const week = letter === 'T' ? accParse(program) : [];
   if (!ACC_KEY_RE.test(key) || !letter || !week) { error(); return; }
