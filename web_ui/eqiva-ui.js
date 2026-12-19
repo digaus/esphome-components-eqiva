@@ -2085,7 +2085,7 @@ function saveAccess() {
   watchSave('accSave', { ms: 10000, key, okText: tr.accSaved,
     ok: () => { const p = ACC.progs[key]; return !!p && p !== before && p.rights === rights && (!timed || (!!p.week && programText(p.week) === text)); },
     fail: () => tr.accNotSaved,
-    done: (ok) => { if (ok && ACC.sheet && ACC.sheet.key === key) ACC.sheet = null; renderAccessSheet(); } });
+    done: (ok) => { if (ok && ACC.sheet && ACC.sheet.key === key) ACC.sheet = null; accSheetChanged(); } });
   renderAccessSheet();
   exclusive(async () => {
     await post(N.accKey, 'set', { value: key });
@@ -2104,7 +2104,7 @@ function removeAccess() {
   watchSave('accRemove', { ms: 10000, key, okText: tr.accRemoved(accLabel(key).name),
     ok: () => !accessEntries().has(key),
     fail: () => tr.accNotSaved,
-    done: (ok) => { if (ok && ACC.sheet && ACC.sheet.key === key) ACC.sheet = null; renderAccessSheet(); } });
+    done: (ok) => { if (ok && ACC.sheet && ACC.sheet.key === key) ACC.sheet = null; accSheetChanged(); } });
   renderAccessSheet();
   exclusive(async () => { await post(N.accKey, 'set', { value: key }); await sleep(300); await press(N.bAccRemove); })
     .catch((e) => failSave('accRemove', e));
@@ -2660,7 +2660,7 @@ const needsPairing = () => F.pairing() && known(N.userKey) && known(N.userId) &&
 function maybeStartWizard() {
   if (S.wizard || S.wizardDismissed || !meta.online) return;
   if (meta.listingUntil && Date.now() < meta.listingUntil) return;
-  if (needsPairing()) { S.wizard = { step: 'pair', pairingSince: 0 }; renderWizard(); }
+  if (needsPairing()) { S.wizard = { step: 'pair', pairingSince: 0 }; wizardChanged(); }
 }
 function onWizardState() {
   const w = S.wizard;
@@ -2792,7 +2792,9 @@ function pressEnd() {
   pressing = false; clearTimeout(pressTimer);
   setTimeout(() => {   // after the click's own handlers
     if (pressing) return;   // a new press already: it releases them
-    const fns = [...held]; held.clear(); fns.forEach((fn) => fn());
+    const fns = [...held]; held.clear();
+    // each on its own: one render that throws must not drop the others
+    fns.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
   }, 0);
 }
 function tick() {
@@ -2984,7 +2986,7 @@ function bindEvents() {
         ].filter(Boolean);
         watchSave(key, { ms: 30000, ok: () => parts.every(([, ok]) => ok()),
           fail: () => tr.notConfirmed(parts.filter(([, ok]) => !ok()).map(([w]) => w()).join(', ')),
-          done: (ok) => { if (ok && S.sheet && S.sheet.slot === slot) S.sheet = null; renderSheet(); } });
+          done: (ok) => { if (ok && S.sheet && S.sheet.slot === slot) S.sheet = null; sheetChanged(); } });
         renderSheet();
         const restore = () => {   // a POST failed: the save may or may not have reached the ESP
           if (newProgram !== null && PROGRAMS[slot] && PROGRAMS[slot].unconfirmed) {
@@ -3269,7 +3271,7 @@ function bindEvents() {
     if (waiting) { waiting = false; later(schedule); }
     if (S.sheet && S.sheet.needsRender) { S.sheet.needsRender = false; later(sheetChanged); }
     if (ACC.sheet && ACC.sheet.needsRender) { ACC.sheet.needsRender = false; later(accSheetChanged); }
-    if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; later(renderWizard); }
+    if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; later(wizardChanged); }
   });
   appEl.addEventListener('pointerdown', pressStart, true);
   window.addEventListener('pointerup', pressUp, true);
