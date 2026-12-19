@@ -682,8 +682,8 @@ const TXT = {
     accRemove: 'Remove access',
     accRemoveWarn: (finger) => (finger ? 'The entry is deleted – afterwards the finger opens the door at any time.' : 'The entry is deleted – the ESP no longer knows this opener.'),
     accRemoved: (n) => `${n} removed.`,
-    accFingerLabel: 'Access',
-    accFingerBtn: 'Access times …',
+    fpNameCount: (n) => `${n} / 24 characters`,
+    fpSaved: 'Name and access saved.',
     firmware: 'Firmware',
     fwFile: 'Upload a file',
     fwChoose: 'Choose file',
@@ -1068,8 +1068,8 @@ const TXT = {
     accRemove: 'Zugang entfernen',
     accRemoveWarn: (finger) => (finger ? 'Der Eintrag wird gelöscht – der Finger öffnet die Tür danach wieder jederzeit.' : 'Der Eintrag wird gelöscht – der ESP kennt diesen Öffner danach nicht mehr.'),
     accRemoved: (n) => `${n} entfernt.`,
-    accFingerLabel: 'Zugang',
-    accFingerBtn: 'Zugangszeiten …',
+    fpNameCount: (n) => `${n} / 24 Zeichen`,
+    fpSaved: 'Name und Zugang gespeichert.',
     firmware: 'Firmware',
     fwFile: 'Datei hochladen',
     fwChoose: 'Datei wählen',
@@ -1880,30 +1880,115 @@ function renderFingerCard() {
       : `<button class="btn danger" data-a="fpDeleteAll" ${off}>${ico('trash', 18)} ${tr.fpDeleteAll}</button>`) : ''}
   </section>`;
 }
-// A new name list re-renders an open finger sheet: not while its name is edited, not while a press is down.
+/* Sheet of one finger (#fsheet), laid out like the lock-user sheet without the admin part: name (the "Finger Names"
+   list), the rights of its access entry "finger:<id>" (when the YAML has eqiva_access; no entry = Permanent) with the
+   access times for Timed, one "Save", delete finger at the bottom. Only one sheet is open at a time.
+   FP.sheet = { id, confirmDelete, name, needsRender, acc } - name: the edited name (null: untouched, the field shows
+   the current one); acc: an access state like ACC.sheet (newAccState), null without the access entities. Its read,
+   the ESP's answer and the week editor are those of the access sheet (accState, activeEditor). */
+function openFinger(id) {
+  if (S.sheet) { S.sheet = null; renderSheet(); }
+  if (ACC.sheet) closeAccess();
+  const acc = F.accesses() ? newAccState(`finger:${id}`) : null;
+  FP.sheet = { id, confirmDelete: false, name: null, needsRender: false, acc };
+  renderFingerSheet();
+  if (acc && acc.rights === 'TIMED') readAccess();   // the week editor needs the stored week; for the rights the list is enough
+}
+function closeFinger() { FP.sheet = null; clearTimeout(T.accRead); renderFingerSheet(); }
+const fpNameDraft = (f) => (f.name !== null ? f.name : fpNameOf(f.id) || '');
+// The name field's counter: its characters, or that the list of all names would get too long.
+function fpNameState(id, raw) {
+  const n = cleanFingerName(raw); const m = fingerNames();
+  if (n) m.set(id, n); else m.delete(id);
+  return bytes(namesText(m)) > 255 ? { ok: false, text: tr.fpNamesFull } : { ok: true, text: tr.fpNameCount(n.length) };
+}
+// The access part of a finger's save: null while the entry stays as it is - untouched, or back to what is stored
+// (a finger without an entry opens = Permanent, so Permanent creates none).
+function fpAccChange(sh) {
+  if (!sh || !(sh.rightsTouched || sh.ed.daysDirty)) return null;
+  const timed = sh.rights === 'TIMED'; const text = timed ? programText(sh.ed.days) : 'none';
+  if (sh.exists ? sh.rights === sh.orig && (!timed || text === sh.origText) : sh.rights === 'PERMANENT') return null;
+  return { rights: sh.rights, timed, text };
+}
+// "Save" is blocked: the name list would get too long, the entry is being read, or changed times the ESP would refuse.
+function fpSaveBlocked(f) {
+  const a = f.acc;
+  if (known(N.fpNames) && !fpNameState(f.id, fpNameDraft(f)).ok) return true;
+  return !!a && (a.reading || (a.rights === 'TIMED' && (a.rightsTouched || a.ed.daysDirty) && programBlocked(a.ed)));
+}
+// Re-render the sheet (new name list, read answer, save result): not while one of its inputs is edited (on blur
+// instead), not while a press is down.
 function fingerSheetChanged() {
   if (hold(fingerSheetChanged)) return;
-  if (FP.sheet && !(document.activeElement && document.activeElement.id === 'fs-name')) renderFingerSheet();
+  const a = document.activeElement;
+  if (FP.sheet && a && a.tagName === 'INPUT' && a.closest('#fsheet')) { FP.sheet.needsRender = true; return; }
+  renderFingerSheet();
 }
-// Sheet of one finger: rename (only the name list) or delete it from the sensor.
-function renderFingerSheet() {
-  const box = document.getElementById('fsheet'); const f = FP.sheet;
-  if (!f) { box.innerHTML = ''; return; }
-  const name = fpNameOf(f.id);
-  const r = F.accesses() ? accessEntries().get(`finger:${f.id}`) || 'PERMANENT' : null;   // no entry: opens = Permanent
-  const html = `<div class="sheet-head"><div><h3 id="fs-t">${esc(name || tr.fpIdName(f.id))}</h3><span class="hint">${tr.fpId(f.id)}</span></div>
+function fingerSheetHtml(f) {
+  const name = fpNameOf(f.id); const a = f.acc; const names = known(N.fpNames);
+  const saving = !!SAVES.fpSave;
+  const ns = fpNameState(f.id, fpNameDraft(f));
+  return `<div class="sheet-head"><div><h3 id="fs-t">${esc(name || tr.fpIdName(f.id))}</h3><span class="hint">${tr.fpId(f.id)}</span></div>
       <button class="icon-btn" data-a="fpClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
-    ${r ? `<div class="field"><span class="label">${tr.accFingerLabel}</span>
-      <div class="row" style="flex-wrap:nowrap;align-items:center"><span class="pill ${r}">${tr.rights[r].label}</span>
-        <button class="btn sm" data-a="fpAccess">${ico('clock', 16)} ${tr.accFingerBtn}</button></div></div>` : ''}
-    ${known(N.fpNames) ? `<div class="field"><label for="fs-name">${tr.name}</label><input id="fs-name" class="input" value="${esc(name || '')}" maxlength="24" autocomplete="off"></div>
-    <button class="btn primary" data-a="fpSaveName">${tr.save}</button>` : ''}
-    ${f.confirmDelete ? `<div class="note danger">${ico('warn', 20)}<p>${tr.fpDeleteWarn}</p></div>
+    <fieldset class="sheet-form" ${saving ? 'disabled' : ''}>
+    ${names ? `<div class="field"><label for="fs-name">${tr.name}</label><input id="fs-name" class="input" value="${esc(fpNameDraft(f))}" maxlength="24" placeholder="${esc(tr.fpIdName(f.id))}" autocomplete="off">
+      <span class="counter ${ns.ok ? '' : 'bad'}" id="fs-count">${esc(ns.text)}</span></div>` : ''}
+    ${a ? accFields(a) : ''}
+    ${a && a.ed.confirmEmpty ? `<div class="note danger">${ico('warn', 20)}<p>${tr.noAccessConfirm(esc(name || tr.fpIdName(f.id)))}</p></div>` : ''}
+    </fieldset>
+    ${names || a ? saveButton('fpSave', 'btn primary', `data-a="fpSave" id="fs-save" ${fpSaveBlocked(f) ? 'disabled' : ''}`, a && a.ed.confirmEmpty ? tr.saveAnyway : tr.save) : ''}
+    ${saving ? '' : f.confirmDelete ? `<div class="note danger">${ico('warn', 20)}<p>${tr.fpDeleteWarn}</p></div>
       <div class="row"><button class="btn grow" data-a="fpDeleteCancel">${tr.cancel}</button><button class="btn danger solid grow" data-a="fpDelete">${tr.fpDeleteForever}</button></div>`
       : `<button class="btn danger" data-a="fpDelete">${ico('trash', 18)} ${tr.fpDeleteFinger}</button>`}`;
+}
+// Like renderSheet: an open sheet keeps its overlay and scroll position, only the content is replaced.
+function renderFingerSheet() {
+  const box = document.getElementById('fsheet'); const f = FP.sheet;
+  if (!f) { box.innerHTML = ''; delete box.dataset.id; return; }
   const el = box.querySelector('.sheet');
-  if (el) { el.innerHTML = html; return; }
-  box.innerHTML = `<div class="overlay" data-a="fpCloseBg"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fs-t">${html}</div></div>`;
+  if (el && box.dataset.id === String(f.id)) {
+    const top = el.scrollTop;
+    el.innerHTML = fingerSheetHtml(f);
+    el.scrollTop = top;
+    return;
+  }
+  box.dataset.id = String(f.id);
+  box.innerHTML = `<div class="overlay" data-a="fpCloseBg"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fs-t">${fingerSheetHtml(f)}</div></div>`;
+}
+// One "Save" for the name ("Finger Names") and the access entry, each only when changed; done when the ESP reports
+// both (the name in "Finger Names", the entry in "Access Program").
+function saveFinger() {
+  const f = FP.sheet;
+  if (!f || SAVES.fpSave || fpSaveBlocked(f)) return;
+  const id = f.id; const a = f.acc; const key = `finger:${id}`;
+  const newName = known(N.fpNames) ? cleanFingerName(fpNameDraft(f)) : null;
+  const nameChange = newName !== null && newName !== (fpNameOf(id) || '');
+  const acc = fpAccChange(a);
+  if (acc && acc.timed && acc.text === 'none' && !a.ed.confirmEmpty) { a.ed.confirmEmpty = true; renderFingerSheet(); return; }
+  if (!nameChange && !acc) { closeFinger(); toast(tr.nothingChanged); return; }
+  if (a) a.ed.confirmEmpty = false;
+  const before = ACC.progs[key];   // every answer is a new object: an older one never confirms this save
+  const accPart = acc && [acc.rights !== a.orig && tr.partRights, acc.timed && acc.text !== a.origText && tr.partAccess].filter(Boolean).join(', ');
+  const parts = [
+    nameChange && [() => tr.partName, () => (fpNameOf(id) || '') === newName],
+    acc && [() => accPart || tr.partRights, () => { const p = ACC.progs[key]; return !!p && p !== before && p.rights === acc.rights && (!acc.timed || (!!p.week && programText(p.week) === acc.text)); }],
+  ].filter(Boolean);
+  watchSave('fpSave', { ms: 10000, key: acc ? key : null, okText: nameChange && acc ? tr.fpSaved : acc ? tr.accSaved : tr.fpNameSaved,
+    ok: () => parts.every(([, ok]) => ok()),
+    fail: () => tr.notConfirmed(parts.filter(([, ok]) => !ok()).map(([w]) => w()).join(', ')),
+    done: (ok) => { if (ok && FP.sheet && FP.sheet.id === id) { FP.sheet = null; clearTimeout(T.accRead); } fingerSheetChanged(); } });
+  renderFingerSheet();
+  let m = null;
+  if (nameChange) { m = fingerNames(); if (newName) m.set(id, newName); else m.delete(id); }
+  exclusive(async () => {
+    if (m) await saveFingerNames(m);
+    if (acc) {
+      await post(N.accKey, 'set', { value: key });
+      await post(N.accRights, 'set', { option: RIGHTS[acc.rights].opt });
+      await post(N.accProgText, 'set', { value: acc.text });
+      await sleep(300); await press(N.bAccSave);
+    }
+  }).catch((e) => failSave('fpSave', e));
 }
 
 /* ---------- Access entries (component eqiva_access, optional) ----------
@@ -1955,7 +2040,9 @@ function onAccessEvent(listing) {
   const e = parseAccessEvent(st(N.accEvent));
   ACC.event = e ? Object.assign(e, { at: listing ? 0 : Date.now() }) : null;   // the listing repeats the last one
   // The ESP refused the save of the open sheet (invalid program, list full): no need to wait for the timeout.
-  if (!listing && e && e.verdict === 'error' && SAVES.accSave && SAVES.accSave.key === e.key) finishSave('accSave', false, tr.accError(accLabel(e.key).name));
+  if (!listing && e && e.verdict === 'error') {
+    for (const k of ['accSave', 'fpSave']) if (SAVES[k] && SAVES[k].key === e.key) finishSave(k, false, tr.accError(accLabel(e.key).name));
+  }
 }
 const accFingerId = (key) => { const m = /^finger:(\d+)$/.exec(key); return m ? +m[1] : null; };
 function accLabel(key) {   // { name, meta }: finger name / "Finger 3", the Home Assistant user, else the key
@@ -1974,37 +2061,47 @@ function accKeyHint(v) {
 /* Sheet of one key (#asheet): rights, week editor (Timed), save, remove. Only one sheet is open at a time.
    ACC.sheet = { key, exists, orig, origText, rights, rightsTouched, reading, unreadable, confirmRemove, ed }
    exists/orig: the entry as last known (Access Entries at the open, then the read); ed: weekEditor state.
-   Every open reads the key ("Read Access"): the week editor stays locked until the ESP answers. */
+   Every open reads the key ("Read Access"): the week editor stays locked until the ESP answers.
+   A finger's key ("finger:<id>") opens the finger sheet instead, which holds the same access state (openFinger). */
 const ACC_RIGHTS = ['PERMANENT', 'TIMED', 'BLOCKED'];
-function openAccess(key) {
-  if (!ACC_KEY_RE.test(key)) return;
-  if (S.sheet) { S.sheet = null; renderSheet(); }
-  if (FP.sheet) { FP.sheet = null; renderFingerSheet(); }
+function newAccState(key) {
   const rights = accessEntries().get(key) || null;   // null: no entry, starts as Permanent
   const p = ACC.progs[key];
   const week = p && p.week && p.rights === rights ? copyWeek(p.week) : emptyWeek();   // shown until the read answers
-  ACC.sheet = { key, exists: !!rights, orig: rights, origText: null, rights: rights || 'PERMANENT', rightsTouched: false,
+  return { key, exists: !!rights, orig: rights, origText: null, rights: rights || 'PERMANENT', rightsTouched: false,
     reading: false, unreadable: false, confirmRemove: false,
     ed: { days: week, daysDirty: false, known: false, sel: [0, 1, 2, 3, 4], tmpl: defaultTmpl(week), tmplTouched: false, err: '', confirmEmpty: false } };
+}
+function openAccess(key) {
+  if (!ACC_KEY_RE.test(key)) return;
+  const fid = accFingerId(key);
+  if (fid !== null && key === `finger:${fid}` && F.finger()) { openFinger(fid); return; }
+  if (S.sheet) { S.sheet = null; renderSheet(); }
+  if (FP.sheet) closeFinger();
+  ACC.sheet = newAccState(key);
   renderAccessSheet();
   readAccess();
 }
 function closeAccess() { ACC.sheet = null; clearTimeout(T.accRead); renderAccessSheet(); }
+// The open access state: the access sheet's or the finger sheet's (one sheet at a time), and its sheet's renders.
+const accState = () => ACC.sheet || (FP.sheet && FP.sheet.acc) || null;
+const accRender = () => (ACC.sheet ? renderAccessSheet() : renderFingerSheet());
+const accChanged = () => (ACC.sheet ? accSheetChanged() : fingerSheetChanged());   // device-driven: gate + focused input
 // "Read Access" for the open sheet's key; the answer is the next live "Access Program" of that key.
 function readAccess() {
-  const sh = ACC.sheet;
+  const sh = accState();
   if (!sh || sh.reading) return;
   sh.reading = true; clearTimeout(T.accRead);
   const key = sh.key;
-  const giveUp = () => { if (ACC.sheet === sh && sh.reading) { sh.reading = false; accSheetChanged(); } };
+  const giveUp = () => { if (accState() === sh && sh.reading) { sh.reading = false; accChanged(); } };
   exclusive(async () => { await post(N.accKey, 'set', { value: key }); await sleep(300); await press(N.bAccRead); })
-    .then(() => { if (ACC.sheet === sh && sh.reading) T.accRead = setTimeout(giveUp, 4000); })
+    .then(() => { if (accState() === sh && sh.reading) T.accRead = setTimeout(giveUp, 4000); })
     .catch((e) => { giveUp(); toast(tr.error(e.message)); });
-  accSheetChanged();
+  accChanged();
 }
 // Answer to the sheet's read (letter P|T|B|U): rights and week of the entry; editing may start.
 function accSheetAnswer(key, letter) {
-  const sh = ACC.sheet;
+  const sh = accState();
   if (!sh || sh.key !== key || !sh.reading) return;
   sh.reading = false; clearTimeout(T.accRead);
   const r = ACC_LETTER[letter] || null;
@@ -2019,7 +2116,7 @@ function accSheetAnswer(key, letter) {
     sh.origText = letter === 'T' ? programText(w) : null;
     if (!ed.daysDirty) { ed.days = copyWeek(w); if (!ed.tmplTouched) ed.tmpl = defaultTmpl(ed.days); }
   }
-  accSheetChanged();
+  accChanged();
 }
 // Re-render the sheet, but not while one of its inputs is being edited (on blur instead).
 function accSheetChanged() {
@@ -2028,25 +2125,30 @@ function accSheetChanged() {
   if (ACC.sheet && a && a.tagName === 'INPUT' && a.closest('#asheet')) { ACC.sheet.needsRender = true; return; }
   renderAccessSheet();
 }
-function accSheetHtml(sh) {
-  const l = accLabel(sh.key); const ed = sh.ed; const timed = sh.rights === 'TIMED';
-  const busy = !!(SAVES.accSave || SAVES.accRemove);
+// Rights (segmented control) and, for Timed, the access times of an access state: access sheet and finger sheet.
+function accFields(sh) {
+  const ed = sh.ed;
   const status = sh.reading ? tr.accStReading : sh.unreadable ? tr.accStBad : !ed.known ? tr.stNotRead : tr.accStRead;
-  const finger = accFingerId(sh.key) !== null;
-  return `<div class="sheet-head"><div><h3 id="as-t">${esc(l.name)}</h3><span class="hint">${l.meta ? `${esc(l.meta)} · ` : ''}<span class="mono">${esc(sh.key)}</span></span></div>
-        <button class="icon-btn" data-a="accClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
-      ${!sh.exists && !sh.reading ? `<p class="hint">${tr.accNewEntry}</p>` : ''}
-      <fieldset class="sheet-form" ${busy ? 'disabled' : ''}>
-      <div class="field"><span class="label">${tr.rightsLabel}</span>
+  return `<div class="field"><span class="label">${tr.rightsLabel}</span>
         <div class="seg" role="group" aria-label="${tr.rightsLabel}">${ACC_RIGHTS.map((k) => `<button data-a="accRights" data-v="${k}" aria-pressed="${sh.rights === k}">${tr.rights[k].label}</button>`).join('')}</div>
         <p class="hint">${tr.accRightsDesc[sh.rights]}</p></div>
-      ${timed ? `<div class="access">
+      ${sh.rights === 'TIMED' ? `<div class="access">
         <div class="card-head"><span class="label">${tr.accessTimes}</span>
           <button class="btn sm" data-a="accRead" ${sh.reading ? 'disabled' : ''}>${ico('refresh', 16)} ${tr.read}</button></div>
         <p class="hint access-state">${status}</p>
         ${weekGrid(ed.days)}
         ${weekEditor(ed, { hint: tr.accApplyHint })}
-      </div>` : ''}
+      </div>` : ''}`;
+}
+function accSheetHtml(sh) {
+  const l = accLabel(sh.key); const ed = sh.ed; const timed = sh.rights === 'TIMED';
+  const busy = !!(SAVES.accSave || SAVES.accRemove);
+  const finger = accFingerId(sh.key) !== null;
+  return `<div class="sheet-head"><div><h3 id="as-t">${esc(l.name)}</h3><span class="hint">${l.meta ? `${esc(l.meta)} · ` : ''}<span class="mono">${esc(sh.key)}</span></span></div>
+        <button class="icon-btn" data-a="accClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
+      ${!sh.exists && !sh.reading ? `<p class="hint">${tr.accNewEntry}</p>` : ''}
+      <fieldset class="sheet-form" ${busy ? 'disabled' : ''}>
+      ${accFields(sh)}
       ${ed.confirmEmpty ? `<div class="note danger">${ico('warn', 20)}<p>${tr.noAccessConfirm(esc(l.name))}</p></div>` : ''}
       </fieldset>
       ${saveButton('accSave', 'btn primary', `data-a="accSave" id="as-save" ${sh.reading || SAVES.accRemove || (timed && programBlocked(ed)) ? 'disabled' : ''}`, ed.confirmEmpty ? tr.saveAnyway : tr.save)}
@@ -2458,6 +2560,7 @@ function openUser(slot) {
   const u = users().find((x) => x.slot === slot);
   if (!u) return;
   if (ACC.sheet) closeAccess();   // one sheet at a time
+  if (FP.sheet) closeFinger();
   const p = PROGRAMS[slot];
   // The editor writes a whole week, so it starts only from the lock's current week: a read that
   // arrives while the sheet is open, or the week this page just saved (its read-back is pending).
@@ -2518,6 +2621,7 @@ function weekEditor(ed, opts = {}) {
 function activeEditor() {
   if (S.sheet) return { ed: S.sheet, render: renderSheet };
   if (ACC.sheet && ACC.sheet.rights === 'TIMED') return { ed: ACC.sheet.ed, render: renderAccessSheet };
+  if (FP.sheet && FP.sheet.acc && FP.sheet.acc.rights === 'TIMED') return { ed: FP.sheet.acc.ed, render: renderFingerSheet };
   return null;
 }
 // A click inside the week editor (data-a day, quick, addPeriod, delPeriod, apply): changes only `ed`.
@@ -3122,20 +3226,14 @@ function bindEvents() {
       case 'wizardNext': if (S.wizard) { S.wizard.step = v; renderWizard(); } return;
       case 'pairConfirm': { const card = S.pairConfirm && S.pairConfirm.card; S.pairConfirm = null; renderDialog(); if (card) startPairing(card); return; }
       // --- Fingerprint sensor ---
-      case 'fpOpen': if (ACC.sheet) closeAccess(); FP.sheet = { id: +el.dataset.id, confirmDelete: false }; renderFingerSheet(); return;
-      case 'fpAccess': { const id = FP.sheet.id; FP.sheet = null; renderFingerSheet(); openAccess(`finger:${id}`); return; }
-      case 'fpClose': case 'fpCloseBg': FP.sheet = null; renderFingerSheet(); return;
-      case 'fpSaveName': {
-        const id = FP.sheet.id; const name = cleanFingerName((document.getElementById('fs-name') || { value: '' }).value);
-        const m = fingerNames(); if (name) m.set(id, name); else m.delete(id);
-        FP.sheet = null; renderFingerSheet();
-        run(tr.fpNameSaved, () => saveFingerNames(m));
-        return;
-      }
+      case 'fpOpen': openFinger(+el.dataset.id); return;
+      case 'fpClose': case 'fpCloseBg': closeFinger(); return;
+      case 'fpSave': saveFinger(); return;
       case 'fpDelete': {
+        if (!FP.sheet || SAVES.fpSave) return;
         if (!FP.sheet.confirmDelete) { FP.sheet.confirmDelete = true; renderFingerSheet(); return; }
         const id = FP.sheet.id; const label = fpNameOf(id) || tr.fpIdName(id);
-        FP.sheet = null; renderFingerSheet();
+        closeFinger();
         run(tr.fpDeleted(label), async () => {
           await post(N.fpId, 'set', { value: id }); await sleep(300); await press(N.bFpDelete);
           const m = fingerNames(); if (m.delete(id) && known(N.fpNames)) await saveFingerNames(m);
@@ -3169,11 +3267,11 @@ function bindEvents() {
       case 'accOpen': openAccess(el.dataset.key); return;
       case 'accAdd': accAddKey(); return;
       case 'accClose': case 'accCloseBg': closeAccess(); return;
-      case 'accRights': {
-        const s2 = ACC.sheet;
+      case 'accRights': {   // access sheet or finger sheet
+        const s2 = accState(); if (!s2) return;
         s2.rights = v; s2.rightsTouched = true; s2.ed.confirmEmpty = false;
         if (v === 'TIMED' && !s2.ed.known && !s2.unreadable) readAccess();   // the editor needs the stored week
-        renderAccessSheet(); return;
+        accRender(); return;
       }
       case 'accRead': readAccess(); return;
       case 'accSave': saveAccess(); return;
@@ -3206,6 +3304,11 @@ function bindEvents() {
       c.textContent = ns.ok ? tr.bytes(ns.b) : ns.msg; c.classList.toggle('bad', !ns.ok);
       const sh = S.sheet;
       document.getElementById('sh-save').disabled = !ns.ok || (sh.rights === 'TIMED' && sh.daysDirty && programBlocked(sh));
+    } else if (t.id === 'fs-name' && FP.sheet) {   // like sh-name: the draft survives re-renders
+      FP.sheet.name = t.value;
+      const ns = fpNameState(FP.sheet.id, t.value); const c = document.getElementById('fs-count');
+      if (c) { c.textContent = ns.text; c.classList.toggle('bad', !ns.ok); }
+      const b = document.getElementById('fs-save'); if (b && !SAVES.fpSave) b.disabled = fpSaveBlocked(FP.sheet);
     } else if (t.id === 'f-card' || t.id === 'f-mac') {   // the hint compares the card's MAC with the field
       const cardEl = document.getElementById('f-card'); const macEl = document.getElementById('f-mac');
       const s = document.getElementById('card-state');
@@ -3271,6 +3374,7 @@ function bindEvents() {
     if (waiting) { waiting = false; later(schedule); }
     if (S.sheet && S.sheet.needsRender) { S.sheet.needsRender = false; later(sheetChanged); }
     if (ACC.sheet && ACC.sheet.needsRender) { ACC.sheet.needsRender = false; later(accSheetChanged); }
+    if (FP.sheet && FP.sheet.needsRender) { FP.sheet.needsRender = false; later(fingerSheetChanged); }
     if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; later(wizardChanged); }
   });
   appEl.addEventListener('pointerdown', pressStart, true);
@@ -3285,7 +3389,7 @@ function bindEvents() {
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
     if (FW.confirm) { FW.confirm = null; renderDialog(); return; }
-    if (FP.sheet) { FP.sheet = null; renderFingerSheet(); return; }
+    if (FP.sheet) { closeFinger(); return; }
     if (S.resetConfirm) { S.resetConfirm = false; renderDialog(); return; }
     if (S.pairConfirm) { S.pairConfirm = null; renderDialog(); return; }
     if (ACC.sheet) { closeAccess(); return; }

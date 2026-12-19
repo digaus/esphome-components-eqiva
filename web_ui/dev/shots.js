@@ -22,7 +22,7 @@
     'schedule': [{ hash: 'zeitplan' }],
     'accesses': [{ hash: 'zeitplan' }, { crop: '[data-card=accesses]' }],
     // the sheet reads the entry first: the week editor unlocks with the answer of "Read Access"
-    'access-editor': [{ hash: 'zeitplan' }, { click: '[data-a=accOpen][data-key="finger:2"]' },
+    'access-editor': [{ hash: 'zeitplan' }, { click: '[data-a=accOpen][data-key="ha:anna"]' },
       { until: '#asheet .access-edit:not([disabled])' }],
     'settings': [{ hash: 'einstellungen' }],
     'log': [{ hash: 'einstellungen' }, { click: '[data-a=logShow]' }, { crop: '[data-a=logShow]', wait: 2500 }],
