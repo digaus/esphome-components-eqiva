@@ -8,7 +8,7 @@
      set=<sets joined by +>  entity sets; absent: finger+fw+demo, empty (set=): none
        finger    fingerprint_grow device (fingerprint.yaml): 3 fingers, 2 of them named, and the access entries
                  of eqiva_access (example_web_ui.yaml pairs them): finger:1 Permanent, finger:2 Timed,
-                 finger:3 Blocked, ha:anna Timed
+                 finger:3 Blocked (fingers only: the web UI edits no other keys; the mock accepts any key)
        fw        ota platforms web_server (upload, ping "ota": true) and http_request ("Firmware URL")
        demo      title "Front Door", no "Write timeout" warning in the log stream (it would show a toast)
        live      like demo, title "Demo" (the public live demo)
@@ -139,8 +139,7 @@ if (SETS.has('minimal')) {   // a plain lock YAML: no administration, door senso
 // Access entries (eqiva_access) in slot order: [key, rights letter, program as the component formats it].
 // A removed entry frees its slot, a new key takes the first free one (max_entries: 20 like the example YAML).
 const ACCESS_SLOTS = 20;
-const ACCESS = [['finger:1', 'P', 'none'], ['finger:2', 'T', 'Mo-Fr 0700-1800'], ['finger:3', 'B', 'none'],
-  ['ha:anna', 'T', 'Sa,Su 0900-2100']];
+const ACCESS = [['finger:1', 'P', 'none'], ['finger:2', 'T', 'Mo-Fr 0700-1800'], ['finger:3', 'B', 'none']];
 const accessList = () => ACCESS.filter(Boolean).map(([k, l]) => `${k}=${l}`).join(';');
 if (SETS.has('finger')) {   // fingerprint_grow device (fingerprint.yaml): 3 fingers, 2 of them named
   STATES = STATES.concat([
@@ -150,7 +149,7 @@ if (SETS.has('finger')) {   // fingerprint_grow device (fingerprint.yaml): 3 fin
     ['sensor/Fingerprint Last Confidence', 140, '140'], ['number/Finger ID', '0', '0'], ['number/Num Scans', '3', '3'],
     ['select/State', 'ALWAYS_OFF', 'ALWAYS_OFF'], ['select/Color', 'BLUE', 'BLUE'],
     // eqiva_access: "Access Program" holds the last read entry, "Access Event" the last decision
-    ['text_sensor/Access Entries', accessList(), null], ['text_sensor/Access Program', 'ha:anna=T: Sa,Su 0900-2100', null],
+    ['text_sensor/Access Entries', accessList(), null], ['text_sensor/Access Program', 'finger:2=T: Mo-Fr 0700-1800', null],
     ['text_sensor/Access Event', 'allowed:finger:1', null], ['text/Access Key', '', null],
     ['select/Access Rights', 'Permanent', 'Permanent'], ['text/Access Program Text', '', null],
   ], ['Enroll', 'Cancel enroll', 'Remove finger', 'Remove all', 'Set Color', 'Save Access', 'Remove Access',

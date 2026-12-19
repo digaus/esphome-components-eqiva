@@ -46,7 +46,7 @@ const N = {
   // Home Assistant users). Key, rights and program go into the three inputs, then a button acts on that key.
   accEntries: 'text_sensor/Access Entries', accProgram: 'text_sensor/Access Program', accEvent: 'text_sensor/Access Event',
   accKey: 'text/Access Key', accRights: 'select/Access Rights', accProgText: 'text/Access Program Text',
-  bAccSave: 'button/Save Access', bAccRemove: 'button/Remove Access', bAccRead: 'button/Read Access',
+  bAccSave: 'button/Save Access', bAccRead: 'button/Read Access',
   // Firmware (optional): download from "Firmware URL" (ota platform http_request). The upload (ota platform
   // web_server, POST /update) has no entity; the web server's first ping says "ota": true.
   fwUrl: 'text/Firmware URL', bFwUpdate: 'button/Firmware Update',
@@ -189,8 +189,6 @@ h2 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color:
 .pill.TIMED { background: var(--warn-soft); color: var(--warn); }
 .pill.BLOCKED { background: var(--danger-soft); color: var(--danger); }
 .chev { color: var(--muted); }
-.acc-row { flex-direction: column; align-items: stretch; gap: 8px; }
-.acc-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .bar { position: relative; height: 30px; border-radius: 9px; background: var(--surface-2); overflow: hidden; }
 .bar i { position: absolute; top: 0; bottom: 0; background: var(--ok); opacity: .85; }
 .bar.off i { background: var(--muted); opacity: .45; }
@@ -656,34 +654,16 @@ const TXT = {
     fpOpensDoor: 'Every enrolled finger opens the door.',
     fpOpensDoorAcc: 'Every enrolled finger opens the door unless its access says otherwise.',
     fpDenied: (n, why) => `${n} recognised, but no access${why ? ` (${why})` : ''}`,
-    accHead: 'Accesses',
-    accHint: 'Openers the ESP checks itself, such as fingerprints and Home Assistant users. Times are the ESP’s local time. A finger without an entry opens the door (permanent).',
-    accNone: 'No access entries yet.',
-    accFingerMeta: (id) => `Fingerprint · ID ${id}`,
-    accHa: 'Home Assistant',
-    accTapTimes: 'Tap to show the times',
-    accNew: 'Add an access',
-    accNewHint: 'Key, e.g. ha:anna or finger:4 – letters, digits and _ . : @ -, up to 31 characters.',
-    accKeyBad: 'Not a valid key: only letters, digits and _ . : @ -, up to 31 characters.',
-    accKeyExists: 'Exists already – “Add” opens it.',
-    accKeyNew: 'New key – starts as permanent.',
-    accAdd: 'Add',
-    accLast: (who, ok, why) => `Last check: ${who} – ${ok ? 'allowed' : `denied (${why})`}`,
     accError: (who) => `Not saved: ${who} – invalid entry or the list is full.`,
     accReasons: { blocked: 'blocked', time: 'outside its times', notime: 'the ESP’s clock is not set yet', unknown: 'no entry' },
     accRightsDesc: { PERMANENT: 'Opens at any time.', TIMED: 'Opens only during the access times below (the ESP’s local time).', BLOCKED: 'Never opens. The entry stays.' },
-    accNewEntry: 'No entry yet – “Save” creates it.',
     accStReading: 'Reading from the ESP …',
     accStRead: 'Read from the ESP.',
     accStBad: 'These times cannot be shown here – read again.',
     accApplyHint: 'Applying without a period means no access on these days. “Until 00:00” means until midnight. It is stored on the ESP only with “Save”.',
     accSaved: 'Access saved.',
-    accNotSaved: 'Not confirmed by the ESP – please check and try again.',
-    accRemove: 'Remove access',
-    accRemoveWarn: (finger) => (finger ? 'The entry is deleted – afterwards the finger opens the door at any time.' : 'The entry is deleted – the ESP no longer knows this opener.'),
-    accRemoved: (n) => `${n} removed.`,
-    accFingerLabel: 'Access',
-    accFingerBtn: 'Access times …',
+    fpNameCount: (n) => `${n} / 24 characters`,
+    fpSaved: 'Name and access saved.',
     firmware: 'Firmware',
     fwFile: 'Upload a file',
     fwChoose: 'Choose file',
@@ -1042,34 +1022,16 @@ const TXT = {
     fpOpensDoor: 'Jeder angelernte Finger öffnet die Tür.',
     fpOpensDoorAcc: 'Jeder angelernte Finger öffnet die Tür, außer sein Zugang sagt etwas anderes.',
     fpDenied: (n, why) => `${n} erkannt, aber kein Zugang${why ? ` (${why})` : ''}`,
-    accHead: 'Zugänge',
-    accHint: 'Öffner, die der ESP selbst prüft, etwa Fingerabdrücke und Home-Assistant-Benutzer. Die Zeiten sind die Ortszeit des ESP. Ein Finger ohne Eintrag öffnet die Tür (dauerhaft).',
-    accNone: 'Noch keine Zugänge.',
-    accFingerMeta: (id) => `Fingerabdruck · ID ${id}`,
-    accHa: 'Home Assistant',
-    accTapTimes: 'Antippen zeigt die Zeiten',
-    accNew: 'Zugang hinzufügen',
-    accNewHint: 'Schlüssel, z. B. ha:anna oder finger:4 – Buchstaben, Ziffern und _ . : @ -, bis zu 31 Zeichen.',
-    accKeyBad: 'Kein gültiger Schlüssel: nur Buchstaben, Ziffern und _ . : @ -, bis zu 31 Zeichen.',
-    accKeyExists: 'Gibt es schon – „Hinzufügen“ öffnet ihn.',
-    accKeyNew: 'Neuer Schlüssel – startet als dauerhaft.',
-    accAdd: 'Hinzufügen',
-    accLast: (who, ok, why) => `Zuletzt geprüft: ${who} – ${ok ? 'erlaubt' : `abgelehnt (${why})`}`,
     accError: (who) => `Nicht gespeichert: ${who} – ungültiger Eintrag oder die Liste ist voll.`,
     accReasons: { blocked: 'gesperrt', time: 'außerhalb seiner Zeiten', notime: 'die Uhr des ESP ist noch nicht gestellt', unknown: 'kein Eintrag' },
     accRightsDesc: { PERMANENT: 'Öffnet jederzeit.', TIMED: 'Öffnet nur zu den Zugangszeiten unten (Ortszeit des ESP).', BLOCKED: 'Öffnet nie. Der Eintrag bleibt.' },
-    accNewEntry: 'Noch kein Eintrag – „Speichern“ legt ihn an.',
     accStReading: 'Wird vom ESP gelesen …',
     accStRead: 'Vom ESP gelesen.',
     accStBad: 'Diese Zeiten lassen sich hier nicht anzeigen – erneut lesen.',
     accApplyHint: 'Übernehmen ohne Zeitraum heißt: an diesen Tagen kein Zugang. „Bis 00:00“ bedeutet bis Mitternacht. Im ESP gespeichert wird es erst mit „Speichern“.',
     accSaved: 'Zugang gespeichert.',
-    accNotSaved: 'Vom ESP nicht bestätigt – bitte prüfen und erneut versuchen.',
-    accRemove: 'Zugang entfernen',
-    accRemoveWarn: (finger) => (finger ? 'Der Eintrag wird gelöscht – der Finger öffnet die Tür danach wieder jederzeit.' : 'Der Eintrag wird gelöscht – der ESP kennt diesen Öffner danach nicht mehr.'),
-    accRemoved: (n) => `${n} entfernt.`,
-    accFingerLabel: 'Zugang',
-    accFingerBtn: 'Zugangszeiten …',
+    fpNameCount: (n) => `${n} / 24 Zeichen`,
+    fpSaved: 'Name und Zugang gespeichert.',
     firmware: 'Firmware',
     fwFile: 'Datei hochladen',
     fwChoose: 'Datei wählen',
@@ -1159,7 +1121,7 @@ const F = {
   pairing: () => known(N.card) && known(N.bPair),
   finger: () => known(N.fpEvent) && known(N.fpId) && known(N.bFpEnroll),
   accesses: () => known(N.accEntries) && known(N.accProgram) && known(N.accKey) && known(N.accRights)
-    && known(N.accProgText) && known(N.bAccSave) && known(N.bAccRead) && known(N.bAccRemove),
+    && known(N.accProgText) && known(N.bAccSave) && known(N.bAccRead),
   fwUpload: () => meta.ota === true,
   fwUrl: () => known(N.fwUrl) && known(N.bFwUpdate),
 };
@@ -1654,7 +1616,7 @@ const TABS = ['schloss', 'benutzer', 'zeitplan', 'einstellungen'];
 const TAB_ICONS = { schloss: 'lock', benutzer: 'users', zeitplan: 'clock', einstellungen: 'sliders' };
 // Tabs without content in this YAML are hidden once the first state listing is complete.
 const tabShown = (id) => !meta.listed || id === 'schloss' || id === 'einstellungen' ||
-  (id === 'benutzer' ? F.users() || F.finger() : F.night() || F.relock() || F.accesses());
+  (id === 'benutzer' ? F.users() || F.finger() : F.night() || F.relock());
 const currentTab = () => (tabShown(S.tab) ? S.tab : 'schloss');
 function renderTop() {
   const s = lockStatus();
@@ -1880,30 +1842,118 @@ function renderFingerCard() {
       : `<button class="btn danger" data-a="fpDeleteAll" ${off}>${ico('trash', 18)} ${tr.fpDeleteAll}</button>`) : ''}
   </section>`;
 }
-// A new name list re-renders an open finger sheet: not while its name is edited, not while a press is down.
+/* Sheet of one finger (#fsheet), laid out like the lock-user sheet without the admin part: name (the "Finger Names"
+   list), the rights of its access entry "finger:<id>" (when the YAML has eqiva_access; no entry = Permanent) with the
+   access times for Timed, one "Save", delete finger at the bottom. Only one sheet is open at a time.
+   FP.sheet = { id, confirmDelete, name, needsRender, acc } - name: the edited name (null: untouched, the field shows
+   the current one); acc: the access state of its key (newAccState), null without the access entities. */
+function openFinger(id) {
+  if (S.sheet) { S.sheet = null; renderSheet(); }
+  const acc = F.accesses() ? newAccState(`finger:${id}`) : null;
+  FP.sheet = { id, confirmDelete: false, name: null, needsRender: false, acc };
+  renderFingerSheet();
+  if (acc && acc.rights === 'TIMED') readAccess();   // the week editor needs the stored week; for the rights the list is enough
+}
+function closeFinger() { FP.sheet = null; clearTimeout(T.accRead); renderFingerSheet(); }
+const fpNameDraft = (f) => (f.name !== null ? f.name : fpNameOf(f.id) || '');
+// The name field's counter: its characters, or that the list of all names would get too long.
+function fpNameState(id, raw) {
+  const n = cleanFingerName(raw); const m = fingerNames();
+  if (n) m.set(id, n); else m.delete(id);
+  return bytes(namesText(m)) > 255 ? { ok: false, text: tr.fpNamesFull } : { ok: true, text: tr.fpNameCount(n.length) };
+}
+// The access part of a finger's save: null while the entry stays as it is - untouched, or back to what is stored
+// (a finger without an entry opens = Permanent, so Permanent creates none).
+function fpAccChange(sh) {
+  if (!sh || !(sh.rightsTouched || sh.ed.daysDirty)) return null;
+  const timed = sh.rights === 'TIMED'; const text = timed ? programText(sh.ed.days) : 'none';
+  if (sh.exists ? sh.rights === sh.orig && (!timed || text === sh.origText) : sh.rights === 'PERMANENT') return null;
+  return { rights: sh.rights, timed, text };
+}
+// Each finger's save has its own key (like user<slot>); one runs at a time, as each writes the whole name list.
+const fpSaveKey = (id) => `fp${id}`;
+const fpSaveRunning = () => Object.keys(SAVES).some((k) => /^fp\d+$/.test(k));
+// "Save" is blocked: a finger save runs, the name list would get too long, the entry is being read, or changed
+// times the ESP would refuse.
+function fpSaveBlocked(f) {
+  const a = f.acc;
+  if (fpSaveRunning()) return true;
+  if (known(N.fpNames) && !fpNameState(f.id, fpNameDraft(f)).ok) return true;
+  return !!a && (a.reading || (a.rights === 'TIMED' && (a.rightsTouched || a.ed.daysDirty) && programBlocked(a.ed)));
+}
+// Re-render the sheet (new name list, read answer, save result): not while one of its inputs is edited (on blur
+// instead), not while a press is down.
 function fingerSheetChanged() {
   if (hold(fingerSheetChanged)) return;
-  if (FP.sheet && !(document.activeElement && document.activeElement.id === 'fs-name')) renderFingerSheet();
+  const a = document.activeElement;
+  if (FP.sheet && a && a.tagName === 'INPUT' && a.closest('#fsheet')) { FP.sheet.needsRender = true; return; }
+  renderFingerSheet();
 }
-// Sheet of one finger: rename (only the name list) or delete it from the sensor.
+function fingerSheetHtml(f) {
+  const name = fpNameOf(f.id); const a = f.acc; const names = known(N.fpNames);
+  const saving = !!SAVES[fpSaveKey(f.id)]; const busy = !saving && fpSaveRunning();   // busy: another finger's save
+  const ns = fpNameState(f.id, fpNameDraft(f));
+  return `<div class="sheet-head"><div><h3 id="fs-t">${esc(name || tr.fpIdName(f.id))}</h3><span class="hint">${tr.fpId(f.id)}</span></div>
+      <button class="icon-btn" data-a="fpClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
+    <fieldset class="sheet-form" ${saving ? 'disabled' : ''}>
+    ${names ? `<div class="field"><label for="fs-name">${tr.name}</label><input id="fs-name" class="input" value="${esc(fpNameDraft(f))}" maxlength="24" placeholder="${esc(tr.fpIdName(f.id))}" autocomplete="off">
+      <span class="counter ${ns.ok ? '' : 'bad'}" id="fs-count">${esc(ns.text)}</span></div>` : ''}
+    ${a ? accFields(a) : ''}
+    ${a && a.ed.confirmEmpty ? `<div class="note danger">${ico('warn', 20)}<p>${tr.noAccessConfirm(esc(name || tr.fpIdName(f.id)))}</p></div>` : ''}
+    </fieldset>
+    ${names || a ? saveButton(fpSaveKey(f.id), 'btn primary', `data-a="fpSave" id="fs-save" ${fpSaveBlocked(f) ? 'disabled' : ''}`, a && a.ed.confirmEmpty ? tr.saveAnyway : tr.save) : ''}
+    ${saving ? '' : f.confirmDelete ? `<div class="note danger">${ico('warn', 20)}<p>${tr.fpDeleteWarn}</p></div>
+      <div class="row"><button class="btn grow" data-a="fpDeleteCancel">${tr.cancel}</button><button class="btn danger solid grow" data-a="fpDelete">${tr.fpDeleteForever}</button></div>`
+      : `<button class="btn danger" data-a="fpDelete" ${busy ? 'disabled' : ''}>${ico('trash', 18)} ${tr.fpDeleteFinger}</button>`}`;
+}
+// Like renderSheet: an open sheet keeps its overlay and scroll position, only the content is replaced.
 function renderFingerSheet() {
   const box = document.getElementById('fsheet'); const f = FP.sheet;
-  if (!f) { box.innerHTML = ''; return; }
-  const name = fpNameOf(f.id);
-  const r = F.accesses() ? accessEntries().get(`finger:${f.id}`) || 'PERMANENT' : null;   // no entry: opens = Permanent
-  const html = `<div class="sheet-head"><div><h3 id="fs-t">${esc(name || tr.fpIdName(f.id))}</h3><span class="hint">${tr.fpId(f.id)}</span></div>
-      <button class="icon-btn" data-a="fpClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
-    ${r ? `<div class="field"><span class="label">${tr.accFingerLabel}</span>
-      <div class="row" style="flex-wrap:nowrap;align-items:center"><span class="pill ${r}">${tr.rights[r].label}</span>
-        <button class="btn sm" data-a="fpAccess">${ico('clock', 16)} ${tr.accFingerBtn}</button></div></div>` : ''}
-    ${known(N.fpNames) ? `<div class="field"><label for="fs-name">${tr.name}</label><input id="fs-name" class="input" value="${esc(name || '')}" maxlength="24" autocomplete="off"></div>
-    <button class="btn primary" data-a="fpSaveName">${tr.save}</button>` : ''}
-    ${f.confirmDelete ? `<div class="note danger">${ico('warn', 20)}<p>${tr.fpDeleteWarn}</p></div>
-      <div class="row"><button class="btn grow" data-a="fpDeleteCancel">${tr.cancel}</button><button class="btn danger solid grow" data-a="fpDelete">${tr.fpDeleteForever}</button></div>`
-      : `<button class="btn danger" data-a="fpDelete">${ico('trash', 18)} ${tr.fpDeleteFinger}</button>`}`;
+  if (!f) { box.innerHTML = ''; delete box.dataset.id; return; }
   const el = box.querySelector('.sheet');
-  if (el) { el.innerHTML = html; return; }
-  box.innerHTML = `<div class="overlay" data-a="fpCloseBg"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fs-t">${html}</div></div>`;
+  if (el && box.dataset.id === String(f.id)) {
+    const top = el.scrollTop;
+    el.innerHTML = fingerSheetHtml(f);
+    el.scrollTop = top;
+    return;
+  }
+  box.dataset.id = String(f.id);
+  box.innerHTML = `<div class="overlay" data-a="fpCloseBg"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fs-t">${fingerSheetHtml(f)}</div></div>`;
+}
+// One "Save" for the name ("Finger Names") and the access entry, each only when changed; done when the ESP reports
+// both (the name in "Finger Names", the entry in "Access Program").
+function saveFinger() {
+  const f = FP.sheet;
+  if (!f || fpSaveBlocked(f)) return;
+  const id = f.id; const a = f.acc; const key = `finger:${id}`;
+  const newName = known(N.fpNames) ? cleanFingerName(fpNameDraft(f)) : null;
+  const nameChange = newName !== null && newName !== (fpNameOf(id) || '');
+  const acc = fpAccChange(a);
+  if (acc && acc.timed && acc.text === 'none' && !a.ed.confirmEmpty) { a.ed.confirmEmpty = true; renderFingerSheet(); return; }
+  if (!nameChange && !acc) { closeFinger(); toast(tr.nothingChanged); return; }
+  if (a) a.ed.confirmEmpty = false;
+  const before = ACC.progs[key];   // every answer is a new object: an older one never confirms this save
+  const accPart = acc && [acc.rights !== a.orig && tr.partRights, acc.timed && acc.text !== a.origText && tr.partAccess].filter(Boolean).join(', ');
+  const parts = [
+    nameChange && [() => tr.partName, () => (fpNameOf(id) || '') === newName],
+    acc && [() => accPart || tr.partRights, () => { const p = ACC.progs[key]; return !!p && p !== before && p.rights === acc.rights && (!acc.timed || (!!p.week && programText(p.week) === acc.text)); }],
+  ].filter(Boolean);
+  watchSave(fpSaveKey(id), { ms: 10000, key: acc ? key : null, okText: nameChange && acc ? tr.fpSaved : acc ? tr.accSaved : tr.fpNameSaved,
+    ok: () => parts.every(([, ok]) => ok()),
+    fail: () => tr.notConfirmed(parts.filter(([, ok]) => !ok()).map(([w]) => w()).join(', ')),
+    done: (ok) => { if (ok && FP.sheet && FP.sheet.id === id) { FP.sheet = null; clearTimeout(T.accRead); } fingerSheetChanged(); } });
+  renderFingerSheet();
+  let m = null;
+  if (nameChange) { m = fingerNames(); if (newName) m.set(id, newName); else m.delete(id); }
+  exclusive(async () => {
+    if (m) await saveFingerNames(m);
+    if (acc) {
+      await post(N.accKey, 'set', { value: key });
+      await post(N.accRights, 'set', { option: RIGHTS[acc.rights].opt });
+      await post(N.accProgText, 'set', { value: acc.text });
+      await sleep(300); await press(N.bAccSave);
+    }
+  }).catch((e) => failSave(fpSaveKey(id), e));
 }
 
 /* ---------- Access entries (component eqiva_access, optional) ----------
@@ -1912,10 +1962,10 @@ function renderFingerSheet() {
    "Access Entries": "key=L;key=L" in slot order, L = P|T|B; empty = no entries.
    "Access Program": "<key>=<L>: <program>" of the last saved or read key (L = U: no entry, program "none").
    "Access Event": allowed:<key> | denied:<key>:blocked|time|notime|unknown | error:<key> (a save was refused).
-   Programs are read only when a key's sheet opens: each read is a new state of the same text sensor, and
+   The web UI edits only fingers' entries (in the finger sheet); other keys are managed via YAML / Home Assistant.
+   Programs are read only when a finger sheet opens: each read is a new state of the same text sensor, and
    web_server coalesces successive states when its send buffer is backed up. */
-const ACC = { progs: {}, sheet: null, newKey: '', event: null };   // progs: key -> { rights, week }
-const ACC_KEY_RE = /^[A-Za-z0-9_.:@-]{1,31}$/;   // as the component: no ; = or spaces (separators above)
+const ACC = { progs: {}, event: null };   // progs: key -> { rights, week }; event: the last "Access Event"
 const ACC_LETTER = { P: 'PERMANENT', T: 'TIMED', B: 'BLOCKED' };
 function accessEntries() {   // key -> PERMANENT | TIMED | BLOCKED
   const m = new Map();
@@ -1954,57 +2004,43 @@ function parseAccessEvent(s) {
 function onAccessEvent(listing) {
   const e = parseAccessEvent(st(N.accEvent));
   ACC.event = e ? Object.assign(e, { at: listing ? 0 : Date.now() }) : null;   // the listing repeats the last one
-  // The ESP refused the save of the open sheet (invalid program, list full): no need to wait for the timeout.
-  if (!listing && e && e.verdict === 'error' && SAVES.accSave && SAVES.accSave.key === e.key) finishSave('accSave', false, tr.accError(accLabel(e.key).name));
-}
-const accFingerId = (key) => { const m = /^finger:(\d+)$/.exec(key); return m ? +m[1] : null; };
-function accLabel(key) {   // { name, meta }: finger name / "Finger 3", the Home Assistant user, else the key
-  const id = accFingerId(key);
-  if (id !== null) return { name: fpNameOf(id) || tr.fpIdName(id), meta: tr.accFingerMeta(id) };
-  if (key.startsWith('ha:') && key.length > 3) return { name: key.slice(3), meta: tr.accHa };
-  return { name: key, meta: '' };
+  // The ESP refused the finger sheet's save (invalid program, list full): no need to wait for the timeout.
+  const k = !listing && e && e.verdict === 'error' && Object.keys(SAVES).find((s) => /^fp\d+$/.test(s) && SAVES[s].key === e.key);
+  if (k) {
+    const id = +e.key.slice(7);   // the key is "finger:<id>"
+    finishSave(k, false, tr.accError(fpNameOf(id) || tr.fpIdName(id)));
+  }
 }
 const accReason = (r) => tr.accReasons[r] || r;
-function accKeyHint(v) {
-  const k = v.trim();
-  if (!k) return { cls: '', text: tr.accNewHint };
-  if (!ACC_KEY_RE.test(k)) return { cls: 'bad', text: tr.accKeyBad };
-  return { cls: 'good', text: accessEntries().has(k) ? tr.accKeyExists : tr.accKeyNew };
-}
-/* Sheet of one key (#asheet): rights, week editor (Timed), save, remove. Only one sheet is open at a time.
-   ACC.sheet = { key, exists, orig, origText, rights, rightsTouched, reading, unreadable, confirmRemove, ed }
-   exists/orig: the entry as last known (Access Entries at the open, then the read); ed: weekEditor state.
-   Every open reads the key ("Read Access"): the week editor stays locked until the ESP answers. */
+/* Access state of a finger sheet (FP.sheet.acc): { key, exists, orig, origText, rights, rightsTouched, reading,
+   unreadable, ed } - exists/orig: the entry as last known (Access Entries at the open, then the read); ed: weekEditor
+   state. The week editor stays locked until the ESP answers a read ("Read Access"). */
 const ACC_RIGHTS = ['PERMANENT', 'TIMED', 'BLOCKED'];
-function openAccess(key) {
-  if (!ACC_KEY_RE.test(key)) return;
-  if (S.sheet) { S.sheet = null; renderSheet(); }
-  if (FP.sheet) { FP.sheet = null; renderFingerSheet(); }
+function newAccState(key) {
   const rights = accessEntries().get(key) || null;   // null: no entry, starts as Permanent
   const p = ACC.progs[key];
   const week = p && p.week && p.rights === rights ? copyWeek(p.week) : emptyWeek();   // shown until the read answers
-  ACC.sheet = { key, exists: !!rights, orig: rights, origText: null, rights: rights || 'PERMANENT', rightsTouched: false,
-    reading: false, unreadable: false, confirmRemove: false,
+  return { key, exists: !!rights, orig: rights, origText: null, rights: rights || 'PERMANENT', rightsTouched: false,
+    reading: false, unreadable: false,
     ed: { days: week, daysDirty: false, known: false, sel: [0, 1, 2, 3, 4], tmpl: defaultTmpl(week), tmplTouched: false, err: '', confirmEmpty: false } };
-  renderAccessSheet();
-  readAccess();
 }
-function closeAccess() { ACC.sheet = null; clearTimeout(T.accRead); renderAccessSheet(); }
-// "Read Access" for the open sheet's key; the answer is the next live "Access Program" of that key.
+// The access state of the open finger sheet, null without one.
+const accState = () => (FP.sheet && FP.sheet.acc) || null;
+// "Read Access" for the open finger sheet's key; the answer is the next live "Access Program" of that key.
 function readAccess() {
-  const sh = ACC.sheet;
+  const sh = accState();
   if (!sh || sh.reading) return;
   sh.reading = true; clearTimeout(T.accRead);
   const key = sh.key;
-  const giveUp = () => { if (ACC.sheet === sh && sh.reading) { sh.reading = false; accSheetChanged(); } };
+  const giveUp = () => { if (accState() === sh && sh.reading) { sh.reading = false; fingerSheetChanged(); } };
   exclusive(async () => { await post(N.accKey, 'set', { value: key }); await sleep(300); await press(N.bAccRead); })
-    .then(() => { if (ACC.sheet === sh && sh.reading) T.accRead = setTimeout(giveUp, 4000); })
+    .then(() => { if (accState() === sh && sh.reading) T.accRead = setTimeout(giveUp, 4000); })
     .catch((e) => { giveUp(); toast(tr.error(e.message)); });
-  accSheetChanged();
+  fingerSheetChanged();
 }
 // Answer to the sheet's read (letter P|T|B|U): rights and week of the entry; editing may start.
 function accSheetAnswer(key, letter) {
-  const sh = ACC.sheet;
+  const sh = accState();
   if (!sh || sh.key !== key || !sh.reading) return;
   sh.reading = false; clearTimeout(T.accRead);
   const r = ACC_LETTER[letter] || null;
@@ -2019,140 +2055,29 @@ function accSheetAnswer(key, letter) {
     sh.origText = letter === 'T' ? programText(w) : null;
     if (!ed.daysDirty) { ed.days = copyWeek(w); if (!ed.tmplTouched) ed.tmpl = defaultTmpl(ed.days); }
   }
-  accSheetChanged();
+  fingerSheetChanged();
 }
-// Re-render the sheet, but not while one of its inputs is being edited (on blur instead).
-function accSheetChanged() {
-  if (hold(accSheetChanged)) return;   // not while a press is down (pointer gate)
-  const a = document.activeElement;
-  if (ACC.sheet && a && a.tagName === 'INPUT' && a.closest('#asheet')) { ACC.sheet.needsRender = true; return; }
-  renderAccessSheet();
-}
-function accSheetHtml(sh) {
-  const l = accLabel(sh.key); const ed = sh.ed; const timed = sh.rights === 'TIMED';
-  const busy = !!(SAVES.accSave || SAVES.accRemove);
+// Rights (segmented control) and, for Timed, the access times of a finger sheet's access state.
+function accFields(sh) {
+  const ed = sh.ed;
   const status = sh.reading ? tr.accStReading : sh.unreadable ? tr.accStBad : !ed.known ? tr.stNotRead : tr.accStRead;
-  const finger = accFingerId(sh.key) !== null;
-  return `<div class="sheet-head"><div><h3 id="as-t">${esc(l.name)}</h3><span class="hint">${l.meta ? `${esc(l.meta)} · ` : ''}<span class="mono">${esc(sh.key)}</span></span></div>
-        <button class="icon-btn" data-a="accClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
-      ${!sh.exists && !sh.reading ? `<p class="hint">${tr.accNewEntry}</p>` : ''}
-      <fieldset class="sheet-form" ${busy ? 'disabled' : ''}>
-      <div class="field"><span class="label">${tr.rightsLabel}</span>
+  return `<div class="field"><span class="label">${tr.rightsLabel}</span>
         <div class="seg" role="group" aria-label="${tr.rightsLabel}">${ACC_RIGHTS.map((k) => `<button data-a="accRights" data-v="${k}" aria-pressed="${sh.rights === k}">${tr.rights[k].label}</button>`).join('')}</div>
         <p class="hint">${tr.accRightsDesc[sh.rights]}</p></div>
-      ${timed ? `<div class="access">
+      ${sh.rights === 'TIMED' ? `<div class="access">
         <div class="card-head"><span class="label">${tr.accessTimes}</span>
           <button class="btn sm" data-a="accRead" ${sh.reading ? 'disabled' : ''}>${ico('refresh', 16)} ${tr.read}</button></div>
         <p class="hint access-state">${status}</p>
         ${weekGrid(ed.days)}
         ${weekEditor(ed, { hint: tr.accApplyHint })}
-      </div>` : ''}
-      ${ed.confirmEmpty ? `<div class="note danger">${ico('warn', 20)}<p>${tr.noAccessConfirm(esc(l.name))}</p></div>` : ''}
-      </fieldset>
-      ${saveButton('accSave', 'btn primary', `data-a="accSave" id="as-save" ${sh.reading || SAVES.accRemove || (timed && programBlocked(ed)) ? 'disabled' : ''}`, ed.confirmEmpty ? tr.saveAnyway : tr.save)}
-      ${!sh.exists || SAVES.accSave ? '' : sh.confirmRemove
-        ? `<div class="note danger">${ico('warn', 20)}<p>${tr.accRemoveWarn(finger)}</p></div>
-           <div class="row"><button class="btn grow" data-a="accRemoveCancel" ${busy ? 'disabled' : ''}>${tr.cancel}</button>${saveButton('accRemove', 'btn danger solid grow', 'data-a="accRemove"', tr.removeForever)}</div>`
-        : `<button class="btn danger" data-a="accRemove">${ico('trash', 18)} ${tr.accRemove}</button>`}`;
-}
-// Like renderSheet: an open sheet keeps its overlay and scroll position, only the content is replaced.
-function renderAccessSheet() {
-  const box = document.getElementById('asheet');
-  const sh = ACC.sheet;
-  if (!sh) { box.innerHTML = ''; delete box.dataset.key; return; }
-  const el = box.querySelector('.sheet');
-  if (el && box.dataset.key === sh.key) {
-    const top = el.scrollTop;
-    el.innerHTML = accSheetHtml(sh);
-    el.scrollTop = top;
-    return;
-  }
-  box.dataset.key = sh.key;
-  box.innerHTML = `<div class="overlay" data-a="accCloseBg">
-    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="as-t">${accSheetHtml(sh)}</div></div>`;
-}
-// Save: key, rights and program go to the ESP, then "Save Access"; done when "Access Program" reports them.
-function saveAccess() {
-  const sh = ACC.sheet;
-  if (!sh || sh.reading || SAVES.accSave || SAVES.accRemove) return;
-  const { key, rights, ed } = sh; const timed = rights === 'TIMED';
-  if (timed && programBlocked(ed)) return;
-  const text = timed ? programText(ed.days) : 'none';
-  if (timed && text === 'none' && !ed.confirmEmpty) { ed.confirmEmpty = true; renderAccessSheet(); return; }
-  if (sh.exists && ed.known && rights === sh.orig && (!timed || text === sh.origText)) { closeAccess(); toast(tr.nothingChanged); return; }
-  ed.confirmEmpty = false;
-  const before = ACC.progs[key];   // every answer is a new object: an older one never confirms this save
-  watchSave('accSave', { ms: 10000, key, okText: tr.accSaved,
-    ok: () => { const p = ACC.progs[key]; return !!p && p !== before && p.rights === rights && (!timed || (!!p.week && programText(p.week) === text)); },
-    fail: () => tr.accNotSaved,
-    done: (ok) => { if (ok && ACC.sheet && ACC.sheet.key === key) ACC.sheet = null; accSheetChanged(); } });
-  renderAccessSheet();
-  exclusive(async () => {
-    await post(N.accKey, 'set', { value: key });
-    await post(N.accRights, 'set', { option: RIGHTS[rights].opt });
-    await post(N.accProgText, 'set', { value: text });
-    await sleep(300); await press(N.bAccSave);
-  }).catch((e) => failSave('accSave', e));
-}
-// Remove (second tap): done when "Access Entries" does not list the key - a current-state check, so a key that
-// is already gone completes too (the component publishes nothing for it).
-function removeAccess() {
-  const sh = ACC.sheet;
-  if (!sh || SAVES.accSave || SAVES.accRemove) return;
-  if (!sh.confirmRemove) { sh.confirmRemove = true; renderAccessSheet(); return; }
-  const key = sh.key;
-  watchSave('accRemove', { ms: 10000, key, okText: tr.accRemoved(accLabel(key).name),
-    ok: () => !accessEntries().has(key),
-    fail: () => tr.accNotSaved,
-    done: (ok) => { if (ok && ACC.sheet && ACC.sheet.key === key) ACC.sheet = null; accSheetChanged(); } });
-  renderAccessSheet();
-  exclusive(async () => { await post(N.accKey, 'set', { value: key }); await sleep(300); await press(N.bAccRemove); })
-    .catch((e) => failSave('accRemove', e));
-}
-// "Add" or Enter in the new-key input: opens the sheet of that key; the input is emptied.
-function accAddKey() {
-  const inp = document.getElementById('acc-new');
-  const key = (inp ? inp.value : ACC.newKey).trim();
-  if (!ACC_KEY_RE.test(key)) { toast(tr.accKeyBad); return; }
-  ACC.newKey = '';
-  if (inp) { inp.value = ''; inp.blur(); }   // a render deferred while typing runs now (focusout)
-  schedule();
-  openAccess(key);
-}
-function renderAccessesCard() {
-  const entries = accessEntries();
-  const rows = [...entries].map(([key, rights]) => {
-    const l = accLabel(key); const p = ACC.progs[key];
-    const grid = rights !== 'TIMED' ? ''
-      : p && p.rights === 'TIMED' && p.week ? `<span style="width:100%">${weekGrid(p.week)}</span>` : `<span class="hint">${tr.accTapTimes}</span>`;
-    return `<button class="user acc-row" data-a="accOpen" data-key="${esc(key)}">
-        <span class="acc-top"><span class="who"><span class="name">${esc(l.name)}</span>${l.meta ? `<span class="meta">${esc(l.meta)}</span>` : ''}</span>
-        <span class="pill ${rights}">${tr.rights[rights].label}</span><span class="chev">${ico('chev', 18)}</span></span>
-        ${grid}
-      </button>`;
-  }).join('');
-  const e = ACC.event;
-  const last = !e ? '' : e.verdict === 'error' ? tr.accError(esc(accLabel(e.key).name))
-    : tr.accLast(esc(accLabel(e.key).name), e.verdict === 'allowed', esc(accReason(e.reason)));
-  const h = accKeyHint(ACC.newKey);
-  return `<section class="card" data-card="accesses" aria-label="${tr.accHead}">
-    <div class="card-head"><h2>${tr.accHead}</h2><span class="tag">ESP</span></div>
-    <p class="hint">${tr.accHint}</p>
-    ${entries.size ? `<div class="list">${rows}</div>` : `<p class="hint">${tr.accNone}</p>`}
-    ${last ? `<p class="hint">${last}${e.at ? ` · <span data-ago="${e.at}">${ago(e.at)}</span>` : ''}</p>` : ''}
-    <div class="field"><label for="acc-new">${tr.accNew}</label>
-      <div class="row" style="flex-wrap:nowrap"><input id="acc-new" class="input mono" value="${esc(ACC.newKey)}" maxlength="31" placeholder="ha:anna" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <button class="btn" data-a="accAdd" ${h.cls === 'good' ? '' : 'disabled'}>${ico('plus', 18)} ${tr.accAdd}</button></div>
-      <span class="counter ${h.cls}" id="acc-new-state">${esc(h.text)}</span></div>
-  </section>`;
+      </div>` : ''}`;
 }
 
 /* ---------- Tab: Zeitplan ---------- */
 function renderZeitplan() {
   return `${offlineNote()}
   ${F.night() ? renderNightCard() : ''}
-  ${F.relock() ? renderRelockCard() : ''}
-  ${F.accesses() ? renderAccessesCard() : ''}`;
+  ${F.relock() ? renderRelockCard() : ''}`;
 }
 function renderNightCard() {
   const on = isOn(N.nightOn);
@@ -2457,7 +2382,7 @@ function nameState(name) {
 function openUser(slot) {
   const u = users().find((x) => x.slot === slot);
   if (!u) return;
-  if (ACC.sheet) closeAccess();   // one sheet at a time
+  if (FP.sheet) closeFinger();   // one sheet at a time
   const p = PROGRAMS[slot];
   // The editor writes a whole week, so it starts only from the lock's current week: a read that
   // arrives while the sheet is open, or the week this page just saved (its read-back is pending).
@@ -2517,7 +2442,7 @@ function weekEditor(ed, opts = {}) {
 // The open sheet whose week editor gets the clicks and time inputs: { ed, render } or null.
 function activeEditor() {
   if (S.sheet) return { ed: S.sheet, render: renderSheet };
-  if (ACC.sheet && ACC.sheet.rights === 'TIMED') return { ed: ACC.sheet.ed, render: renderAccessSheet };
+  if (FP.sheet && FP.sheet.acc && FP.sheet.acc.rights === 'TIMED') return { ed: FP.sheet.acc.ed, render: renderFingerSheet };
   return null;
 }
 // A click inside the week editor (data-a day, quick, addPeriod, delPeriod, apply): changes only `ed`.
@@ -2934,7 +2859,7 @@ function bindEvents() {
     const el = ev.target.closest('[data-a]');
     if (!el || el.disabled || el.matches(':disabled')) return;   // also controls disabled through a fieldset
     const a = el.dataset.a; const v = el.dataset.v; const sh = S.sheet;
-    if ((a === 'closeBg' || a === 'pairCancelBg' || a === 'resetCancelBg' || a === 'fpCloseBg' || a === 'fwCancelBg' || a === 'accCloseBg') && ev.target !== el) return;
+    if ((a === 'closeBg' || a === 'pairCancelBg' || a === 'resetCancelBg' || a === 'fpCloseBg' || a === 'fwCancelBg') && ev.target !== el) return;
     switch (a) {
       case 'tab': if (location.hash !== `#${v}`) location.hash = v; else { S.tab = v; render(); } return;
       case 'mode': S.mode = v; try { localStorage.setItem('eqiva-ui-mode', v); } catch (e) { /* no storage */ } render(); return;
@@ -3122,20 +3047,14 @@ function bindEvents() {
       case 'wizardNext': if (S.wizard) { S.wizard.step = v; renderWizard(); } return;
       case 'pairConfirm': { const card = S.pairConfirm && S.pairConfirm.card; S.pairConfirm = null; renderDialog(); if (card) startPairing(card); return; }
       // --- Fingerprint sensor ---
-      case 'fpOpen': if (ACC.sheet) closeAccess(); FP.sheet = { id: +el.dataset.id, confirmDelete: false }; renderFingerSheet(); return;
-      case 'fpAccess': { const id = FP.sheet.id; FP.sheet = null; renderFingerSheet(); openAccess(`finger:${id}`); return; }
-      case 'fpClose': case 'fpCloseBg': FP.sheet = null; renderFingerSheet(); return;
-      case 'fpSaveName': {
-        const id = FP.sheet.id; const name = cleanFingerName((document.getElementById('fs-name') || { value: '' }).value);
-        const m = fingerNames(); if (name) m.set(id, name); else m.delete(id);
-        FP.sheet = null; renderFingerSheet();
-        run(tr.fpNameSaved, () => saveFingerNames(m));
-        return;
-      }
+      case 'fpOpen': openFinger(+el.dataset.id); return;
+      case 'fpClose': case 'fpCloseBg': closeFinger(); return;
+      case 'fpSave': saveFinger(); return;
       case 'fpDelete': {
+        if (!FP.sheet || fpSaveRunning()) return;
         if (!FP.sheet.confirmDelete) { FP.sheet.confirmDelete = true; renderFingerSheet(); return; }
         const id = FP.sheet.id; const label = fpNameOf(id) || tr.fpIdName(id);
-        FP.sheet = null; renderFingerSheet();
+        closeFinger();
         run(tr.fpDeleted(label), async () => {
           await post(N.fpId, 'set', { value: id }); await sleep(300); await press(N.bFpDelete);
           const m = fingerNames(); if (m.delete(id) && known(N.fpNames)) await saveFingerNames(m);
@@ -3165,20 +3084,14 @@ function bindEvents() {
         render(); return;
       case 'fpDeleteAllCancel': FP.confirmAll = false; clearTimeout(T.fpAll); render(); return;
       case 'fpColor': run('', async () => { await post(N.fpLedColor, 'set', { option: v }); await sleep(200); await press(N.bFpLed); }); return;
-      // --- Access entries ---
-      case 'accOpen': openAccess(el.dataset.key); return;
-      case 'accAdd': accAddKey(); return;
-      case 'accClose': case 'accCloseBg': closeAccess(); return;
+      // --- Access entry of the open finger sheet ---
       case 'accRights': {
-        const s2 = ACC.sheet;
+        const s2 = accState(); if (!s2) return;
         s2.rights = v; s2.rightsTouched = true; s2.ed.confirmEmpty = false;
         if (v === 'TIMED' && !s2.ed.known && !s2.unreadable) readAccess();   // the editor needs the stored week
-        renderAccessSheet(); return;
+        renderFingerSheet(); return;
       }
       case 'accRead': readAccess(); return;
-      case 'accSave': saveAccess(); return;
-      case 'accRemove': removeAccess(); return;
-      case 'accRemoveCancel': ACC.sheet.confirmRemove = false; renderAccessSheet(); return;
       // --- Firmware ---
       case 'fwPick': if (fwFileEl) fwFileEl.click(); return;
       case 'fwInstall': if (FW.file && !FW.file.problem && !FW.phase) { FW.confirm = { kind: 'file', name: FW.file.name }; renderDialog(); } return;
@@ -3206,6 +3119,11 @@ function bindEvents() {
       c.textContent = ns.ok ? tr.bytes(ns.b) : ns.msg; c.classList.toggle('bad', !ns.ok);
       const sh = S.sheet;
       document.getElementById('sh-save').disabled = !ns.ok || (sh.rights === 'TIMED' && sh.daysDirty && programBlocked(sh));
+    } else if (t.id === 'fs-name' && FP.sheet) {   // like sh-name: the draft survives re-renders
+      FP.sheet.name = t.value;
+      const ns = fpNameState(FP.sheet.id, t.value); const c = document.getElementById('fs-count');
+      if (c) { c.textContent = ns.text; c.classList.toggle('bad', !ns.ok); }
+      const b = document.getElementById('fs-save'); if (b && !SAVES[fpSaveKey(FP.sheet.id)]) b.disabled = fpSaveBlocked(FP.sheet);
     } else if (t.id === 'f-card' || t.id === 'f-mac') {   // the hint compares the card's MAC with the field
       const cardEl = document.getElementById('f-card'); const macEl = document.getElementById('f-mac');
       const s = document.getElementById('card-state');
@@ -3216,11 +3134,6 @@ function bindEvents() {
       const g = (i) => document.getElementById(i);
       FP.form = { name: g('fp-name') ? g('fp-name').value : '', id: g('fp-id').value, scans: g('fp-scans').value };
       if (t.id === 'fp-id') { const h = g('fp-id-hint'); if (h) h.innerHTML = fpIdHint(parseInt(t.value, 10), fingerNames()); }
-    } else if (t.id === 'acc-new') {   // the new key survives re-renders
-      ACC.newKey = t.value;
-      const h = accKeyHint(t.value); const s = document.getElementById('acc-new-state');
-      if (s) { s.textContent = h.text; s.className = `counter ${h.cls}`; }
-      const b = appEl.querySelector('[data-a="accAdd"]'); if (b) b.disabled = h.cls !== 'good';
     } else if (t.id === 'w-card') {
       const s = document.getElementById('w-card-state'); s.textContent = cardHint(t.value, st(N.mac)); s.className = `counter ${cardClass(t.value)}`;
     } else if (t.id === 'fw-url') {
@@ -3270,7 +3183,7 @@ function bindEvents() {
     const later = (fn) => { if (!hold(fn)) setTimeout(fn, 0); };
     if (waiting) { waiting = false; later(schedule); }
     if (S.sheet && S.sheet.needsRender) { S.sheet.needsRender = false; later(sheetChanged); }
-    if (ACC.sheet && ACC.sheet.needsRender) { ACC.sheet.needsRender = false; later(accSheetChanged); }
+    if (FP.sheet && FP.sheet.needsRender) { FP.sheet.needsRender = false; later(fingerSheetChanged); }
     if (S.wizard && S.wizard.needsRender) { S.wizard.needsRender = false; later(wizardChanged); }
   });
   appEl.addEventListener('pointerdown', pressStart, true);
@@ -3278,17 +3191,12 @@ function bindEvents() {
   window.addEventListener('click', pressEnd, true);
   window.addEventListener('pointercancel', pressEnd, true);
   window.addEventListener('blur', pressEnd);
-  // Enter in the new-key input does what "Add" does (no click that a deferred render could swallow).
-  appEl.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && ev.target.id === 'acc-new') { ev.preventDefault(); accAddKey(); }
-  });
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
     if (FW.confirm) { FW.confirm = null; renderDialog(); return; }
-    if (FP.sheet) { FP.sheet = null; renderFingerSheet(); return; }
+    if (FP.sheet) { closeFinger(); return; }
     if (S.resetConfirm) { S.resetConfirm = false; renderDialog(); return; }
     if (S.pairConfirm) { S.pairConfirm = null; renderDialog(); return; }
-    if (ACC.sheet) { closeAccess(); return; }
     if (S.sheet) { S.sheet = null; renderSheet(); }
   });
 }
@@ -3306,7 +3214,7 @@ function setLang(pref) {
   langPref = pref;
   try { localStorage.setItem('eqiva-ui-lang', pref); } catch (e) { /* no storage */ }
   applyLang();
-  render(); renderSheet(); renderWizard(); renderFingerSheet(); renderAccessSheet();
+  render(); renderSheet(); renderWizard(); renderFingerSheet();
   if (S.resetConfirm || S.pairConfirm || FW.confirm) renderDialog();
 }
 function start() {
@@ -3316,7 +3224,7 @@ function start() {
   if (old) old.remove();
   document.body.insertAdjacentHTML('beforeend', `<div class="app" id="app" data-mode="auto" data-state="UNKNOWN">
     <header class="top" id="top"></header><main class="wrap" id="main"></main><nav class="nav" id="nav" aria-label="${tr.navLabel}"></nav>
-    <div id="sheet"></div><div id="fsheet"></div><div id="asheet"></div><div id="wizard"></div><div id="dialog"></div><div class="toast" id="toast" role="status" aria-live="polite" hidden></div></div>`);
+    <div id="sheet"></div><div id="fsheet"></div><div id="wizard"></div><div id="dialog"></div><div class="toast" id="toast" role="status" aria-live="polite" hidden></div></div>`);
   appEl = document.getElementById('app'); toastEl = document.getElementById('toast');
   fwFileEl = document.createElement('input');
   Object.assign(fwFileEl, { type: 'file', hidden: true, tabIndex: -1 });

@@ -20,10 +20,9 @@
     'user-editor': [{ hash: 'benutzer' }, { click: '[data-a=editUser][data-slot="2"]' }],
     'fingerprint': [{ hash: 'benutzer' }, { click: '[data-a=fpOpen][data-id="1"]' }],
     'schedule': [{ hash: 'zeitplan' }],
-    'accesses': [{ hash: 'zeitplan' }, { crop: '[data-card=accesses]' }],
-    // the sheet reads the entry first: the week editor unlocks with the answer of "Read Access"
-    'access-editor': [{ hash: 'zeitplan' }, { click: '[data-a=accOpen][data-key="finger:2"]' },
-      { until: '#asheet .access-edit:not([disabled])' }],
+    // finger 2 is Timed: its sheet reads the entry first, the week editor unlocks with the answer of "Read Access"
+    'finger-access': [{ hash: 'benutzer' }, { click: '[data-a=fpOpen][data-id="2"]' },
+      { until: '#fsheet .access-edit:not([disabled])' }],
     'settings': [{ hash: 'einstellungen' }],
     'log': [{ hash: 'einstellungen' }, { click: '[data-a=logShow]' }, { crop: '[data-a=logShow]', wait: 2500 }],
     'firmware': [{ hash: 'einstellungen' }, { crop: '[data-card=firmware]' }],

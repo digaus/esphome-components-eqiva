@@ -30,7 +30,7 @@ kill -0 "$SP" 2>/dev/null || { echo "serve.py exited (port $PORT taken?):"; cat 
 : > "$ACCESS"   # forget the readiness polls: from here on only Chrome's requests count
 
 # Same states and queries as screenshots.sh.
-STATES="lock lock-dark lock-de users user-editor fingerprint schedule accesses access-editor settings log firmware pairing"
+STATES="lock lock-dark lock-de users user-editor fingerprint finger-access schedule settings log firmware pairing"
 ok=0; total=0; fail=0
 for name in $STATES; do
   total=$((total + 1))
