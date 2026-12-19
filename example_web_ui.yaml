@@ -565,7 +565,7 @@ button:
           finger_id: !lambda 'return id(finger_id).state;'
           num_scans: !lambda 'return id(num_scans).state;'
 
-  # --- Access entries (optional): editor of the web UI ---------------------------
+  # --- Access entries (optional): web UI (finger entries), Home Assistant (any key)
   # Set "Access Key", "Access Rights" and (Timed) "Access Program Text", then press "Save Access".
   - platform: template
     id: access_save

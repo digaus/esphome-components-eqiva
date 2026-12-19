@@ -46,7 +46,7 @@ const N = {
   // Home Assistant users). Key, rights and program go into the three inputs, then a button acts on that key.
   accEntries: 'text_sensor/Access Entries', accProgram: 'text_sensor/Access Program', accEvent: 'text_sensor/Access Event',
   accKey: 'text/Access Key', accRights: 'select/Access Rights', accProgText: 'text/Access Program Text',
-  bAccSave: 'button/Save Access', bAccRemove: 'button/Remove Access', bAccRead: 'button/Read Access',
+  bAccSave: 'button/Save Access', bAccRead: 'button/Read Access',
   // Firmware (optional): download from "Firmware URL" (ota platform http_request). The upload (ota platform
   // web_server, POST /update) has no entity; the web server's first ping says "ota": true.
   fwUrl: 'text/Firmware URL', bFwUpdate: 'button/Firmware Update',
@@ -1121,7 +1121,7 @@ const F = {
   pairing: () => known(N.card) && known(N.bPair),
   finger: () => known(N.fpEvent) && known(N.fpId) && known(N.bFpEnroll),
   accesses: () => known(N.accEntries) && known(N.accProgram) && known(N.accKey) && known(N.accRights)
-    && known(N.accProgText) && known(N.bAccSave) && known(N.bAccRead) && known(N.bAccRemove),
+    && known(N.accProgText) && known(N.bAccSave) && known(N.bAccRead),
   fwUpload: () => meta.ota === true,
   fwUrl: () => known(N.fwUrl) && known(N.bFwUpdate),
 };
@@ -1870,9 +1870,14 @@ function fpAccChange(sh) {
   if (sh.exists ? sh.rights === sh.orig && (!timed || text === sh.origText) : sh.rights === 'PERMANENT') return null;
   return { rights: sh.rights, timed, text };
 }
-// "Save" is blocked: the name list would get too long, the entry is being read, or changed times the ESP would refuse.
+// Each finger's save has its own key (like user<slot>); one runs at a time, as each writes the whole name list.
+const fpSaveKey = (id) => `fp${id}`;
+const fpSaveRunning = () => Object.keys(SAVES).some((k) => /^fp\d+$/.test(k));
+// "Save" is blocked: a finger save runs, the name list would get too long, the entry is being read, or changed
+// times the ESP would refuse.
 function fpSaveBlocked(f) {
   const a = f.acc;
+  if (fpSaveRunning()) return true;
   if (known(N.fpNames) && !fpNameState(f.id, fpNameDraft(f)).ok) return true;
   return !!a && (a.reading || (a.rights === 'TIMED' && (a.rightsTouched || a.ed.daysDirty) && programBlocked(a.ed)));
 }
@@ -1886,7 +1891,7 @@ function fingerSheetChanged() {
 }
 function fingerSheetHtml(f) {
   const name = fpNameOf(f.id); const a = f.acc; const names = known(N.fpNames);
-  const saving = !!SAVES.fpSave;
+  const saving = !!SAVES[fpSaveKey(f.id)]; const busy = !saving && fpSaveRunning();   // busy: another finger's save
   const ns = fpNameState(f.id, fpNameDraft(f));
   return `<div class="sheet-head"><div><h3 id="fs-t">${esc(name || tr.fpIdName(f.id))}</h3><span class="hint">${tr.fpId(f.id)}</span></div>
       <button class="icon-btn" data-a="fpClose" aria-label="${tr.close}">${ico('x', 18)}</button></div>
@@ -1896,10 +1901,10 @@ function fingerSheetHtml(f) {
     ${a ? accFields(a) : ''}
     ${a && a.ed.confirmEmpty ? `<div class="note danger">${ico('warn', 20)}<p>${tr.noAccessConfirm(esc(name || tr.fpIdName(f.id)))}</p></div>` : ''}
     </fieldset>
-    ${names || a ? saveButton('fpSave', 'btn primary', `data-a="fpSave" id="fs-save" ${fpSaveBlocked(f) ? 'disabled' : ''}`, a && a.ed.confirmEmpty ? tr.saveAnyway : tr.save) : ''}
+    ${names || a ? saveButton(fpSaveKey(f.id), 'btn primary', `data-a="fpSave" id="fs-save" ${fpSaveBlocked(f) ? 'disabled' : ''}`, a && a.ed.confirmEmpty ? tr.saveAnyway : tr.save) : ''}
     ${saving ? '' : f.confirmDelete ? `<div class="note danger">${ico('warn', 20)}<p>${tr.fpDeleteWarn}</p></div>
       <div class="row"><button class="btn grow" data-a="fpDeleteCancel">${tr.cancel}</button><button class="btn danger solid grow" data-a="fpDelete">${tr.fpDeleteForever}</button></div>`
-      : `<button class="btn danger" data-a="fpDelete">${ico('trash', 18)} ${tr.fpDeleteFinger}</button>`}`;
+      : `<button class="btn danger" data-a="fpDelete" ${busy ? 'disabled' : ''}>${ico('trash', 18)} ${tr.fpDeleteFinger}</button>`}`;
 }
 // Like renderSheet: an open sheet keeps its overlay and scroll position, only the content is replaced.
 function renderFingerSheet() {
@@ -1919,7 +1924,7 @@ function renderFingerSheet() {
 // both (the name in "Finger Names", the entry in "Access Program").
 function saveFinger() {
   const f = FP.sheet;
-  if (!f || SAVES.fpSave || fpSaveBlocked(f)) return;
+  if (!f || fpSaveBlocked(f)) return;
   const id = f.id; const a = f.acc; const key = `finger:${id}`;
   const newName = known(N.fpNames) ? cleanFingerName(fpNameDraft(f)) : null;
   const nameChange = newName !== null && newName !== (fpNameOf(id) || '');
@@ -1933,7 +1938,7 @@ function saveFinger() {
     nameChange && [() => tr.partName, () => (fpNameOf(id) || '') === newName],
     acc && [() => accPart || tr.partRights, () => { const p = ACC.progs[key]; return !!p && p !== before && p.rights === acc.rights && (!acc.timed || (!!p.week && programText(p.week) === acc.text)); }],
   ].filter(Boolean);
-  watchSave('fpSave', { ms: 10000, key: acc ? key : null, okText: nameChange && acc ? tr.fpSaved : acc ? tr.accSaved : tr.fpNameSaved,
+  watchSave(fpSaveKey(id), { ms: 10000, key: acc ? key : null, okText: nameChange && acc ? tr.fpSaved : acc ? tr.accSaved : tr.fpNameSaved,
     ok: () => parts.every(([, ok]) => ok()),
     fail: () => tr.notConfirmed(parts.filter(([, ok]) => !ok()).map(([w]) => w()).join(', ')),
     done: (ok) => { if (ok && FP.sheet && FP.sheet.id === id) { FP.sheet = null; clearTimeout(T.accRead); } fingerSheetChanged(); } });
@@ -1948,7 +1953,7 @@ function saveFinger() {
       await post(N.accProgText, 'set', { value: acc.text });
       await sleep(300); await press(N.bAccSave);
     }
-  }).catch((e) => failSave('fpSave', e));
+  }).catch((e) => failSave(fpSaveKey(id), e));
 }
 
 /* ---------- Access entries (component eqiva_access, optional) ----------
@@ -2000,9 +2005,10 @@ function onAccessEvent(listing) {
   const e = parseAccessEvent(st(N.accEvent));
   ACC.event = e ? Object.assign(e, { at: listing ? 0 : Date.now() }) : null;   // the listing repeats the last one
   // The ESP refused the finger sheet's save (invalid program, list full): no need to wait for the timeout.
-  if (!listing && e && e.verdict === 'error' && SAVES.fpSave && SAVES.fpSave.key === e.key) {
+  const k = !listing && e && e.verdict === 'error' && Object.keys(SAVES).find((s) => /^fp\d+$/.test(s) && SAVES[s].key === e.key);
+  if (k) {
     const id = +e.key.slice(7);   // the key is "finger:<id>"
-    finishSave('fpSave', false, tr.accError(fpNameOf(id) || tr.fpIdName(id)));
+    finishSave(k, false, tr.accError(fpNameOf(id) || tr.fpIdName(id)));
   }
 }
 const accReason = (r) => tr.accReasons[r] || r;
@@ -3045,7 +3051,7 @@ function bindEvents() {
       case 'fpClose': case 'fpCloseBg': closeFinger(); return;
       case 'fpSave': saveFinger(); return;
       case 'fpDelete': {
-        if (!FP.sheet || SAVES.fpSave) return;
+        if (!FP.sheet || fpSaveRunning()) return;
         if (!FP.sheet.confirmDelete) { FP.sheet.confirmDelete = true; renderFingerSheet(); return; }
         const id = FP.sheet.id; const label = fpNameOf(id) || tr.fpIdName(id);
         closeFinger();
@@ -3117,7 +3123,7 @@ function bindEvents() {
       FP.sheet.name = t.value;
       const ns = fpNameState(FP.sheet.id, t.value); const c = document.getElementById('fs-count');
       if (c) { c.textContent = ns.text; c.classList.toggle('bad', !ns.ok); }
-      const b = document.getElementById('fs-save'); if (b && !SAVES.fpSave) b.disabled = fpSaveBlocked(FP.sheet);
+      const b = document.getElementById('fs-save'); if (b && !SAVES[fpSaveKey(FP.sheet.id)]) b.disabled = fpSaveBlocked(FP.sheet);
     } else if (t.id === 'f-card' || t.id === 'f-mac') {   // the hint compares the card's MAC with the field
       const cardEl = document.getElementById('f-card'); const macEl = document.getElementById('f-mac');
       const s = document.getElementById('card-state');

@@ -133,7 +133,7 @@ web_server:
 
 > [!NOTE]
 > **Flash:** the UI takes about 61 KB (gzip). [`example_web_ui.yaml`](example_web_ui.yaml) with every part
-> (fingerprint sensor, access entries and both firmware update paths included) uses about 1.75 MB, 95.5 % of the
+> (fingerprint sensor, access entries and both firmware update paths included) uses about 1.75 MB, 95.4 % of the
 > 1.8 MB app partition of a 4 MB ESP32 - fine for the example, but little room for more components. Boards with 8 MB
 > flash, or leaving out optional parts, give more room.
 
@@ -164,7 +164,7 @@ sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them.
 | User administration | `number/Admin User Slot`, `text/New User Name`, `select/New User Rights`, `button/Rename User`, `button/Set User Rights`, `button/Remove User`, `switch/Confirm Remove User` | `number/Admin User Slot` |
 | Access times | `text_sensor/User Program`, `text/User Program Text`, `button/Read User Program`, `button/Save User Program` | `text_sensor/User Program`, `button/Read User Program` and `number/Admin User Slot` |
 | Log | `text_sensor/Lock Log`, `text_sensor/Last Log Entry`, `button/Read Log`, `button/Show Log`, `switch/Log Auto Read` | `text_sensor/Lock Log` and `button/Show Log` |
-| Finger rights (in the finger dialog) | `text_sensor/Access Entries`, `text_sensor/Access Program`, `text_sensor/Access Event`, `text/Access Key`, `select/Access Rights`, `text/Access Program Text`, `button/Save Access`, `button/Remove Access`, `button/Read Access` | all of them except `text_sensor/Access Event` (which adds the reason of a denied finger) |
+| Finger rights (in the finger dialog) | `text_sensor/Access Entries`, `text_sensor/Access Program`, `text_sensor/Access Event`, `text/Access Key`, `select/Access Rights`, `text/Access Program Text`, `button/Save Access`, `button/Read Access` | all of them except `text_sensor/Access Event` (which adds the reason of a denied finger) |
 | Fingerprints | `text_sensor/Finger Event`, `text/Finger Names`, `number/Finger ID`, `number/Num Scans`, `button/Enroll`, `button/Cancel enroll`, `button/Remove finger`, `button/Remove all`, `sensor/Fingerprint Count`, `sensor/Fingerprint Capacity`, `sensor/Fingerprint Security Level`, `sensor/Fingerprint Last Finger ID`, `sensor/Fingerprint Last Confidence`, `select/State`, `select/Color`, `button/Set Color` | `text_sensor/Finger Event`, `number/Finger ID` and `button/Enroll` |
 | Firmware | `text/Firmware URL`, `button/Firmware Update` (URL update); `ota: - platform: web_server` (upload, no entity) | either |
 
@@ -249,9 +249,10 @@ All take an optional `id:`; all values except `unknown` can be templated with `!
 - **Home Assistant users are a policy, not authentication:** the ESP cannot check who calls a Home Assistant
   action. An action like `open_as` with a `who` variable (commented out in
   [`example_web_ui.yaml`](example_web_ui.yaml)) applies the rights of `ha:<who>`, but anyone who may call the
-  action can pass any name. The web UI does not edit `ha:<name>` entries: manage them from Home Assistant with
-  `eqiva_access.set` / `eqiva_access.remove` - in the example through the entities "Access Key", "Access Rights",
-  "Access Program Text" and the buttons "Save Access" / "Remove Access" / "Read Access".
+  action can pass any name. The web UI does not edit `ha:<name>` entries: manage them from Home Assistant through
+  the example's entities "Access Key", "Access Rights" and "Access Program Text" and the buttons "Save Access" /
+  "Remove Access" / "Read Access" (they run `eqiva_access.set` / `eqiva_access.remove` / `eqiva_access.request`),
+  or with an own API action.
 - **Home Assistant shows states up to 255 characters:** `Access Entries` with many or long keys (about 20
   entries like `finger:12=P`) and `Access Program` with a full week of periods can exceed it; Home Assistant
   then ignores the state, the web UI still gets it, and the ESP logs a warning.
