@@ -1,0 +1,192 @@
+# The lock directly in Apple Home, without Home Assistant in between (component homekit_lock).
+# - Open the ESP's web page: pair the lock first (setup wizard), then Settings -> Apple Home shows the QR code for
+#   the Home app. The accessory is not certified by Apple, so iOS asks for a confirmation ("Add anyway").
+# - Access from outside and automations need a home hub (HomePod or Apple TV).
+# - HomeKit "unlock" only unlocks. With open_on_unlock: true it also pulls the latch (the door opens).
+# - HomeKit shows the state the lock reports: "locking..." until it is locked, and back to the real state
+#   if the lock does not follow within command_timeout.
+# - secrets.yaml needs: wifi_ssid, wifi_password, api_encryption_key, web_username, web_password
+# - Copy web_ui/eqiva-ui.js next to this YAML. All parts of the web UI: example_web_ui.yaml.
+
+esphome:
+  name: eqiva-homekit
+  friendly_name: Front Door
+
+esp32:
+  variant: ESP32S3
+  board: seeed_xiao_esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+# Optional: Home Assistant can stay connected at the same time.
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    encryption: {}
+
+web_server:
+  port: 80
+  version: 3
+  local: false
+  js_url: ""
+  js_include: eqiva-ui.js
+  # The page can open the door and shows the HomeKit code: keep the login.
+  auth:
+    username: !secret web_username
+    password: !secret web_password
+    type: digest
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  on_connect:
+    - esp32_ble_tracker.start_scan:
+        continuous: true
+    - eqiva_key_ble.connect:
+        mac_address: !lambda 'return id(mac_address).state;'
+        user_id: !lambda 'return id(user_id).state;'
+        user_key: !lambda 'return id(user_key).state;'
+  on_disconnect:
+    - esp32_ble_tracker.stop_scan:
+
+external_components:
+  - source: github://digaus/esphome-components-eqiva
+
+homekit_lock:
+  lock_id: door_lock
+  name: Front Door                 # name in Apple Home, default: friendly_name
+  # setup_code: "XXX-XX-XXX"       # your own fixed code; without it the device generates one for every pairing
+  low_battery: low_battery         # optional
+  # open_on_unlock: false
+  # command_timeout: 20s
+  # port: 51827
+  # max_connections: 8
+
+esp32_ble_tracker:
+  scan_parameters:
+    window: 300ms
+    continuous: false
+
+eqiva_ble:
+
+eqiva_key_ble:
+  id: key_ble
+  on_pair_success:
+    - text.set: {id: mac_address, value: !lambda 'return mac;'}
+    - number.set: {id: user_id, value: !lambda 'return user_id;'}
+    - text.set: {id: user_key, value: !lambda 'return user_key;'}
+
+time:
+  - platform: sntp
+    on_time:
+      - seconds: 0
+        minutes: /4
+        then:
+          - eqiva_key_ble.status:
+
+globals:
+  - id: was_locked
+    type: bool
+    initial_value: 'false'
+
+lock:
+  - platform: template
+    id: door_lock
+    name: "Lock"
+    icon: "mdi:lock"
+    lambda: |-
+      const std::string &state = id(lock_state).state;
+      if (state == "LOCKED") {
+        id(was_locked) = true;
+        return LOCK_STATE_LOCKED;
+      }
+      if (state == "UNLOCKED" || state == "OPENED") {
+        id(was_locked) = false;
+        return LOCK_STATE_UNLOCKED;
+      }
+      if (state == "MOVING")
+        return id(was_locked) ? LOCK_STATE_UNLOCKING : LOCK_STATE_LOCKING;
+      if (state == "UNKNOWN")
+        return LOCK_STATE_JAMMED;
+      return {};  // nothing reported yet: "unknown" in Apple Home
+    lock_action:
+      - eqiva_key_ble.lock:
+    unlock_action:
+      - eqiva_key_ble.unlock:
+    open_action:
+      - eqiva_key_ble.open:
+
+text_sensor:
+  - platform: homekit_lock
+    setup_uri:
+      name: "HomeKit Setup"        # the web UI shows it as a QR code
+  - platform: eqiva_key_ble
+    lock_status:
+      id: lock_state
+      name: "Lock State"
+    low_battery:
+      id: low_battery
+      name: "Low Battery"
+    lock_ble_state:
+      name: "Lock BLE State"
+
+text:
+  - platform: template
+    id: card_key
+    name: "Pairing Card Key"
+    mode: text
+    optimistic: true
+  - platform: template
+    id: mac_address
+    name: "Mac Address"
+    mode: text
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: user_key
+    name: "User Key"
+    mode: text
+    optimistic: true
+    restore_value: true
+
+number:
+  - platform: template
+    id: user_id
+    name: "User ID"
+    mode: box
+    min_value: 0
+    max_value: 7
+    step: 1
+    optimistic: true
+    restore_value: true
+
+button:
+  - platform: template
+    name: "Pair"
+    on_press:
+      - eqiva_key_ble.pair:
+          card_key: !lambda 'return id(card_key).state;'
+  - platform: template
+    name: "Connect"
+    on_press:
+      - eqiva_key_ble.connect:
+          mac_address: !lambda 'return id(mac_address).state;'
+          user_id: !lambda 'return id(user_id).state;'
+          user_key: !lambda 'return id(user_key).state;'
+  - platform: template
+    name: "Restart HomeKit"
+    entity_category: config
+    on_press:
+      - homekit_lock.restart:
+  - platform: template
+    name: "Reset HomeKit"
+    entity_category: config
+    on_press:
+      - homekit_lock.reset_pairings:
