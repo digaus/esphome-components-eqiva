@@ -4,6 +4,7 @@
    commands go to POST /<domain>/<entity name>/<action>. The names in N must match the YAML.
    Cards, tiles, tabs and wizard steps of parts the YAML does not have stay hidden (F); the texts are in
    English (default) and German (TXT), chosen by the browser language or under Settings -> Device.
+   Settings -> Apple Home: QR code of the component homekit_lock.
    Settings -> Firmware: upload a .bin (ota platform web_server) and/or "Firmware URL" (http_request). */
 (() => {
 'use strict';
@@ -47,6 +48,8 @@ const N = {
   accEntries: 'text_sensor/Access Entries', accProgram: 'text_sensor/Access Program', accEvent: 'text_sensor/Access Event',
   accKey: 'text/Access Key', accRights: 'select/Access Rights', accProgText: 'text/Access Program Text',
   bAccSave: 'button/Save Access', bAccRead: 'button/Read Access',
+  // Apple Home (component homekit_lock, optional): content of the HomeKit QR code, "PAIRED" once paired
+  hkSetup: 'text_sensor/HomeKit Setup', bHkRestart: 'button/Restart HomeKit', bHkReset: 'button/Reset HomeKit',
   // Firmware (optional): download from "Firmware URL" (ota platform http_request). The upload (ota platform
   // web_server, POST /update) has no entity; the web server's first ping says "ota": true.
   fwUrl: 'text/Firmware URL', bFwUpdate: 'button/Firmware Update',
@@ -212,6 +215,9 @@ input[type="time"].input { -webkit-appearance: none; appearance: none; display: 
 .nav button { background: none; border: 0; color: var(--muted); font-size: 12px; font-weight: 650; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 0 9px; cursor: pointer; }
 .nav button[aria-current="page"] { color: var(--accent); }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 30; background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600; width: max-content; max-width: min(440px, calc(100% - 32px)); box-shadow: var(--shadow); }
+.hk { display: grid; gap: 12px; text-align: center; }
+.hk .qr { width: 100%; border-radius: 14px; background: #fff; }
+.hk .code { display: block; font-size: 34px; line-height: 1.2; font-weight: 700; letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
 dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
 dl.kv dt { color: var(--muted); }
 dl.kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
@@ -664,6 +670,21 @@ const TXT = {
     accSaved: 'Access saved.',
     fpNameCount: (n) => `${n} / 24 characters`,
     fpSaved: 'Name and access saved.',
+    hkOpen: 'not set up',
+    hkPaired: 'set up',
+    hkCode: 'Setup code',
+    hkHow: 'In the Home app: + → Add Accessory, then scan the QR code. If this page is open on the same iPhone: “More options”, choose the lock and enter the code.',
+    hkOnce: 'The lock is not certified by Apple, so iOS asks for a confirmation.',
+    hkPairedHint: 'The lock is in Apple Home. More people get access there by inviting them to the home.',
+    hkNewCode: 'Generate a new code',
+    hkNewCodeDone: 'HomeKit restarted with a new code.',
+    hkRestart: 'Restart HomeKit',
+    hkRestartDone: 'HomeKit restarted.',
+    hkReset: 'Reset Apple Home',
+    hkResetTitle: 'Reset Apple Home?',
+    hkResetText: 'The ESP forgets all Apple devices. The lock can then be added again with a QR code.',
+    hkResetWarn: 'Also remove the lock in the Home app, it stays there as “No Response”.',
+    hkResetDone: 'Apple Home was reset.',
     firmware: 'Firmware',
     fwFile: 'Upload a file',
     fwChoose: 'Choose file',
@@ -1032,6 +1053,21 @@ const TXT = {
     accSaved: 'Zugang gespeichert.',
     fpNameCount: (n) => `${n} / 24 Zeichen`,
     fpSaved: 'Name und Zugang gespeichert.',
+    hkOpen: 'nicht eingerichtet',
+    hkPaired: 'eingerichtet',
+    hkCode: 'Setup-Code',
+    hkHow: 'In der Home-App: + → „Gerät hinzufügen“, dann den QR-Code scannen. Ist diese Seite auf demselben iPhone offen: „Weitere Optionen“, das Schloss wählen und den Code eingeben.',
+    hkOnce: 'Das Schloss ist nicht von Apple zertifiziert, deshalb fragt iOS noch einmal nach.',
+    hkPairedHint: 'Das Schloss ist in Apple Home. Weitere Personen bekommen dort Zugriff, indem du sie in das Zuhause einlädst.',
+    hkNewCode: 'Neuen Code erzeugen',
+    hkNewCodeDone: 'HomeKit neu gestartet, neuer Code erzeugt.',
+    hkRestart: 'HomeKit neu starten',
+    hkRestartDone: 'HomeKit neu gestartet.',
+    hkReset: 'Apple Home zurücksetzen',
+    hkResetTitle: 'Apple Home zurücksetzen?',
+    hkResetText: 'Der ESP vergisst alle Apple-Geräte. Danach lässt sich das Schloss mit einem QR-Code neu hinzufügen.',
+    hkResetWarn: 'Entferne das Schloss auch in der Home-App, dort bleibt es sonst mit „Keine Antwort“ stehen.',
+    hkResetDone: 'Apple Home wurde zurückgesetzt.',
     firmware: 'Firmware',
     fwFile: 'Datei hochladen',
     fwChoose: 'Datei wählen',
@@ -1122,6 +1158,7 @@ const F = {
   finger: () => known(N.fpEvent) && known(N.fpId) && known(N.bFpEnroll),
   accesses: () => known(N.accEntries) && known(N.accProgram) && known(N.accKey) && known(N.accRights)
     && known(N.accProgText) && known(N.bAccSave) && known(N.bAccRead),
+  homekit: () => known(N.hkSetup),
   fwUpload: () => meta.ota === true,
   fwUrl: () => known(N.fwUrl) && known(N.bFwUpdate),
 };
@@ -2206,6 +2243,7 @@ function renderEinstellungen() {
     <div class="field"><span class="label">${tr.language}</span>
       <div class="seg" role="group" aria-label="${tr.language}">${['auto', ...LANG_CODES].map((l) => `<button data-a="lang" data-v="${l}" aria-pressed="${langPref === l}">${l === 'auto' ? tr.langAuto : LANG_NAMES[l]}</button>`).join('')}</div></div>
   </section>
+  ${F.homekit() ? renderHomekitCard() : ''}
   ${F.log() ? renderLogCard() : ''}
   ${F.fwUpload() || F.fwUrl() ? renderFirmwareCard() : ''}`;
 }
@@ -2250,6 +2288,58 @@ function renderLogCard() {
       : list.length ? `<ul class="log-list">${rows}</ul>` : `<p class="hint">${tr.logEmpty}</p>`}
     <div class="row">${list.length > 8 ? `<button class="btn sm" data-a="logMore">${LOG.expanded ? tr.less : tr.showAll(list.length)}</button>` : ''}
       ${known(N.bLogRead) ? `<button class="btn sm ghost" data-a="logRead" ${off}>${tr.readFromLock}</button>` : ''}</div>
+  </section>`;
+}
+
+/* ---------- Apple Home (Settings) ----------
+   "HomeKit Setup" is the content of the QR code, always 20 characters: X-HM://, 9 base 36 digits (the setup code is
+   in the lower 27 bits) and a 4 character id. That is exactly a version 1 QR code (21 x 21) with error correction M. */
+function qrPath(text) {   // 20 characters of the QR alphabet -> SVG path of the dark modules
+  const n = 21; const ABC = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
+  let bits = '0010' + '000010100';   // alphanumeric mode, length 20
+  for (let i = 0; i < 20; i += 2) bits += (ABC.indexOf(text[i]) * 45 + ABC.indexOf(text[i + 1])).toString(2).padStart(11, '0');
+  bits = bits.padEnd(128, '0');
+  const data = bits.match(/.{8}/g).map((b) => parseInt(b, 2));
+  // 10 Reed-Solomon bytes over GF(256), polynomial 0x11d
+  const mul = (a, b) => { let x = 0; for (; b; b >>= 1) { if (b & 1) x ^= a; a = (a << 1) ^ (a & 128 ? 0x11d : 0); } return x; };
+  let gen = [1];
+  for (let i = 0, root = 1; i < 10; i++, root = mul(root, 2)) gen = [...gen, 0].map((c, k) => c ^ (k ? mul(gen[k - 1], root) : 0));
+  const rest = [...data, ...Array(10).fill(0)];
+  for (let i = 0; i < 16; i++) { const f = rest[i]; gen.forEach((g, k) => { rest[i + k] ^= mul(g, f); }); }
+  const stream = [...data, ...rest.slice(16)].map((b) => b.toString(2).padStart(8, '0')).join('');
+  const grid = Array.from({ length: n }, () => Array(n).fill(null));
+  for (const [y0, x0] of [[0, 0], [0, n - 7], [n - 7, 0]]) {   // finder patterns with their light border
+    for (let y = -1; y < 8; y++) for (let x = -1; x < 8; x++) {
+      if (grid[y0 + y] && x0 + x >= 0 && x0 + x < n) { const d = Math.max(Math.abs(y - 3), Math.abs(x - 3)); grid[y0 + y][x0 + x] = +(d !== 2 && d < 4); }
+    }
+  }
+  for (let i = 8; i < n - 8; i++) grid[6][i] = grid[i][6] = +(i % 2 === 0);   // timing
+  [...'101010000010010'].forEach((f, i) => {   // format, twice: level M, mask 0
+    if (i < 8) grid[8][i < 6 ? i : i + 1] = +f; else grid[i === 8 ? 7 : 14 - i][8] = +f;
+    if (i < 7) grid[n - 1 - i][8] = +f; else grid[8][n - 15 + i] = +f;
+  });
+  grid[n - 8][8] = 1;
+  let k = 0;   // data: two columns at a time from the right, up and down in turns
+  for (let right = n - 1, up = true; right > 0; right -= right === 8 ? 3 : 2, up = !up) {
+    for (let i = 0; i < n; i++) for (const x of [right, right - 1]) {
+      const y = up ? n - 1 - i : i;
+      if (grid[y][x] === null) grid[y][x] = +stream[k++] ^ +((y + x) % 2 === 0);
+    }
+  }
+  return grid.map((row, y) => row.map((d, x) => (d ? `M${x} ${y}h1v1h-1z` : '')).join('')).join('');
+}
+function renderHomekitCard() {
+  const uri = st(N.hkSetup); const open = uri.startsWith('X-HM://');
+  const code = open ? String(parseInt(uri.slice(7, 16), 36) % 2 ** 27).padStart(8, '0').replace(/(...)(..)(...)/, '$1-$2-$3') : '';
+  const restart = known(N.bHkRestart) ? `<button class="btn" data-a="restartHk">${ico('refresh', 18)} ${open ? tr.hkNewCode : tr.hkRestart}</button>` : '';
+  return `<section class="card" data-card="homekit" aria-label="Apple Home">
+    <div class="card-head"><h2>Apple Home</h2><span class="chip ${open ? '' : 'ok'}">${open ? tr.hkOpen : tr.hkPaired}</span></div>
+    ${open ? `<div class="hk">${/^X-HM:..[0-9A-Z]{13}$/.test(uri) ? `<svg class="qr" viewBox="-2 -2 25 25" shape-rendering="crispEdges" role="img" aria-label="QR-Code"><path d="${qrPath(uri)}" fill="#000"/></svg>` : ''}
+      <div><span class="label">${tr.hkCode}</span><strong class="code mono">${code}</strong></div></div>
+    ${restart}
+    <p class="hint">${tr.hkHow}</p><p class="hint">${tr.hkOnce}</p>` : `<p class="hint">${tr.hkPairedHint}</p>
+    ${restart}
+    ${known(N.bHkReset) ? `<button class="btn danger" data-a="resetHk">${ico('trash', 18)} ${tr.hkReset}</button>` : ''}`}
   </section>`;
 }
 
@@ -2548,13 +2638,14 @@ function renderDialog() {
     document.getElementById('fd-cancel').focus();
     return;
   }
-  if (S.resetConfirm) {
+  if (S.resetConfirm) {   // true: the connection to the lock, 'hk': Apple Home
+    const [title, text, warn] = S.resetConfirm === 'hk' ? [tr.hkResetTitle, tr.hkResetText, tr.hkResetWarn] : [tr.resetTitle, tr.resetText, tr.resetWarn];
     box.innerHTML = `<div class="overlay" data-a="resetCancelBg">
     <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="rd-t">
-      <div class="sheet-head"><h3 id="rd-t">${tr.resetTitle}</h3>
+      <div class="sheet-head"><h3 id="rd-t">${title}</h3>
         <button class="icon-btn" data-a="resetCancel" aria-label="${tr.cancel}">${ico('x', 18)}</button></div>
-      <p>${tr.resetText}</p>
-      <div class="note warn">${ico('warn', 20)}<p>${tr.resetWarn}</p></div>
+      <p>${text}</p>
+      <div class="note warn">${ico('warn', 20)}<p>${warn}</p></div>
       <div class="row"><button class="btn grow" data-a="resetCancel" id="rd-cancel">${tr.cancel}</button><button class="btn danger solid grow" data-a="resetConfirm">${tr.reset}</button></div>
     </div></div>`;
     document.getElementById('rd-cancel').focus();
@@ -3035,8 +3126,15 @@ function bindEvents() {
       }
       case 'pairCancel': case 'pairCancelBg': S.pairConfirm = null; renderDialog(); return;
       case 'resetLock': S.resetConfirm = true; renderDialog(); return;
+      case 'restartHk': run(st(N.hkSetup) === 'PAIRED' ? tr.hkRestartDone : tr.hkNewCodeDone, () => press(N.bHkRestart)); return;
+      case 'resetHk': S.resetConfirm = 'hk'; renderDialog(); return;
       case 'resetCancel': case 'resetCancelBg': S.resetConfirm = false; renderDialog(); return;
       case 'resetConfirm':
+        if (S.resetConfirm === 'hk') {
+          S.resetConfirm = false; renderDialog();
+          press(N.bHkReset).then(() => toast(tr.hkResetDone)).catch((e) => toast(tr.error(e.message)));
+          return;
+        }
         S.resetConfirm = false; renderDialog();
         press(N.bReset).then(() => {
           toast(tr.resetDone);

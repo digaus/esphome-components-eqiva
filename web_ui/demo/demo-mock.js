@@ -5,11 +5,12 @@
    the firmware (no js_include references it) and it never calls the network: the original fetch /
    EventSource / XMLHttpRequest are not kept, unknown requests are answered locally (404 / onerror).
    Query parameters of the page:
-     set=<sets joined by +>  entity sets; absent: finger+fw+demo, empty (set=): none
+     set=<sets joined by +>  entity sets; absent: finger+fw+homekit+demo, empty (set=): none
        finger    fingerprint_grow device (fingerprint.yaml): 3 fingers, 2 of them named, and the access entries
                  of eqiva_access (example_web_ui.yaml pairs them): finger:1 Permanent, finger:2 Timed,
                  finger:3 Blocked (fingers only: the web UI edits no other keys; the mock accepts any key)
        fw        ota platforms web_server (upload, ping "ota": true) and http_request ("Firmware URL")
+       homekit   component homekit_lock: QR code for Apple Home (mode "hkpaired": already added)
        demo      title "Front Door", no "Write timeout" warning in the log stream (it would show a toast)
        live      like demo, title "Demo" (the public live demo)
        noshelly  YAML without the shelly_dw component
@@ -29,6 +30,7 @@
        fpfail      enrolling a finger fails after the last scan
        fwbusy      the firmware upload is refused as busy
        fwnolog     the update from "Firmware URL" writes no log lines
+       hkpaired    (set homekit) the lock is already in Apple Home
      stream=<seconds>         the stream drops after this time (tests reconnects); default 0 = never
      shot=<name>              screenshot step of web_ui/dev/shots.js (not read here)
    window.__mockPosts lists "<METHOD> <url>" of every request the page made. */
@@ -39,14 +41,14 @@
 const query = new URLSearchParams(location.search);
 // "+" in a query decodes to a space: accept "+", space and "," as separators.
 const words = (v) => (v || '').split(/[+ ,]/).filter(Boolean);
-const SET_NAMES = ['noshelly', 'nomac', 'minimal', 'finger', 'fw', 'demo', 'live'];
+const SET_NAMES = ['noshelly', 'nomac', 'minimal', 'finger', 'fw', 'homekit', 'demo', 'live'];
 const MODE_NAMES = ['noread', 'slowsave', 'nolog', 'skippage', 'relockfail', 'dropfirst', 'unpaired', 'pairnoscan',
-  'fpmatch', 'fpdenied', 'fpfail', 'fwbusy', 'fwnolog'];
+  'fpmatch', 'fpdenied', 'fpfail', 'fwbusy', 'fwnolog', 'hkpaired'];
 const SETS = new Set(query.has('set') ? words(query.get('set')).filter((s) => {
   if (SET_NAMES.includes(s)) return true;
   console.warn(`demo-mock: unknown set "${s}" ignored`);
   return false;
-}) : ['finger', 'fw', 'demo']);
+}) : ['finger', 'fw', 'homekit', 'demo']);
 if (SETS.has('live')) SETS.add('demo');
 let MODE = query.get('mode') || '';
 if (MODE && !MODE_NAMES.includes(MODE)) { console.warn(`demo-mock: unknown mode "${MODE}" ignored`); MODE = ''; }
@@ -157,6 +159,10 @@ if (SETS.has('finger')) {   // fingerprint_grow device (fingerprint.yaml): 3 fin
 }
 if (SETS.has('fw')) {   // ota platforms web_server (upload) and http_request ("Firmware URL" + "Firmware Update")
   STATES = STATES.concat([['text/Firmware URL', '', null], ['button/Firmware Update', null, null]]);
+}
+if (SETS.has('homekit')) {   // component homekit_lock: not in Apple Home yet; mode "hkpaired": already added
+  STATES = STATES.concat([['text_sensor/HomeKit Setup', MODE === 'hkpaired' ? 'PAIRED' : 'X-HM://0062ZWRSYDEMO', null],
+    ['button/Restart HomeKit', null, null], ['button/Reset HomeKit', null, null]]);
 }
 
 // What the device "has now": the listing at every connect sends these, like the real device (a reconnect
@@ -470,6 +476,11 @@ function handlePost(path, params) {
       steps.push([4.0, () => L('\x1b[0;32m[I][http_request.ota:216]: Update complete\x1b[0m')], [4.1, () => restart()]);
     }
     steps.forEach(([delay, fn]) => after(delay, fn));
+  } else if (path === '/button/Reset HomeKit/press' || path === '/button/Restart HomeKit/press') {
+    // a new setup code (demo: only the last digits change); a restart keeps the pairing
+    if (path.includes('Reset') || current.get('text_sensor/HomeKit Setup').value !== 'PAIRED') {
+      publish('text_sensor/HomeKit Setup', `X-HM://0062P${Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, '0')}DEMO`);
+    }
   } else if (path === '/button/Reset Lock Connection/press') {
     ['text/Mac Address', 'text/User Key', 'text/Pairing Card Key'].forEach((ent) => publish(ent, ''));
     publish('text_sensor/Lock BLE State', 'IDLE');
