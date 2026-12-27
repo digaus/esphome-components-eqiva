@@ -1,6 +1,6 @@
 # ESPHome components for eQ-3 eqiva Bluetooth Smart locks
 
-[![Live demo](https://img.shields.io/badge/live%20demo-web%20UI-2ea44f)](https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+demo+live) [![ESPHome](https://img.shields.io/badge/ESPHome-tested%202026.12-18bcf2)](https://esphome.io) [![Web UI demo](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml/badge.svg)](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml) [![License](https://img.shields.io/badge/license-ESPHome%20License-blue)](LICENSE)
+[![Live demo](https://img.shields.io/badge/live%20demo-web%20UI-2ea44f)](https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+homekit+demo+live) [![ESPHome](https://img.shields.io/badge/ESPHome-tested%202026.12-18bcf2)](https://esphome.io) [![Web UI demo](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml/badge.svg)](https://github.com/digaus/esphome-components-eqiva/actions/workflows/pages.yml) [![License](https://img.shields.io/badge/license-ESPHome%20License-blue)](LICENSE)
 
 Control an eQ-3 eqiva Bluetooth Smart door lock from an ESP32 with [ESPHome](https://esphome.io): lock, unlock
 and open it, pair it with its key card, manage its users and schedules, read its log - from Home Assistant or
@@ -16,7 +16,7 @@ closed (night lock), and an optional fingerprint sensor can open the door.
 </table>
 
 <p align="center">
-<b><a href="https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+demo+live">▶ Try the live demo</a></b><br>
+<b><a href="https://digaus.github.io/esphome-components-eqiva/demo/?set=finger+fw+homekit+demo+live">▶ Try the live demo</a></b><br>
 <sub>simulated device, runs in your browser</sub>
 </p>
 
@@ -36,6 +36,8 @@ closed (night lock), and an optional fingerprint sensor can open the door.
 - **Access entries:** `eqiva_access` gives every opener the ESP checks itself (fingerprint, Home Assistant user)
   its own rights - permanent, timed with an own week program, or blocked.
 - **Door sensor:** `shelly_dw` reads a Shelly BLU Door/Window (BTHome v2, unencrypted), MAC changeable at runtime.
+- **Apple Home:** `homekit_lock` shows the lock directly in Apple Home, without Home Assistant or a bridge in
+  between.
 - **Web UI** ([`web_ui/eqiva-ui.js`](web_ui/eqiva-ui.js)) embedded in the firmware: lock control with an animated
   lock, pairing wizard, users and access times, schedules (night lock of the ESP, auto-relock of the lock),
   log, door sensor, mounting, fingerprints with their rights and access times, and firmware updates. English and
@@ -47,6 +49,7 @@ closed (night lock), and an optional fingerprint sensor can open the door.
 flowchart LR
   HA["Home Assistant"] -- "native API" --> ESP["ESP32 + ESPHome<br/>eqiva_key_ble"]
   B["Browser<br/>web UI"] -- "HTTP + SSE" --> ESP
+  A["Apple Home"] -- "HomeKit (HAP)" --> ESP
   ESP -- "BLE, AES-128" --> L["eQ-3 eqiva lock"]
   S["Shelly BLU Door/Window"] -- "BTHome v2" --> ESP
   F["Fingerprint sensor"] -- "UART" --> ESP
@@ -103,7 +106,8 @@ from `/events`, commands as `POST /<domain>/<name>/<action>`), so it needs no in
 It replaces the old `www.js` / `style.css` of this repository, which were removed.
 
 Installation: copy `web_ui/eqiva-ui.js` next to your YAML (Home Assistant: `/config/esphome/eqiva-ui.js`) and
-configure the web server like this:
+configure the web server like this. With little flash left (4 MB boards) take
+[`web_ui/eqiva-ui.min.js`](web_ui/eqiva-ui.min.js) instead: the same UI, minified, saves about 17 KB of flash.
 
 ```yaml
 web_server:
@@ -111,7 +115,7 @@ web_server:
   version: 3
   local: false        # do not embed ESPHome's own interface (about 78 KB of flash)
   js_url: ""          # load nothing from the internet
-  js_include: eqiva-ui.js
+  js_include: eqiva-ui.js   # or eqiva-ui.min.js
   auth:               # recommended: the page can open the door
     username: !secret web_username
     password: !secret web_password
@@ -132,10 +136,10 @@ web_server:
 > A firmware image contains your Wi-Fi credentials - do not host it publicly.
 
 > [!NOTE]
-> **Flash:** the UI takes about 61 KB (gzip). [`example_web_ui.yaml`](example_web_ui.yaml) with every part
-> (fingerprint sensor, access entries and both firmware update paths included) uses about 1.75 MB, 95.4 % of the
+> **Flash:** the UI takes about 63 KB (gzip), minified 46 KB; `homekit_lock` adds about 68 KB. [`example_web_ui.yaml`](example_web_ui.yaml) with every part
+> (fingerprint sensor, access entries and both firmware update paths, but not `homekit_lock`) uses about 1.75 MB, 95.4 % of the
 > 1.8 MB app partition of a 4 MB ESP32 - fine for the example, but little room for more components. Boards with 8 MB
-> flash, or leaving out optional parts, give more room.
+> flash, the minified UI, or leaving out optional parts give more room.
 
 ### Entity names
 
@@ -149,7 +153,7 @@ Parts whose entities are missing are hidden, so a YAML without, for example, a d
 sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them.
 
 <details>
-<summary>Entity names per UI part (14 parts)</summary>
+<summary>Entity names per UI part (15 parts)</summary>
 
 | Part | Entities (`domain/name`) | Shown when present |
 |---|---|---|
@@ -165,6 +169,7 @@ sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them.
 | Access times | `text_sensor/User Program`, `text/User Program Text`, `button/Read User Program`, `button/Save User Program` | `text_sensor/User Program`, `button/Read User Program` and `number/Admin User Slot` |
 | Log | `text_sensor/Lock Log`, `text_sensor/Last Log Entry`, `button/Read Log`, `button/Show Log`, `switch/Log Auto Read` | `text_sensor/Lock Log` and `button/Show Log` |
 | Finger rights (in the finger dialog) | `text_sensor/Access Entries`, `text_sensor/Access Program`, `text_sensor/Access Event`, `text/Access Key`, `select/Access Rights`, `text/Access Program Text`, `button/Save Access`, `button/Read Access` | all of them except `text_sensor/Access Event` (which adds the reason of a denied finger) |
+| Apple Home | `text_sensor/HomeKit Setup`, `button/Restart HomeKit`, `button/Reset HomeKit` | `text_sensor/HomeKit Setup` |
 | Fingerprints | `text_sensor/Finger Event`, `text/Finger Names`, `number/Finger ID`, `number/Num Scans`, `button/Enroll`, `button/Cancel enroll`, `button/Remove finger`, `button/Remove all`, `sensor/Fingerprint Count`, `sensor/Fingerprint Capacity`, `sensor/Fingerprint Security Level`, `sensor/Fingerprint Last Finger ID`, `sensor/Fingerprint Last Confidence`, `select/State`, `select/Color`, `button/Set Color` | `text_sensor/Finger Event`, `number/Finger ID` and `button/Enroll` |
 | Firmware | `text/Firmware URL`, `button/Firmware Update` (URL update); `ota: - platform: web_server` (upload, no entity) | either |
 
@@ -366,6 +371,74 @@ after an opening, e.g. on a tilting garage door). The action `shelly_dw.set_mac_
 empty MAC means no sensor, and the old values become unknown until the next frame. See
 [`example_shelly_dw.yaml`](example_shelly_dw.yaml).
 
+### `homekit_lock`
+
+```yaml
+homekit_lock:
+  lock_id: door_lock               # the lock entity
+  name: Front Door                 # name in Apple Home, default: friendly_name of the device
+  low_battery: low_battery         # optional: the low_battery text sensor of eqiva_key_ble
+
+text_sensor:
+  - platform: homekit_lock
+    setup_uri:
+      name: "HomeKit Setup"        # QR code in the web UI
+    # setup_code:                  # the code as text, e.g. for Home Assistant
+    #   name: "HomeKit Code"
+
+button:
+  - platform: template
+    name: "Restart HomeKit"
+    on_press:
+      - homekit_lock.restart:
+  - platform: template
+    name: "Reset HomeKit"
+    on_press:
+      - homekit_lock.reset_pairings:
+```
+
+Shows one lock entity as an accessory in Apple Home. It is a small HomeKit accessory (HAP over IP) of its own: no
+bridge, no additional task, and the crypto library is the one ESPHome's API encryption uses anyway. Complete
+example: [`example_homekit.yaml`](example_homekit.yaml).
+
+To add it: open the web UI -> Settings -> Apple Home and scan the QR code in the Home app (Add accessory), or choose
+"More options" there and enter the code. The accessory is not certified by Apple, so iOS asks for a confirmation.
+Access from outside and automations need a home hub.
+
+**Setup code:** without `setup_code:` the device generates one itself. It is only kept in RAM, works for one pairing
+and is replaced after every restart and reset ("Generate a new code" in the web UI). As long as the lock is not paired
+it is in the log and in the two text sensors (afterwards they show `PAIRED`). Whoever can read them can add the lock,
+so protect the web UI with `auth:`.
+
+In an existing YAML also give the lock and the `low_battery` text sensor an `id:`, and let the lambda of the lock end
+with `return {};`, see "State" below.
+
+<details>
+<summary>Options of <code>homekit_lock</code> (10)</summary>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `lock_id` | required | The lock entity. |
+| `setup_code` | generated | Your own fixed code, `"XXX-XX-XXX"`. Trivial codes that Apple rejects are refused. The firmware then contains only a verifier, and the code itself only if one of the text sensors shows it. |
+| `name` | `friendly_name` | Name in Apple Home (can be changed there). |
+| `low_battery` | - | A text sensor with `true` / `false`; Apple Home warns about a low battery. |
+| `open_on_unlock` | `false` | `true`: "unlock" in Apple Home pulls the latch (the lock's `open`), so the door opens. |
+| `command_timeout` | `20s` | If the lock has not reached the requested state by then, Apple Home goes back to the real state. |
+| `manufacturer`, `model` | `eQ-3`, `eqiva` | Shown in the accessory details. |
+| `port` | `51827` | TCP port. |
+| `max_connections` | `8` | Phones, tablets and home hubs connected at the same time (HomeKit expects at least 8). |
+
+</details>
+
+- **State:** Apple Home always shows the state the lock reports, never the requested one: "locking..." until the lock
+  is locked, "unknown" until the first report after a boot. The lock entity should therefore return `{}` and not
+  `LOCK_STATE_LOCKED` while nothing is known (see the example).
+- **`homekit_lock.restart`** (action, optional `id:`) closes all connections, announces the lock in the network again
+  and generates a new setup code if it is not paired (a fixed `setup_code:` stays the same). Existing pairings stay.
+- **`homekit_lock.reset_pairings`** (action, optional `id:`) forgets all pairings, e.g. after the accessory was
+  removed in Apple Home while the ESP was offline.
+- One accessory per ESP. ESP32 only.
+
 ## Examples
 
 | File | Shows |
@@ -377,6 +450,7 @@ empty MAC means no sensor, and the old values become unknown until the next fram
 | [`example_eco.yaml`](example_eco.yaml) | Power mode `eco`. |
 | [`example_eco_two_locks.yaml`](example_eco_two_locks.yaml) | Two locks in `eco` mode on one ESP32. |
 | [`example_power_mode_select.yaml`](example_power_mode_select.yaml) | Power mode switchable at runtime. |
+| [`example_homekit.yaml`](example_homekit.yaml) | The lock in Apple Home, without Home Assistant. |
 | [`example_shelly_dw.yaml`](example_shelly_dw.yaml) | Shelly BLU Door/Window with a MAC changeable at runtime. |
 
 The examples read credentials from `secrets.yaml` (`wifi_ssid`, `wifi_password`, `ap_password`,
@@ -391,12 +465,14 @@ native OTA uses the API encryption key - but `web_username` and `web_password` f
   `python3 -I web_ui/dev/serve.py 8080` ([`serve.py`](web_ui/dev/serve.py) serves only `web_ui/` and only to
   `127.0.0.1` / `localhost`) and open `http://127.0.0.1:8080/web_ui/demo/`; `http://127.0.0.1:8080/web_ui/`
   redirects to the demo like the root of the live demo. Query parameters: `set=` (entity sets `finger`, `fw`,
-  `demo`, `live`, `noshelly`, `nomac`, `minimal`, joined by `+`; default `finger+fw+demo`), `mode=` (test modes,
+  `homekit`, `demo`, `live`, `noshelly`, `nomac`, `minimal`, joined by `+`; default `finger+fw+homekit+demo`), `mode=` (test modes,
   listed in the header of `demo-mock.js`), `stream=` (seconds until a simulated reconnect).
 - [`web_ui/dev/screenshots.sh`](web_ui/dev/screenshots.sh) renders the two screenshots at the top with headless Chrome
   (`bash web_ui/dev/screenshots.sh`, macOS). [`web_ui/dev/smoke.sh`](web_ui/dev/smoke.sh) checks that every demo
   state renders (`bash web_ui/dev/smoke.sh`); it also runs in CI
   ([`Web UI demo`](.github/workflows/pages.yml)) on every PR touching `web_ui/`.
+- [`web_ui/dev/minify.sh`](web_ui/dev/minify.sh) writes `eqiva-ui.min.js` (`bash web_ui/dev/minify.sh`, needs Node.js).
+  Run it after every change of `eqiva-ui.js`; `--check` only tells whether the file is up to date.
 
 ## Troubleshooting
 

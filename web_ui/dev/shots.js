@@ -26,6 +26,7 @@
     'settings': [{ hash: 'einstellungen' }],
     'log': [{ hash: 'einstellungen' }, { click: '[data-a=logShow]' }, { crop: '[data-a=logShow]', wait: 2500 }],
     'firmware': [{ hash: 'einstellungen' }, { crop: '[data-card=firmware]' }],
+    'homekit': [{ hash: 'einstellungen' }, { crop: '[data-card=homekit]' }],
     'pairing': [{ hash: 'schloss' }],   // mock mode "unpaired": the setup wizard opens by itself
   };
   const READY = { pairing: '#wizard' };   // the element that shows the page is rendered (default: the tab bar)
