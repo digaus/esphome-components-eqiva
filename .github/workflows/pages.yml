@@ -32,7 +32,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}demo/?set=finger+fw+demo+live
+      url: ${{ steps.deployment.outputs.page_url }}demo/?set=finger+fw+homekit+demo+live
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
