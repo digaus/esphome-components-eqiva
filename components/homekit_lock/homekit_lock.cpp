@@ -90,10 +90,8 @@ static std::string tlv_error(uint8_t state, uint8_t error) {
 // --- Setup and storage -------------------------------------------------------------------------------
 
 void HomeKitLock::setup() {
-  if (sodium_init() < 0) {
-    this->mark_failed();
-    return;
-  }
+  // No sodium_init(): it opens /dev/urandom, which an ESP does not have, and aborts. ESPHome's own use of libsodium
+  // does without it as well; what is used here needs no initialisation, and random numbers come from random_bytes().
   this->identity_pref_ = global_preferences->make_preference<Identity>(fnv1_hash("homekit_lock_identity"), true);
   if (!this->identity_pref_.load(&this->identity_))
     this->create_identity_();
