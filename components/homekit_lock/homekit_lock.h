@@ -4,11 +4,14 @@
 #include <string>
 #include <vector>
 
+#include "esphome/core/defines.h"
+#ifdef USE_HOMEKIT_LOCK_DOORBELL
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#endif
 #include "esphome/components/lock/lock.h"
 #include "esphome/components/socket/socket.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
-#include "esphome/core/defines.h"
 #include "esphome/core/preferences.h"
 #if defined(USE_HOMEKIT_LOCK_BATTERY) || defined(USE_HOMEKIT_LOCK_SETUP_SENSOR)
 #include "esphome/components/text_sensor/text_sensor.h"
@@ -92,6 +95,9 @@ class HomeKitLock : public Component {
   void set_lock(lock::Lock *lock) { this->lock_ = lock; }
 #ifdef USE_HOMEKIT_LOCK_BATTERY
   void set_low_battery(text_sensor::TextSensor *sensor) { this->low_battery_ = sensor; }
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOORBELL
+  void set_doorbell(binary_sensor::BinarySensor *button) { this->doorbell_ = button; }
 #endif
   // JSON string literals, prepared by __init__.py
   void set_info(const char *name, const char *name_json, const char *manufacturer_json, const char *model_json,
@@ -177,6 +183,9 @@ class HomeKitLock : public Component {
 #ifdef USE_HOMEKIT_LOCK_BATTERY
   text_sensor::TextSensor *low_battery_{nullptr};
   bool battery_is_low_{false};
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOORBELL
+  binary_sensor::BinarySensor *doorbell_{nullptr};
 #endif
   const char *name_{""};
   const char *name_json_{""};
