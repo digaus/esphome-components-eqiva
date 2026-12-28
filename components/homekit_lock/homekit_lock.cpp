@@ -42,6 +42,7 @@ static constexpr uint32_t IID_CURRENT_STATE = 21;
 static constexpr uint32_t IID_TARGET_STATE = 22;
 static constexpr uint32_t IID_LOCK_NAME = 23;
 static constexpr uint32_t IID_LOW_BATTERY = 26;
+static constexpr uint32_t IID_DOORBELL = 29;
 
 // HAP status codes
 static constexpr int HAP_OK = 0;
@@ -126,6 +127,15 @@ void HomeKitLock::setup() {
       return;
     this->battery_is_low_ = low;
     this->notify_(IID_LOW_BATTERY);
+  });
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOORBELL
+  // The full state callback also reports the first press of a button that had no state before.
+  this->doorbell_->add_full_state_callback([this](optional<bool> /* previous */, optional<bool> pressed) {
+    if (!pressed.value_or(false))
+      return;
+    ESP_LOGD(TAG, "Doorbell");
+    this->notify_(IID_DOORBELL);
   });
 #endif
 }
@@ -267,6 +277,9 @@ void HomeKitLock::dump_config() {
                 "  Unlock also opens: %s",
                 this->name_, this->port_, this->device_id_().c_str(), YESNO(this->is_paired()),
                 YESNO(this->open_on_unlock_));
+#ifdef USE_HOMEKIT_LOCK_DOORBELL
+  LOG_BINARY_SENSOR("  ", "Doorbell", this->doorbell_);
+#endif
 }
 
 void HomeKitLock::on_shutdown() {
@@ -940,12 +953,24 @@ std::string HomeKitLock::accessories_json_() const {
   add_state(IID_LOW_BATTERY, "79", R"("pr","ev")", 1);
   out.pop_back();
 #endif
+#ifdef USE_HOMEKIT_LOCK_DOORBELL
+  // In the same accessory as the lock: on its own the Home app shows a doorbell without a camera as "Not Supported".
+  // The only event is 0, a single press.
+  out += R"(]},{"iid":28,"type":"121","characteristics":[)";
+  out += format(R"({"iid":%)" PRIu32 R"(,"type":"73","perms":["pr","ev"],"format":"uint8","minValue":0,"maxValue":2,)"
+                R"("minStep":1,"valid-values":[0],"value":%s})",
+                IID_DOORBELL, this->json_value_(IID_DOORBELL).c_str());
+#endif
   out += "]}]}]}";
   return out;
 }
 
 // Value of a readable characteristic as JSON, empty if there is none.
 std::string HomeKitLock::json_value_(uint32_t iid) const {
+#ifdef USE_HOMEKIT_LOCK_DOORBELL
+  if (iid == IID_DOORBELL)
+    return "null";  // an event, not a state: reading it must not look like somebody rings
+#endif
   int value;
   if (this->value_(iid, value))
     return format("%d", value);
@@ -983,6 +1008,11 @@ bool HomeKitLock::value_(uint32_t iid, int &value) const {
 #ifdef USE_HOMEKIT_LOCK_BATTERY
     case IID_LOW_BATTERY:
       value = this->battery_is_low_ ? 1 : 0;
+      return true;
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOORBELL
+    case IID_DOORBELL:
+      value = 0;  // single press
       return true;
 #endif
     default:

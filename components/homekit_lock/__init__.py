@@ -4,7 +4,7 @@ import re
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import lock, socket, text_sensor
+from esphome.components import binary_sensor, lock, socket, text_sensor
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -26,6 +26,7 @@ AUTO_LOAD = ["json", "noise", "socket"]  # noise: links libsodium
 CONF_LOCK_ID = "lock_id"
 CONF_SETUP_CODE = "setup_code"
 CONF_LOW_BATTERY = "low_battery"
+CONF_DOORBELL = "doorbell"
 CONF_MANUFACTURER = "manufacturer"
 CONF_MAX_CONNECTIONS = "max_connections"
 CONF_COMMAND_TIMEOUT = "command_timeout"
@@ -98,6 +99,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MANUFACTURER, default="eQ-3"): validate_name,
             cv.Optional(CONF_MODEL, default="eqiva"): validate_name,
             cv.Optional(CONF_LOW_BATTERY): cv.use_id(text_sensor.TextSensor),
+            cv.Optional(CONF_DOORBELL): cv.use_id(binary_sensor.BinarySensor),
             cv.Optional(CONF_OPEN_ON_UNLOCK, default=False): cv.boolean,
             cv.Optional(CONF_COMMAND_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_PORT, default=51827): cv.port,
@@ -138,6 +140,9 @@ async def to_code(config):
     if CONF_LOW_BATTERY in config:
         cg.add_define("USE_HOMEKIT_LOCK_BATTERY")
         cg.add(var.set_low_battery(await cg.get_variable(config[CONF_LOW_BATTERY])))
+    if CONF_DOORBELL in config:
+        cg.add_define("USE_HOMEKIT_LOCK_DOORBELL")
+        cg.add(var.set_doorbell(await cg.get_variable(config[CONF_DOORBELL])))
     cg.add(var.set_open_on_unlock(config[CONF_OPEN_ON_UNLOCK]))
     cg.add(var.set_command_timeout(config[CONF_COMMAND_TIMEOUT]))
     cg.add(var.set_port(config[CONF_PORT]))

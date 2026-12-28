@@ -64,6 +64,7 @@ homekit_lock:
   name: Front Door                 # name in Apple Home, default: friendly_name
   # setup_code: "XXX-XX-XXX"       # your own fixed code; without it the device generates one for every pairing
   low_battery: low_battery         # optional
+  # doorbell: doorbell_button      # optional: a doorbell button without a camera, see binary_sensor below
   # open_on_unlock: false
   # command_timeout: 20s
   # port: 51827
@@ -95,6 +96,15 @@ globals:
   - id: was_locked
     type: bool
     initial_value: 'false'
+
+# Doorbell button (to GND) on the ESP, together with doorbell: above
+# binary_sensor:
+#   - platform: gpio
+#     id: doorbell_button
+#     name: "Doorbell"
+#     pin: {number: GPIO3, mode: {input: true, pullup: true}, inverted: true}
+#     filters:
+#       - delayed_on: 20ms
 
 lock:
   - platform: template

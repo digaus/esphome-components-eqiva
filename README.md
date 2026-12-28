@@ -37,7 +37,7 @@ closed (night lock), and an optional fingerprint sensor can open the door.
   its own rights - permanent, timed with an own week program, or blocked.
 - **Door sensor:** `shelly_dw` reads a Shelly BLU Door/Window (BTHome v2, unencrypted), MAC changeable at runtime.
 - **Apple Home:** `homekit_lock` shows the lock directly in Apple Home, without Home Assistant or a bridge in
-  between.
+  between, optionally with a doorbell button.
 - **Web UI** ([`web_ui/eqiva-ui.js`](web_ui/eqiva-ui.js)) embedded in the firmware: lock control with an animated
   lock, pairing wizard, users and access times, schedules (night lock of the ESP, auto-relock of the lock),
   log, door sensor, mounting, fingerprints with their rights and access times, and firmware updates. English and
@@ -378,6 +378,7 @@ homekit_lock:
   lock_id: door_lock               # the lock entity
   name: Front Door                 # name in Apple Home, default: friendly_name of the device
   low_battery: low_battery         # optional: the low_battery text sensor of eqiva_key_ble
+  # doorbell: doorbell_button      # optional: a binary_sensor, rings in Apple Home when it turns on
 
 text_sensor:
   - platform: homekit_lock
@@ -414,7 +415,7 @@ In an existing YAML also give the lock and the `low_battery` text sensor an `id:
 with `return {};`, see "State" below.
 
 <details>
-<summary>Options of <code>homekit_lock</code> (10)</summary>
+<summary>Options of <code>homekit_lock</code> (11)</summary>
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -422,6 +423,7 @@ with `return {};`, see "State" below.
 | `setup_code` | generated | Your own fixed code, `"XXX-XX-XXX"`. Trivial codes that Apple rejects are refused. The firmware then contains only a verifier, and the code itself only if one of the text sensors shows it. |
 | `name` | `friendly_name` | Name in Apple Home (can be changed there). |
 | `low_battery` | - | A text sensor with `true` / `false`; Apple Home warns about a low battery. |
+| `doorbell` | - | A binary sensor (the button); every change to `ON` rings in Apple Home. See "Doorbell" below. |
 | `open_on_unlock` | `false` | `true`: "unlock" in Apple Home pulls the latch (the lock's `open`), so the door opens. |
 | `command_timeout` | `20s` | If the lock has not reached the requested state by then, Apple Home goes back to the real state. |
 | `manufacturer`, `model` | `eQ-3`, `eqiva` | Shown in the accessory details. |
@@ -433,6 +435,10 @@ with `return {};`, see "State" below.
 - **State:** Apple Home always shows the state the lock reports, never the requested one: "locking..." until the lock
   is locked, "unknown" until the first report after a boot. The lock entity should therefore return `{}` and not
   `LOCK_STATE_LOCKED` while nothing is known (see the example).
+- **Doorbell:** `doorbell:` is meant for a button without a camera. The press is sent as a doorbell event of the same
+  accessory, so no new pairing is needed. Notifications need a home hub. The Home app only has a tile and settings for
+  doorbells with video, so there is none for this one. Leave the option out if a video doorbell already rings in Apple
+  Home (e.g. Scrypted with the same button), otherwise every press notifies twice.
 - **`homekit_lock.restart`** (action, optional `id:`) closes all connections, announces the lock in the network again
   and generates a new setup code if it is not paired (a fixed `setup_code:` stays the same). Existing pairings stay.
 - **`homekit_lock.reset_pairings`** (action, optional `id:`) forgets all pairings, e.g. after the accessory was
