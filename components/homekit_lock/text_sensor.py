@@ -4,13 +4,12 @@ import esphome.config_validation as cv
 from esphome.const import ENTITY_CATEGORY_DIAGNOSTIC
 from esphome.core import CORE
 
-from . import CONF_SETUP_CODE, HomeKitLock
+from . import CONF_HOMEKIT_LOCK_ID, CONF_SETUP_CODE, HomeKitLock
 
 # What is needed to add the lock in Apple Home: "PAIRED" once it is paired.
 
 DEPENDENCIES = ["homekit_lock"]
 
-CONF_HOMEKIT_LOCK_ID = "homekit_lock_id"
 CONF_SETUP_URI = "setup_uri"
 
 CONFIG_SCHEMA = cv.All(

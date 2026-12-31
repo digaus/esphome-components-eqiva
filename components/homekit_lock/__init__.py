@@ -4,7 +4,7 @@ import re
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import binary_sensor, lock, socket, text_sensor
+from esphome.components import binary_sensor, lock, sensor, socket, text_sensor
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -27,11 +27,14 @@ CONF_LOCK_ID = "lock_id"
 CONF_SETUP_CODE = "setup_code"
 CONF_LOW_BATTERY = "low_battery"
 CONF_DOORBELL = "doorbell"
+CONF_DOOR_SENSOR = "door_sensor"
+CONF_DOOR_SENSOR_BATTERY = "door_sensor_battery"
 CONF_MANUFACTURER = "manufacturer"
 CONF_MAX_CONNECTIONS = "max_connections"
 CONF_COMMAND_TIMEOUT = "command_timeout"
 CONF_OPEN_ON_UNLOCK = "open_on_unlock"
 CONF_SRP_PARAMETERS_ID = "srp_parameters_id"
+CONF_HOMEKIT_LOCK_ID = "homekit_lock_id"  # in the platforms
 
 homekit_lock_ns = cg.esphome_ns.namespace("homekit_lock")
 HomeKitLock = homekit_lock_ns.class_("HomeKitLock", cg.Component)
@@ -82,6 +85,12 @@ def validate_name(value):
     return value
 
 
+def _validate_door_sensor(config):
+    if CONF_DOOR_SENSOR_BATTERY in config and CONF_DOOR_SENSOR not in config:
+        raise cv.Invalid("This option needs the option door_sensor", path=[CONF_DOOR_SENSOR_BATTERY])
+    return config
+
+
 def _consume_sockets(config):
     socket.consume_sockets(config[CONF_MAX_CONNECTIONS], "homekit_lock")(config)
     socket.consume_sockets(1, "homekit_lock", socket.SocketType.TCP_LISTEN)(config)
@@ -100,6 +109,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MODEL, default="eqiva"): validate_name,
             cv.Optional(CONF_LOW_BATTERY): cv.use_id(text_sensor.TextSensor),
             cv.Optional(CONF_DOORBELL): cv.use_id(binary_sensor.BinarySensor),
+            cv.Optional(CONF_DOOR_SENSOR): cv.use_id(binary_sensor.BinarySensor),  # ON: open
+            cv.Optional(CONF_DOOR_SENSOR_BATTERY): cv.use_id(sensor.Sensor),  # %
             cv.Optional(CONF_OPEN_ON_UNLOCK, default=False): cv.boolean,
             cv.Optional(CONF_COMMAND_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_PORT, default=51827): cv.port,
@@ -108,6 +119,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on([PLATFORM_ESP32, PLATFORM_HOST]),
+    _validate_door_sensor,
     _consume_sockets,
 )
 
@@ -143,6 +155,12 @@ async def to_code(config):
     if CONF_DOORBELL in config:
         cg.add_define("USE_HOMEKIT_LOCK_DOORBELL")
         cg.add(var.set_doorbell(await cg.get_variable(config[CONF_DOORBELL])))
+    if CONF_DOOR_SENSOR in config:
+        cg.add_define("USE_HOMEKIT_LOCK_DOOR_SENSOR")
+        cg.add(var.set_door_sensor(await cg.get_variable(config[CONF_DOOR_SENSOR])))
+    if CONF_DOOR_SENSOR_BATTERY in config:
+        cg.add_define("USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY")
+        cg.add(var.set_door_sensor_battery(await cg.get_variable(config[CONF_DOOR_SENSOR_BATTERY])))
     cg.add(var.set_open_on_unlock(config[CONF_OPEN_ON_UNLOCK]))
     cg.add(var.set_command_timeout(config[CONF_COMMAND_TIMEOUT]))
     cg.add(var.set_port(config[CONF_PORT]))

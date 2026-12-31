@@ -5,10 +5,13 @@
 #include <vector>
 
 #include "esphome/core/defines.h"
-#ifdef USE_HOMEKIT_LOCK_DOORBELL
+#if defined(USE_HOMEKIT_LOCK_DOORBELL) || defined(USE_HOMEKIT_LOCK_DOOR_SENSOR)
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
 #include "esphome/components/lock/lock.h"
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+#include "esphome/components/sensor/sensor.h"
+#endif
 #include "esphome/components/socket/socket.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
@@ -47,6 +50,13 @@ struct ConfigNumber {
   uint32_t hash;
   uint32_t number;
 };
+
+// Services that a switch can hide, as bits.
+enum OptionalService : uint8_t {
+  SERVICE_DOOR_SENSOR = 1 << 0,
+  SERVICE_DOORBELL = 1 << 1,
+};
+static constexpr uint8_t SERVICE_COMBINATIONS = 1 << 2;
 
 struct Session {
   std::unique_ptr<socket::Socket> socket;
@@ -99,6 +109,12 @@ class HomeKitLock : public Component {
 #ifdef USE_HOMEKIT_LOCK_DOORBELL
   void set_doorbell(binary_sensor::BinarySensor *button) { this->doorbell_ = button; }
 #endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
+  void set_door_sensor(binary_sensor::BinarySensor *sensor) { this->door_sensor_ = sensor; }
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+  void set_door_sensor_battery(sensor::Sensor *sensor) { this->door_battery_ = sensor; }
+#endif
   // JSON string literals, prepared by __init__.py
   void set_info(const char *name, const char *name_json, const char *manufacturer_json, const char *model_json,
                 const char *model, const char *firmware) {
@@ -121,6 +137,10 @@ class HomeKitLock : public Component {
   void set_max_connections(uint8_t n) { this->max_connections_ = n; }
   void set_command_timeout(uint32_t ms) { this->command_timeout_ = ms; }
   void set_open_on_unlock(bool open) { this->open_on_unlock_ = open; }
+  // The same as a setting at runtime; a lock that cannot open is unlocked.
+  void set_pull_latch(bool pull) { this->pull_latch_ = pull; }
+  // Adds a configured service to the accessory or removes it, also at runtime. Shown if nobody calls this.
+  void set_service_shown(OptionalService service, bool shown);
 
   // Closes all connections, announces the lock again and, as long as it is not paired, generates a new setup code.
   // The pairings stay.
@@ -132,6 +152,7 @@ class HomeKitLock : public Component {
  protected:
   // Storage
   void create_identity_();
+  void update_config_number_(uint32_t hash);
   void save_pairing_(size_t slot);
   void clear_pairings_();
   Pairing *find_pairing_(const std::string &id);
@@ -172,11 +193,18 @@ class HomeKitLock : public Component {
   std::string accessories_json_() const;
   std::string json_value_(uint32_t iid) const;
   bool value_(uint32_t iid, int &value) const;
+  bool hidden_(uint32_t iid) const;
   int write_(Session &s, uint32_t iid, int value);
 
   // Lock
   void on_lock_state_(lock::LockState state);
   void set_states_(uint8_t current, uint8_t target);
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
+  void on_door_state_(optional<bool> open);
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+  void on_door_battery_(float level);
+#endif
   void notify_(uint32_t iid, const Session *except = nullptr);
 
   lock::Lock *lock_{nullptr};
@@ -186,6 +214,14 @@ class HomeKitLock : public Component {
 #endif
 #ifdef USE_HOMEKIT_LOCK_DOORBELL
   binary_sensor::BinarySensor *doorbell_{nullptr};
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
+  binary_sensor::BinarySensor *door_sensor_{nullptr};
+  optional<bool> door_open_;  // empty: not known
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+  sensor::Sensor *door_battery_{nullptr};
+  bool door_battery_is_low_{false};
 #endif
   const char *name_{""};
   const char *name_json_{""};
@@ -202,13 +238,17 @@ class HomeKitLock : public Component {
   uint16_t port_{0};
   uint8_t max_connections_{8};
   bool open_on_unlock_{false};
+  bool pull_latch_{false};
   bool restart_requested_{false};
 
   Identity identity_{};
   ESPPreferenceObject identity_pref_;
   std::vector<Pairing> pairings_list_;  // MAX_PAIRINGS slots
   ESPPreferenceObject pairing_prefs_[MAX_PAIRINGS];
-  uint32_t config_number_{1};
+  uint8_t hidden_services_{0};  // OptionalService
+  uint32_t database_hashes_[SERVICE_COMBINATIONS]{};  // by hidden_services_
+  ConfigNumber config_{};  // number 0: before setup()
+  ESPPreferenceObject config_pref_;
 
   std::unique_ptr<socket::ListenSocket> server_;
   std::vector<std::unique_ptr<Session>> sessions_;

@@ -2,7 +2,7 @@
 # - Open the ESP's web page: pair the lock first (setup wizard), then Settings -> Apple Home shows the QR code for
 #   the Home app. The accessory is not certified by Apple, so iOS asks for a confirmation ("Add anyway").
 # - Access from outside and automations need a home hub (HomePod or Apple TV).
-# - HomeKit "unlock" only unlocks. With open_on_unlock: true it also pulls the latch (the door opens).
+# - HomeKit "unlock" only unlocks. With the switch "HomeKit Pull Latch" it also pulls the latch (the door opens).
 # - HomeKit shows the state the lock reports: "locking..." until it is locked, and back to the real state
 #   if the lock does not follow within command_timeout.
 # - secrets.yaml needs: wifi_ssid, wifi_password, api_encryption_key, web_username, web_password
@@ -65,7 +65,9 @@ homekit_lock:
   # setup_code: "XXX-XX-XXX"       # your own fixed code; without it the device generates one for every pairing
   low_battery: low_battery         # optional
   # doorbell: doorbell_button      # optional: a doorbell button without a camera, see binary_sensor below
-  # open_on_unlock: false
+  # door_sensor: door_status       # optional: a contact sensor in Apple Home, see shelly_dw below
+  # door_sensor_battery: door_battery  # optional: warns about a low battery of the door sensor
+  # open_on_unlock: false          # fixed setting instead of the switch pull_latch below
   # command_timeout: 20s
   # port: 51827
   # max_connections: 8
@@ -97,7 +99,7 @@ globals:
     type: bool
     initial_value: 'false'
 
-# Doorbell button (to GND) on the ESP, together with doorbell: above
+# Doorbell button (to GND) on the ESP, together with doorbell: above and the switch doorbell below
 # binary_sensor:
 #   - platform: gpio
 #     id: doorbell_button
@@ -105,6 +107,25 @@ globals:
 #     pin: {number: GPIO3, mode: {input: true, pullup: true}, inverted: true}
 #     filters:
 #       - delayed_on: 20ms
+
+# Door sensor (Shelly BLU Door/Window), together with door_sensor: above and the switch door_sensor below
+# shelly_dw:
+#   - mac_address: AA:BB:CC:DD:EE:FF
+#     door:
+#       id: door_status
+#       name: "Door"                 # ON = open
+#     battery:
+#       id: door_battery
+#       name: "Door Sensor Battery"
+
+switch:
+  - platform: homekit_lock
+    pull_latch:
+      name: "HomeKit Pull Latch"   # ON: "unlock" in Apple Home also opens the door
+    # door_sensor:                 # ON: Apple Home shows the door sensor, e.g. to lock after closing
+    #   name: "HomeKit Door Sensor"
+    # doorbell:                    # ON: the doorbell button rings in Apple Home
+    #   name: "HomeKit Doorbell"
 
 lock:
   - platform: template

@@ -29,6 +29,7 @@ static constexpr size_t RX_MAX = 4096;
 static constexpr uint8_t MAX_FAILED_ATTEMPTS = 100;
 static constexpr uint8_t CATEGORY_DOOR_LOCK = 6;
 static constexpr uint32_t UNVERIFIED_TIMEOUT_MS = 5 * 60 * 1000;  // includes typing the setup code
+static constexpr float DOOR_BATTERY_LOW = 20.0f;                  // %, up to this level the battery is low
 
 // Instance ids. They must never change for an existing characteristic.
 static constexpr uint32_t IID_IDENTIFY = 2;
@@ -38,6 +39,9 @@ static constexpr uint32_t IID_NAME = 5;
 static constexpr uint32_t IID_SERIAL_NUMBER = 6;
 static constexpr uint32_t IID_FIRMWARE = 7;
 static constexpr uint32_t IID_PROTOCOL_VERSION = 11;
+static constexpr uint32_t IID_CONTACT_STATE = 16;
+static constexpr uint32_t IID_CONTACT_FAULT = 17;
+static constexpr uint32_t IID_CONTACT_LOW_BATTERY = 18;
 static constexpr uint32_t IID_CURRENT_STATE = 21;
 static constexpr uint32_t IID_TARGET_STATE = 22;
 static constexpr uint32_t IID_LOCK_NAME = 23;
@@ -104,17 +108,19 @@ void HomeKitLock::setup() {
       this->pairings_list_[i] = p;
   }
 
-  // The database changes with the configuration only; the values in it are left out of the hash by building it
-  // before the first state.
-  const uint32_t hash = fnv1_hash(this->accessories_json_().c_str());
-  auto config_pref = global_preferences->make_preference<ConfigNumber>(fnv1_hash("homekit_lock_config"), true);
-  ConfigNumber config{};
-  if (!config_pref.load(&config) || config.hash != hash) {
-    config.hash = hash;
-    config.number = config.number % 65535 + 1;
-    config_pref.save(&config);
+  // The database changes with the configuration and the switches of the optional services only; the values in it are
+  // left out of the hash by building it before the first state.
+  this->config_pref_ = global_preferences->make_preference<ConfigNumber>(fnv1_hash("homekit_lock_config"), true);
+  if (!this->config_pref_.load(&this->config_))
+    this->config_ = {};
+  // All variants now, for set_service_shown()
+  const uint8_t hidden = this->hidden_services_;
+  for (uint8_t variant = 0; variant < SERVICE_COMBINATIONS; variant++) {
+    this->hidden_services_ = variant;
+    this->database_hashes_[variant] = fnv1_hash(this->accessories_json_().c_str());
   }
-  this->config_number_ = config.number;
+  this->hidden_services_ = hidden;
+  this->update_config_number_(this->database_hashes_[hidden]);
 
   this->update_setup_code_();
 
@@ -130,14 +136,35 @@ void HomeKitLock::setup() {
   });
 #endif
 #ifdef USE_HOMEKIT_LOCK_DOORBELL
-  // The full state callback also reports the first press of a button that had no state before.
-  this->doorbell_->add_full_state_callback([this](optional<bool> /* previous */, optional<bool> pressed) {
-    if (!pressed.value_or(false))
+  // Only a change from OFF to ON is a press, not the first state after a restart or after "unknown".
+  this->doorbell_->add_full_state_callback([this](optional<bool> previous, optional<bool> pressed) {
+    if (previous.value_or(true) || !pressed.value_or(false))
       return;
     ESP_LOGD(TAG, "Doorbell");
     this->notify_(IID_DOORBELL);
   });
 #endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
+  // The full state callback also reports that the state is not known any more.
+  this->door_sensor_->add_full_state_callback(
+      [this](optional<bool> /* previous */, optional<bool> open) { this->on_door_state_(open); });
+  if (this->door_sensor_->has_state())
+    this->on_door_state_(this->door_sensor_->state);
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+  this->door_battery_->add_on_state_callback([this](float level) { this->on_door_battery_(level); });
+  this->on_door_battery_(this->door_battery_->state);
+#endif
+}
+
+// `hash` of the accessory database: a different one than last time gets the next configuration number.
+void HomeKitLock::update_config_number_(uint32_t hash) {
+  if (this->config_.number != 0 && this->config_.hash == hash)
+    return;
+  this->config_.hash = hash;
+  this->config_.number = this->config_.number % 65535 + 1;
+  this->config_pref_.save(&this->config_);
+  global_preferences->sync();  // at once: a number that was announced must not be used again for another database
 }
 
 void HomeKitLock::create_identity_() {
@@ -274,11 +301,20 @@ void HomeKitLock::dump_config() {
                 "  Port: %u\n"
                 "  Device ID: %s\n"
                 "  Paired: %s\n"
-                "  Unlock also opens: %s",
+                "  Unlock also opens: %s\n"
+                "  Configuration number: %" PRIu32,
                 this->name_, this->port_, this->device_id_().c_str(), YESNO(this->is_paired()),
-                YESNO(this->open_on_unlock_));
+                YESNO(this->open_on_unlock_ || this->pull_latch_), this->config_.number);
 #ifdef USE_HOMEKIT_LOCK_DOORBELL
   LOG_BINARY_SENSOR("  ", "Doorbell", this->doorbell_);
+  ESP_LOGCONFIG(TAG, "    Shown: %s", YESNO((this->hidden_services_ & SERVICE_DOORBELL) == 0));
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
+  LOG_BINARY_SENSOR("  ", "Door Sensor", this->door_sensor_);
+  ESP_LOGCONFIG(TAG, "    Shown: %s", YESNO((this->hidden_services_ & SERVICE_DOOR_SENSOR) == 0));
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+  LOG_SENSOR("  ", "Door Sensor Battery", this->door_battery_);
 #endif
 }
 
@@ -325,6 +361,47 @@ void HomeKitLock::set_states_(uint8_t current, uint8_t target) {
     this->notify_(IID_TARGET_STATE);
   if (current_changed)
     this->notify_(IID_CURRENT_STATE);
+}
+
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
+void HomeKitLock::on_door_state_(optional<bool> open) {
+  // Unknown counts as open: a wrong "closed" could lock an open door
+  const bool contact_changed = open.value_or(true) != this->door_open_.value_or(true);
+  const bool fault_changed = open.has_value() != this->door_open_.has_value();
+  this->door_open_ = open;
+  if (fault_changed)
+    this->notify_(IID_CONTACT_FAULT);
+  if (contact_changed)
+    this->notify_(IID_CONTACT_STATE);
+}
+#endif
+
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+void HomeKitLock::on_door_battery_(float level) {
+  const bool low = level <= DOOR_BATTERY_LOW;  // false for NAN: not known is not low
+  if (low == this->door_battery_is_low_)
+    return;
+  this->door_battery_is_low_ = low;
+  this->notify_(IID_CONTACT_LOW_BATTERY);
+}
+#endif
+
+void HomeKitLock::set_service_shown(OptionalService service, bool shown) {
+  const uint8_t hidden = shown ? this->hidden_services_ & ~service : this->hidden_services_ | service;
+  if (hidden == this->hidden_services_)
+    return;
+  this->hidden_services_ = hidden;
+  if (this->config_.number == 0)
+    return;  // setup() follows
+  // The subscriptions stay: after a quick off and on a controller may not notice that it had to subscribe again
+  this->update_config_number_(this->database_hashes_[hidden]);
+  ESP_LOGI(TAG, "%s %s, configuration number %" PRIu32, service == SERVICE_DOORBELL ? "Doorbell" : "Contact sensor",
+           shown ? "added" : "removed", this->config_.number);
+#ifdef USE_ESP32
+  // Setting the item announces it at once: the controllers see the new number and read the database again
+  if (this->server_ != nullptr)
+    mdns_service_txt_item_set("_hap", "_tcp", "c#", to_string(this->config_.number).c_str());
+#endif
 }
 
 void HomeKitLock::notify_(uint32_t iid, const Session *except) {
@@ -415,7 +492,7 @@ void HomeKitLock::start_server_() {
 
 void HomeKitLock::publish_mdns_() {
 #ifdef USE_ESP32
-  const std::string config_number = to_string(this->config_number_);
+  const std::string config_number = to_string(this->config_.number);
   const std::string id = this->device_id_();
   const std::string setup_hash = this->setup_hash_();
   const std::string category = to_string(CATEGORY_DOOR_LOCK);
@@ -919,7 +996,7 @@ void HomeKitLock::pairings_(Session &s, const std::string &body) {
 
 std::string HomeKitLock::accessories_json_() const {
   std::string out;
-  out.reserve(1600);
+  out.reserve(2000);
   auto add_string = [&](uint32_t iid, const char *type) {
     out += format(R"({"iid":%)" PRIu32 R"(,"type":"%s","perms":["pr"],"format":"string","value":%s},)", iid, type,
                   this->json_value_(iid).c_str());
@@ -956,10 +1033,24 @@ std::string HomeKitLock::accessories_json_() const {
 #ifdef USE_HOMEKIT_LOCK_DOORBELL
   // In the same accessory as the lock: on its own the Home app shows a doorbell without a camera as "Not Supported".
   // The only event is 0, a single press.
-  out += R"(]},{"iid":28,"type":"121","characteristics":[)";
-  out += format(R"({"iid":%)" PRIu32 R"(,"type":"73","perms":["pr","ev"],"format":"uint8","minValue":0,"maxValue":2,)"
-                R"("minStep":1,"valid-values":[0],"value":%s})",
-                IID_DOORBELL, this->json_value_(IID_DOORBELL).c_str());
+  if ((this->hidden_services_ & SERVICE_DOORBELL) == 0) {
+    out += R"(]},{"iid":28,"type":"121","characteristics":[)";
+    out += format(R"({"iid":%)" PRIu32
+                  R"(,"type":"73","perms":["pr","ev"],"format":"uint8","minValue":0,"maxValue":2,)"
+                  R"("minStep":1,"valid-values":[0],"value":%s})",
+                  IID_DOORBELL, this->json_value_(IID_DOORBELL).c_str());
+  }
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
+  if ((this->hidden_services_ & SERVICE_DOOR_SENSOR) == 0) {
+    out += R"(]},{"iid":15,"type":"80","characteristics":[)";
+    add_state(IID_CONTACT_STATE, "6A", R"("pr","ev")", 1);
+    add_state(IID_CONTACT_FAULT, "77", R"("pr","ev")", 1);
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+    add_state(IID_CONTACT_LOW_BATTERY, "79", R"("pr","ev")", 1);
+#endif
+    out.pop_back();
+  }
 #endif
   out += "]}]}]}";
   return out;
@@ -968,7 +1059,7 @@ std::string HomeKitLock::accessories_json_() const {
 // Value of a readable characteristic as JSON, empty if there is none.
 std::string HomeKitLock::json_value_(uint32_t iid) const {
 #ifdef USE_HOMEKIT_LOCK_DOORBELL
-  if (iid == IID_DOORBELL)
+  if (iid == IID_DOORBELL && !this->hidden_(iid))
     return "null";  // an event, not a state: reading it must not look like somebody rings
 #endif
   int value;
@@ -996,8 +1087,24 @@ std::string HomeKitLock::json_value_(uint32_t iid) const {
   }
 }
 
+// Not part of the accessory database at the moment.
+bool HomeKitLock::hidden_(uint32_t iid) const {
+  switch (iid) {
+    case IID_CONTACT_STATE:
+    case IID_CONTACT_FAULT:
+    case IID_CONTACT_LOW_BATTERY:
+      return (this->hidden_services_ & SERVICE_DOOR_SENSOR) != 0;
+    case IID_DOORBELL:
+      return (this->hidden_services_ & SERVICE_DOORBELL) != 0;
+    default:
+      return false;
+  }
+}
+
 // The changing values; these can be subscribed to.
 bool HomeKitLock::value_(uint32_t iid, int &value) const {
+  if (this->hidden_(iid))
+    return false;
   switch (iid) {
     case IID_CURRENT_STATE:
       value = this->current_;
@@ -1013,6 +1120,19 @@ bool HomeKitLock::value_(uint32_t iid, int &value) const {
 #ifdef USE_HOMEKIT_LOCK_DOORBELL
     case IID_DOORBELL:
       value = 0;  // single press
+      return true;
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
+    case IID_CONTACT_STATE:
+      value = this->door_open_.value_or(true) ? 1 : 0;
+      return true;
+    case IID_CONTACT_FAULT:
+      value = this->door_open_.has_value() ? 0 : 1;
+      return true;
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+    case IID_CONTACT_LOW_BATTERY:
+      value = this->door_battery_is_low_ ? 1 : 0;
       return true;
 #endif
     default:
@@ -1060,7 +1180,8 @@ int HomeKitLock::write_(Session &s, uint32_t iid, int value) {
   if (value != 0 && value != 1)
     return HAP_INVALID_VALUE;
 
-  ESP_LOGI(TAG, "HomeKit: %s", value == 1 ? "lock" : this->open_on_unlock_ ? "open" : "unlock");
+  const bool pull = this->open_on_unlock_ || this->pull_latch_;
+  ESP_LOGI(TAG, "HomeKit: %s", value == 1 ? "lock" : pull ? "open" : "unlock");
   const bool changed = this->target_ != value;
   this->target_ = value;
   this->pending_ = this->current_ != value;
@@ -1069,7 +1190,10 @@ int HomeKitLock::write_(Session &s, uint32_t iid, int value) {
     this->notify_(IID_TARGET_STATE, &s);  // the sender knows it already
   if (value == 1) {
     this->lock_->lock();
-  } else if (this->open_on_unlock_) {
+  } else if (this->pull_latch_ && !this->lock_->traits.get_supports_open()) {
+    ESP_LOGW(TAG, "The lock cannot pull the latch, it is only unlocked");
+    this->lock_->unlock();
+  } else if (pull) {
     this->lock_->open();
   } else {
     this->lock_->unlock();
@@ -1091,7 +1215,7 @@ void HomeKitLock::put_characteristics_(Session &s, const std::string &body) {
     for (JsonObject item : list) {
       const uint32_t iid = item["iid"].as<uint32_t>();
       int status = HAP_OK;
-      if (item["aid"].as<uint32_t>() != 1) {
+      if (item["aid"].as<uint32_t>() != 1 || this->hidden_(iid)) {
         status = HAP_NOT_FOUND;
       } else if (!allowed) {
         status = HAP_INVALID_VALUE;
