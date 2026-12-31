@@ -1,0 +1,740 @@
+#include "matter_lock.h"
+#include "esphome/core/log.h"
+
+#include <app-common/zap-generated/attributes/Accessors.h>
+#ifdef USE_MATTER_LOCK_CONTACT
+#include <app/clusters/boolean-state-server/CodegenIntegration.h>
+#endif
+#include <app/clusters/door-lock-server/door-lock-server.h>
+#if defined(USE_MATTER_LOCK_LOW_BATTERY) || defined(USE_MATTER_LOCK_CONTACT_BATTERY)
+#define MATTER_LOCK_BATTERY
+#include <app/clusters/power-source-server/power-source-server.h>
+#endif
+#ifdef USE_MATTER_LOCK_DOORBELL
+#include <app/clusters/switch-server/CodegenIntegration.h>
+#endif
+#include <esp_matter.h>
+#include <platform/CHIPDeviceLayer.h>
+
+#include <cinttypes>
+
+// Three things connectedhomeip expects from the application:
+// 1. emberAfPluginDoorLockOnDoorLockCommand / ...Unlock...: weak in door-lock-server-callback.cpp (return false).
+//    The strong definitions below forward the command to the ESPHome lock and return true.
+// 2. emberAfDoorLockClusterInitCallback: referenced by esp_matter's legacy data model
+//    (esp_matter_cluster.cpp door_lock::function_list) but not defined by this connectedhomeip revision,
+//    so the link fails without it. Older connectedhomeip called DoorLockServer::InitServer here.
+//    It is also the earliest place to hide the contact and the doorbell endpoint, see there.
+// 3. AutoRelockTime (Apple Home: "Lock After Closing"). A controller only writes it, locking is the job of the lock:
+//    this component calls lock() after that time. See auto_relock.h for when, and for the deviations from the spec.
+//    The SDK would start a timer after every unlock and then only claim LockState = locked, without locking anything.
+//    So that timer is cancelled wherever it can be started, see cancel_relock.
+
+using namespace chip::app::Clusters::DoorLock;
+
+namespace esphome::matter_lock {
+
+static const char *const TAG = "matter_lock";
+static constexpr intptr_t STATE_NULL = 0xFF;
+static constexpr intptr_t STATE_KEEP = 0xFE;
+
+static MatterLock *global_matter_lock = nullptr;  // NOLINT
+static intptr_t last_lock_state = STATE_NULL;   // last one written, CHIP thread only  // NOLINT
+
+static intptr_t to_matter(lock::LockState state) {
+  switch (state) {
+    case lock::LOCK_STATE_LOCKED:
+      return static_cast<intptr_t>(DlLockState::kLocked);
+    case lock::LOCK_STATE_UNLOCKED:
+    case lock::LOCK_STATE_OPEN:
+      return static_cast<intptr_t>(DlLockState::kUnlocked);
+    case lock::LOCK_STATE_JAMMED:
+      return static_cast<intptr_t>(DlLockState::kNotFullyLocked);
+    case lock::LOCK_STATE_NONE:
+      return STATE_NULL;
+    default:  // LOCKING / UNLOCKING / OPENING: Matter has no "moving" state, keep the last one
+      return STATE_KEEP;
+  }
+}
+
+static auto_relock::Lock to_relock(lock::LockState state) {
+  switch (state) {
+    case lock::LOCK_STATE_LOCKED:
+      return auto_relock::Lock::LOCKED;
+    case lock::LOCK_STATE_LOCKING:
+      return auto_relock::Lock::LOCKING;
+    case lock::LOCK_STATE_UNLOCKED:
+    case lock::LOCK_STATE_OPEN:
+      return auto_relock::Lock::UNLOCKED;
+    case lock::LOCK_STATE_UNLOCKING:
+    case lock::LOCK_STATE_OPENING:
+      return auto_relock::Lock::UNLOCKING;
+    case lock::LOCK_STATE_JAMMED:
+      return auto_relock::Lock::JAMMED;
+    default:
+      return auto_relock::Lock::UNKNOWN;
+  }
+}
+
+// Cancels the SDK's relock timer. CHIP thread only; a timer callback itself, because of handle_command.
+static void cancel_relock(chip::System::Layer * /* layer */, void *endpoint) {
+  chip::DeviceLayer::SystemLayer().CancelTimer(DoorLockServer::DoorLockOnAutoRelockCallback, endpoint);
+}
+
+static void *relock_context(chip::EndpointId endpoint) {
+  return reinterpret_cast<void *>(static_cast<uintptr_t>(endpoint));  // as in DoorLockServer::ScheduleAutoRelock
+}
+
+// Runs on the CHIP thread (stack lock held). context = endpoint << 8 | state
+// Logs the write result and the value read back, so the log shows what Matter actually holds
+// (esphome-matter's on_attribute cannot observe door_lock.lock_state).
+// SOURCE: who has caused it, for the LockOperation event.
+template<OperationSourceEnum SOURCE> static void write_lock_state(intptr_t context) {
+  auto endpoint = static_cast<chip::EndpointId>(context >> 8);
+  auto value = context & 0xFF;
+  bool ok;
+  if (value == STATE_NULL) {
+    ok = Attributes::LockState::SetNull(endpoint) == chip::Protocols::InteractionModel::Status::Success;
+  } else {
+    ok = DoorLockServer::Instance().SetLockState(endpoint, static_cast<DlLockState>(value), SOURCE);
+  }
+  last_lock_state = value;
+  // SetLockState(unlocked) has started the timer if AutoRelockTime is set. Timers do not run before this returns.
+  cancel_relock(nullptr, relock_context(endpoint));
+  chip::app::DataModel::Nullable<DlLockState> actual;
+  auto read = Attributes::LockState::Get(endpoint, actual);
+  int actual_value = -1;  // -1 = null
+  if (read == chip::Protocols::InteractionModel::Status::Success && !actual.IsNull())
+    actual_value = static_cast<int>(actual.Value());
+  ESP_LOGI(TAG, "Matter LockState write %s (wanted %d, 255 = null%s), read back: %s %d (-1 = null)",
+           ok ? "ok" : "FAILED", (int) value, SOURCE == OperationSourceEnum::kAuto ? ", automatic" : "",
+           read == chip::Protocols::InteractionModel::Status::Success ? "ok" : "FAILED", actual_value);
+}
+
+// Runs on the CHIP thread. context = endpoint << 8
+static void load_auto_relock_time(intptr_t context) {
+  uint32_t seconds = 0;
+  auto read = Attributes::AutoRelockTime::Get(static_cast<chip::EndpointId>(context >> 8), &seconds);
+  ESP_LOGI(TAG, "Matter AutoRelockTime read %s: %" PRIu32 " s",
+           read == chip::Protocols::InteractionModel::Status::Success ? "ok" : "FAILED", seconds);
+  global_matter_lock->set_auto_relock_time(seconds);  // 0 = off if it could not be read
+}
+
+#ifdef USE_MATTER_LOCK_DOOR
+// Same for DoorState. SEND_EVENT: SetDoorState also sends the DoorStateChange event, the plain Set does not.
+template<bool SEND_EVENT> static void write_door_state(intptr_t context) {
+  auto endpoint = static_cast<chip::EndpointId>(context >> 8);
+  auto value = context & 0xFF;
+  bool ok;
+  if (value == STATE_NULL) {
+    ok = Attributes::DoorState::SetNull(endpoint) == chip::Protocols::InteractionModel::Status::Success;
+  } else if (SEND_EVENT) {
+    ok = DoorLockServer::Instance().SetDoorState(endpoint, static_cast<DoorStateEnum>(value));
+  } else {
+    ok = Attributes::DoorState::Set(endpoint, static_cast<DoorStateEnum>(value)) ==
+         chip::Protocols::InteractionModel::Status::Success;
+  }
+  chip::app::DataModel::Nullable<DoorStateEnum> actual;
+  auto read = Attributes::DoorState::Get(endpoint, actual);
+  int actual_value = -1;  // -1 = null
+  if (read == chip::Protocols::InteractionModel::Status::Success && !actual.IsNull())
+    actual_value = static_cast<int>(actual.Value());
+  ESP_LOGI(TAG, "Matter DoorState write %s (wanted %d, 255 = null), read back: %s %d (-1 = null)", ok ? "ok" : "FAILED",
+           (int) value, read == chip::Protocols::InteractionModel::Status::Success ? "ok" : "FAILED", actual_value);
+}
+#endif
+
+#ifdef MATTER_LOCK_BATTERY
+namespace PowerSource = chip::app::Clusters::PowerSource;
+
+// Runs on the CHIP thread. context = endpoint << 8
+// Everything about a battery that stays the same. The EndpointList must not be empty, that would mean that the battery
+// powers the whole node (11.7.7.32). Repeated after enabling an endpoint, which does no harm: all of this survives
+// disabling it in the legacy data model of esp_matter, which does not register the shutdown callback of the SDK that
+// clears the EndpointList.
+static void init_battery(intptr_t context) {
+  using chip::Protocols::InteractionModel::Status;
+  auto endpoint = static_cast<chip::EndpointId>(context >> 8);
+  const char *description = endpoint == global_matter_lock->get_endpoint() ? "Lock battery" : "Door sensor battery";
+  chip::EndpointId powered[] = {endpoint};
+  CHIP_ERROR err = chip::app::Clusters::PowerSourceServer::Instance().SetEndpointList(
+      endpoint, chip::Span<chip::EndpointId>(powered));
+  if (err != CHIP_NO_ERROR ||
+      PowerSource::Attributes::Description::Set(endpoint, chip::CharSpan::fromCharString(description)) !=
+          Status::Success ||
+      PowerSource::Attributes::BatReplaceability::Set(
+          endpoint, PowerSource::BatReplaceabilityEnum::kUserReplaceable) != Status::Success)
+    ESP_LOGW(TAG, "Could not set up the battery of endpoint %u, is there a power_source?", endpoint);
+}
+
+// Runs on the CHIP thread. context = endpoint << 8 | battery, see battery.h
+// BatChargeLevel and BatReplacementNeeded have no null. So an unknown battery is one with the Status Unspecified, and
+// apart from that nothing is claimed about it: not low, percentage null.
+static void write_battery(intptr_t context) {
+  using chip::Protocols::InteractionModel::Status;
+  auto endpoint = static_cast<chip::EndpointId>(context >> 8);
+  const uint8_t value = context & 0xFF;
+  const bool low = battery::is_low(value);
+  // Each of them only reports a change
+  bool ok = PowerSource::Attributes::Status::Set(
+                endpoint, value == battery::UNKNOWN ? PowerSource::PowerSourceStatusEnum::kUnspecified
+                                                    : PowerSource::PowerSourceStatusEnum::kActive) == Status::Success;
+  ok &= PowerSource::Attributes::BatChargeLevel::Set(endpoint, low ? PowerSource::BatChargeLevelEnum::kWarning
+                                                                   : PowerSource::BatChargeLevelEnum::kOk) ==
+        Status::Success;
+  ok &= PowerSource::Attributes::BatReplacementNeeded::Set(endpoint, low) == Status::Success;
+  // Optional: only a battery with a percentage has the attribute, see create_batteries
+  chip::app::DataModel::Nullable<uint8_t> percent;
+  if (esp_matter::attribute::get(endpoint, PowerSource::Id, PowerSource::Attributes::BatPercentRemaining::Id)) {
+    if (battery::has_percent(value))
+      percent.SetNonNull(value);
+    ok &= PowerSource::Attributes::BatPercentRemaining::Set(endpoint, percent) == Status::Success;
+  }
+  ESP_LOGI(TAG, "Matter battery of endpoint %u write %s: %s%s, BatPercentRemaining %d (-1 = null or none)", endpoint,
+           ok ? "ok" : "FAILED", value == battery::UNKNOWN ? "unknown" : "known", low ? ", low" : "",
+           percent.IsNull() ? -1 : percent.Value());
+}
+#endif
+
+#ifdef USE_MATTER_LOCK_CONTACT_BATTERY
+static uint8_t contact_battery = battery::UNKNOWN;  // last value, as contact_closed below  // NOLINT
+
+// Runs on the CHIP thread. context = endpoint << 8 | battery
+static void write_contact_battery(intptr_t context) {
+  contact_battery = context & 0xFF;
+  auto *endpoint = esp_matter::endpoint::get(static_cast<uint16_t>(context >> 8));
+  if (endpoint != nullptr && esp_matter::endpoint::is_enabled(endpoint))
+    write_battery(context);  // otherwise write_contact_enabled does it later
+}
+#endif
+
+#if defined(USE_MATTER_LOCK_CONTACT) || defined(USE_MATTER_LOCK_DOORBELL)
+// CHIP thread only. context = endpoint << 8 | enabled. Returns whether the endpoint has just been enabled.
+// enable() and disable() (un)register the clusters of the endpoint and report the PartsList of the root node as
+// changed. They do not check whether there is anything to do.
+static bool set_endpoint_enabled(intptr_t context, const char *what) {
+  auto endpoint_id = static_cast<uint16_t>(context >> 8);
+  bool enabled = (context & 0xFF) != 0;
+  auto *endpoint = esp_matter::endpoint::get(endpoint_id);
+  if (endpoint == nullptr) {
+    ESP_LOGW(TAG, "The %s endpoint %u does not exist", what, endpoint_id);
+    return false;
+  }
+  if (esp_matter::endpoint::is_enabled(endpoint) == enabled)
+    return false;
+  esp_err_t err = enabled ? esp_matter::endpoint::enable(endpoint) : esp_matter::endpoint::disable(endpoint);
+  ESP_LOGI(TAG, "Matter %s endpoint %u %s: %s", what, endpoint_id, enabled ? "enabled" : "disabled",
+           esp_err_to_name(err));
+  return enabled;
+}
+#endif
+
+#ifdef USE_MATTER_LOCK_CONTACT
+// Last value of the contact sensor, also while its endpoint is disabled. CHIP thread only. The cluster object survives
+// that with its old value, enabling the endpoint only registers it again.
+static bool contact_closed = false;
+
+// Runs on the CHIP thread. context = endpoint << 8 | closed
+static void write_contact_state(intptr_t context) {
+  contact_closed = (context & 0xFF) != 0;
+  auto *endpoint = esp_matter::endpoint::get(static_cast<uint16_t>(context >> 8));
+  if (endpoint == nullptr || !esp_matter::endpoint::is_enabled(endpoint))
+    return;  // write_contact_enabled sets it later
+  auto *cluster =
+      chip::app::Clusters::BooleanState::FindClusterOnEndpoint(static_cast<chip::EndpointId>(context >> 8));
+  if (cluster == nullptr) {
+    ESP_LOGW(TAG, "No contact_sensor on endpoint %d", (int) (context >> 8));
+    return;
+  }
+  cluster->SetStateValue(contact_closed);
+  ESP_LOGI(TAG, "Matter contact sensor: %s", cluster->GetStateValue() ? "closed" : "open");
+}
+
+// Runs on the CHIP thread. context = endpoint << 8 | enabled
+static void write_contact_enabled(intptr_t context) {
+  if (!set_endpoint_enabled(context, "contact"))
+    return;
+  const intptr_t endpoint_context = context & ~static_cast<intptr_t>(0xFF);
+  write_contact_state(endpoint_context | contact_closed);
+#ifdef USE_MATTER_LOCK_CONTACT_BATTERY
+  init_battery(endpoint_context);
+  write_battery(endpoint_context | contact_battery);
+#endif
+}
+#endif
+
+#ifdef USE_MATTER_LOCK_DOORBELL
+static uint8_t doorbell_position = 0;  // last one, also while the endpoint is disabled. CHIP thread only  // NOLINT
+
+// CHIP thread only. nullptr without a generic_switch on the endpoint
+static chip::app::Clusters::SwitchCluster *write_doorbell_position(chip::EndpointId endpoint, uint8_t position) {
+  auto *cluster = chip::app::Clusters::Switch::FindClusterOnEndpoint(endpoint);
+  if (cluster == nullptr || cluster->SetCurrentPosition(position) != CHIP_NO_ERROR)
+    ESP_LOGW(TAG, "Could not set the doorbell position on endpoint %u, is there a generic_switch?", endpoint);
+  return cluster;
+}
+
+// Runs on the CHIP thread. context = endpoint << 8 | doorbell::DOWN | doorbell::RING
+static void write_doorbell(intptr_t context) {
+  auto endpoint_id = static_cast<chip::EndpointId>(context >> 8);
+  const bool ring = (context & doorbell::RING) != 0;
+  doorbell_position = context & doorbell::DOWN;
+  auto *endpoint = esp_matter::endpoint::get(endpoint_id);
+  if (endpoint == nullptr || !esp_matter::endpoint::is_enabled(endpoint))
+    return;  // write_doorbell_enabled sets the position later
+  auto *cluster = write_doorbell_position(endpoint_id, ring ? doorbell::DOWN : doorbell_position);
+  if (!ring || cluster == nullptr)
+    return;
+  const bool ok = cluster->OnInitialPress(doorbell::DOWN).has_value();
+  ESP_LOGI(TAG, "Matter doorbell: InitialPress %s", ok ? "ok" : "FAILED");
+  if (doorbell_position != doorbell::DOWN)  // already released, only after a retry
+    write_doorbell_position(endpoint_id, doorbell_position);
+}
+
+// Runs on the CHIP thread. context = endpoint << 8 | enabled
+static void write_doorbell_enabled(intptr_t context) {
+  if (set_endpoint_enabled(context, "doorbell"))
+    write_doorbell_position(static_cast<chip::EndpointId>(context >> 8), doorbell_position);  // no event
+}
+#endif
+
+static bool schedule(chip::DeviceLayer::AsyncWorkFunct work, uint16_t endpoint, intptr_t value, const char *what) {
+  CHIP_ERROR err = chip::DeviceLayer::PlatformMgr().ScheduleWork(work, (static_cast<intptr_t>(endpoint) << 8) | value);
+  if (err != CHIP_NO_ERROR)
+    ESP_LOGW(TAG, "Could not schedule the %s update", what);
+  return err == CHIP_NO_ERROR;
+}
+
+void MatterLock::setup() {
+  global_matter_lock = this;
+  this->lock_->add_on_state_callback([this](lock::LockState state) {
+    this->update_relock_();  // first: report_ asks whether this was the automatic locking
+    this->report_(state);
+  });
+#ifdef USE_MATTER_LOCK_DOOR
+  // The full state callback also reports when the state becomes unknown (invalidate_state).
+  this->door_sensor_->add_full_state_callback([this](optional<bool> /* previous */, optional<bool> current) {
+    this->update_relock_();
+    this->report_door_(current, true);
+  });
+#endif
+#ifdef USE_MATTER_LOCK_LOW_BATTERY
+  this->low_battery_->add_on_state_callback(
+      [this](const std::string & /* state */) { this->update_(pending::Item::LOW_BATTERY); });
+#endif
+#ifdef USE_MATTER_LOCK_CONTACT_BATTERY
+  this->contact_battery_->add_on_state_callback(
+      [this](float /* state */) { this->update_(pending::Item::CONTACT_BATTERY); });
+#endif
+#ifdef USE_MATTER_LOCK_DOORBELL
+  this->doorbell_->add_full_state_callback(
+      [this](optional<bool> /* previous */, optional<bool> /* current */) { this->report_doorbell_(); });
+#endif
+}
+
+void MatterLock::loop() {
+  if (this->started_) {
+    // Only enabled during a countdown and while updates are pending
+    if (this->relock_.running())
+      this->loop_relock_();
+    this->pending_.retry(millis(), [this](pending::Item item) { return this->hand_over_(item); });
+    if (!this->relock_.running() && !this->pending_.any())
+      this->disable_loop();
+    return;
+  }
+  // Push the current state once Matter runs. is_started() becomes true only after esp_matter::start() has
+  // finished Server::Init, which runs the cluster init callbacks (InitServer sets LockState to null) synchronously.
+  if (!esp_matter::is_started())
+    return;
+  this->started_ = true;
+  this->report_(this->lock_->state);
+  this->update_(pending::Item::AUTO_RELOCK_TIME);
+#ifdef USE_MATTER_LOCK_CONTACT
+  this->update_(pending::Item::CONTACT_ENABLED);  // normally done already, see emberAfDoorLockClusterInitCallback
+#endif
+#ifdef USE_MATTER_LOCK_DOORBELL
+  this->update_(pending::Item::DOORBELL_ENABLED);  // as above
+  // The first state never rings, see doorbell.h
+  if (this->doorbell_->has_state())
+    this->report_doorbell_();
+#endif
+#ifdef USE_MATTER_LOCK_DOOR
+  // Also needed while unknown: esp_matter creates DoorState with 0 = open. No event, the door has not moved.
+  this->report_door_(this->door_sensor_->has_state() ? optional<bool>(this->door_sensor_->state) : optional<bool>(),
+                     false);
+#endif
+#ifdef USE_MATTER_LOCK_LOW_BATTERY
+  this->update_(pending::Item::LOW_BATTERY);
+#endif
+#ifdef USE_MATTER_LOCK_CONTACT_BATTERY
+  this->update_(pending::Item::CONTACT_BATTERY);
+#endif
+  // The countdown may be running already, if AutoRelockTime has been written since the start
+  if (!this->relock_.running() && !this->pending_.any())
+    this->disable_loop();
+}
+
+void MatterLock::update_(pending::Item item) {
+  if (!this->started_)
+    return;  // loop() does all of them after the start
+  this->pending_.update(item, millis(), [this](pending::Item next) { return this->hand_over_(next); });
+  if (this->pending_.any())
+    this->enable_loop();
+}
+
+bool MatterLock::hand_over_(pending::Item item) {
+  switch (item) {
+    case pending::Item::LOCK_STATE:
+      return schedule(this->lock_automatic_ ? write_lock_state<OperationSourceEnum::kAuto>
+                                            : write_lock_state<OperationSourceEnum::kUnspecified>,
+                      this->endpoint_, this->lock_state_, "LockState");
+    case pending::Item::AUTO_RELOCK_TIME:
+      return schedule(load_auto_relock_time, this->endpoint_, 0, "AutoRelockTime");
+#ifdef USE_MATTER_LOCK_DOOR
+    case pending::Item::DOOR_STATE: {
+      intptr_t value = STATE_NULL;
+      if (this->door_sensor_->has_state())
+        value = static_cast<intptr_t>(this->door_sensor_->state ? DoorStateEnum::kDoorOpen
+                                                                : DoorStateEnum::kDoorClosed);
+      if (!schedule(this->door_event_ ? write_door_state<true> : write_door_state<false>, this->endpoint_, value,
+                    "DoorState"))
+        return false;
+      this->door_event_ = false;
+      return true;
+    }
+#endif
+#ifdef USE_MATTER_LOCK_CONTACT
+    case pending::Item::CONTACT_STATE:
+      // BooleanState has no null: true = closed, false = open and also unknown
+      return schedule(write_contact_state, this->contact_endpoint_,
+                      this->door_sensor_->has_state() && !this->door_sensor_->state, "contact state");
+    case pending::Item::CONTACT_ENABLED:
+      if (!this->apply_contact_enabled())
+        return false;
+#ifdef USE_MATTER_LOCK_CONTACT_BATTERY
+      // Enabling the endpoint also reports its battery
+      if (this->contact_enabled_ && !this->contact_applied_)
+        this->contact_battery_time_ = millis();
+      this->contact_applied_ = this->contact_enabled_;
+#endif
+      return true;
+#endif
+#ifdef USE_MATTER_LOCK_LOW_BATTERY
+    case pending::Item::LOW_BATTERY_INIT:
+      return schedule(init_battery, this->endpoint_, 0, "lock battery");
+    case pending::Item::LOW_BATTERY: {
+      const uint8_t value = battery::from_text(this->low_battery_->state);
+      if (value == this->low_battery_reported_)
+        return true;
+      if (!schedule(write_battery, this->endpoint_, value, "lock battery"))
+        return false;
+      this->low_battery_reported_ = value;
+      return true;
+    }
+#endif
+#ifdef USE_MATTER_LOCK_CONTACT_BATTERY
+    case pending::Item::CONTACT_BATTERY_INIT:
+      return schedule(init_battery, this->contact_endpoint_, 0, "door sensor battery");
+    case pending::Item::CONTACT_BATTERY: {
+      const uint8_t value = battery::from_percent(this->contact_battery_->state);
+      if (value == this->contact_battery_reported_)
+        return true;
+      const uint32_t now = millis();
+      const uint32_t delay =
+          battery::report_delay(this->contact_battery_reported_, value, now - this->contact_battery_time_);
+      if (delay != 0) {
+        // With the value of that moment, which may be the reported one again
+        this->set_timeout("contact_battery", delay, [this]() { this->update_(pending::Item::CONTACT_BATTERY); });
+        return true;
+      }
+      if (!schedule(write_contact_battery, this->contact_endpoint_, value, "door sensor battery"))
+        return false;
+      this->contact_battery_reported_ = value;
+      this->contact_battery_time_ = now;
+      return true;
+    }
+#endif
+#ifdef USE_MATTER_LOCK_DOORBELL
+    case pending::Item::DOORBELL_ENABLED:
+      return this->apply_doorbell_enabled();
+    case pending::Item::DOORBELL: {
+      const uint8_t value = this->doorbell_button_.value(millis());
+      if (!schedule(write_doorbell, this->doorbell_endpoint_, value, "doorbell"))
+        return false;
+      if (this->doorbell_button_.handed_over(value))
+        ESP_LOGW(TAG, "Dropped a doorbell press, it would have rung too late");
+      return true;
+    }
+#endif
+    default:
+      return true;
+  }
+}
+
+void MatterLock::report_(lock::LockState state) {
+  intptr_t value = to_matter(state);
+  ESP_LOGD(TAG, "Lock state %s -> LockState %d", LOG_STR_ARG(lock::lock_state_to_string(state)), (int) value);
+  const bool automatic = this->relock_.take_automatic();
+  if (value == STATE_KEEP)
+    return;
+  this->lock_state_ = value;
+  this->lock_automatic_ = automatic;
+  this->update_(pending::Item::LOCK_STATE);
+}
+
+void MatterLock::set_auto_relock_time(uint32_t seconds) {
+  // Hand over to the ESPHome main loop, as in handle_command
+  this->defer([this, seconds]() {
+    this->auto_relock_time_ = seconds;
+    this->update_relock_();
+  });
+}
+
+void MatterLock::update_relock_() {
+  auto door = auto_relock::Door::NO_SENSOR;
+#ifdef USE_MATTER_LOCK_DOOR
+  if (!this->door_sensor_->has_state()) {
+    door = auto_relock::Door::UNKNOWN;
+  } else {
+    door = this->door_sensor_->state ? auto_relock::Door::OPEN : auto_relock::Door::CLOSED;
+  }
+#endif
+  this->handle_relock_(
+      this->relock_.update(millis_64(), this->auto_relock_time_, to_relock(this->lock_->state), door));
+}
+
+// Not in the callbacks: lock() must not run inside a state callback of the lock.
+void MatterLock::loop_relock_() {
+  this->update_relock_();
+  const uint64_t now = millis_64();
+  if (!this->relock_.due(now))
+    return;
+  if (this->auto_relock_condition_ == nullptr || this->auto_relock_condition_()) {
+    ESP_LOGI(TAG, "Automatic locking: locking now");
+    this->relock_.attempt(now);
+    this->lock_->lock();
+  } else if (!this->auto_relock_waiting_) {
+    ESP_LOGI(TAG, "Automatic locking is due, waiting for auto_relock_condition");
+    this->auto_relock_waiting_ = true;
+  }
+}
+
+void MatterLock::unlock_requested() { this->handle_relock_(this->relock_.unlock_command(millis_64())); }
+
+void MatterLock::handle_relock_(auto_relock::Change change) {
+  switch (change) {
+    case auto_relock::Change::STARTED:
+      ESP_LOGI(TAG, "Automatic locking in %" PRIu32 " s", this->relock_.delay_s());
+      this->auto_relock_waiting_ = false;
+      this->enable_loop();
+      break;
+    case auto_relock::Change::CANCELLED:
+      ESP_LOGI(TAG, "Automatic locking cancelled: %s", this->relock_.blocker());
+      break;
+    case auto_relock::Change::GAVE_UP:
+      ESP_LOGW(TAG, "Automatic locking has failed %u times, giving up. The door is NOT locked",
+               auto_relock::MAX_ATTEMPTS);
+      break;
+    case auto_relock::Change::NONE:
+      break;
+  }
+}
+
+#ifdef USE_MATTER_LOCK_DOOR
+void MatterLock::report_door_(optional<bool> open, bool send_event) {
+  ESP_LOGD(TAG, "Door sensor %s", ONOFFMAYBE(open));
+  if (!this->started_)
+    return;
+  this->door_event_ |= send_event;
+  this->update_(pending::Item::DOOR_STATE);
+#ifdef USE_MATTER_LOCK_CONTACT
+  this->update_(pending::Item::CONTACT_STATE);
+#endif
+}
+#endif
+
+#ifdef USE_MATTER_LOCK_DOORBELL
+void MatterLock::report_doorbell_() {
+  if (!this->started_)
+    return;
+  auto state = doorbell::State::UNKNOWN;
+  if (this->doorbell_->has_state())
+    state = this->doorbell_->state ? doorbell::State::PRESSED : doorbell::State::RELEASED;
+  this->doorbell_button_.update(state, this->doorbell_enabled_, millis());
+  this->update_(pending::Item::DOORBELL);
+}
+
+void MatterLock::set_doorbell_enabled(bool enabled) {
+  this->doorbell_enabled_ = enabled;
+  this->update_(pending::Item::DOORBELL_ENABLED);
+}
+
+bool MatterLock::apply_doorbell_enabled() {
+  return schedule(write_doorbell_enabled, this->doorbell_endpoint_, this->doorbell_enabled_, "doorbell endpoint");
+}
+#endif
+
+void MatterLock::create_batteries() {
+  // The values follow in work of its own, when all endpoints are enabled. So this has to be scheduled before
+  // apply_contact_enabled.
+#ifdef MATTER_LOCK_BATTERY
+  auto init = [this](pending::Item item) {
+    if (this->hand_over_(item))
+      return;
+    this->defer([this, item]() {  // pending_ belongs to the main loop
+      this->pending_.add(item, millis());
+      this->enable_loop();
+    });
+  };
+#endif
+#ifdef USE_MATTER_LOCK_LOW_BATTERY
+  init(pending::Item::LOW_BATTERY_INIT);
+#endif
+#ifdef USE_MATTER_LOCK_CONTACT_BATTERY
+  auto *cluster = esp_matter::cluster::get(this->contact_endpoint_, PowerSource::Id);
+  if (cluster == nullptr || esp_matter::cluster::power_source::attribute::create_bat_percent_remaining(
+                                cluster, nullable<uint8_t>(), nullable<uint8_t>(0),
+                                nullable<uint8_t>(battery::FULL)) == nullptr)
+    ESP_LOGW(TAG, "Could not create BatPercentRemaining");
+  init(pending::Item::CONTACT_BATTERY_INIT);
+#endif
+}
+
+#ifdef USE_MATTER_LOCK_CONTACT
+void MatterLock::set_contact_enabled(bool enabled) {
+  this->contact_enabled_ = enabled;
+  this->update_(pending::Item::CONTACT_ENABLED);
+}
+
+bool MatterLock::apply_contact_enabled() {
+  return schedule(write_contact_enabled, this->contact_endpoint_, this->contact_enabled_, "contact endpoint");
+}
+#endif
+
+bool MatterLock::handle_command(uint16_t endpoint, bool lock) {
+  if (endpoint != this->endpoint_)
+    return false;
+  ESP_LOGI(TAG, "Matter %s command on endpoint %u", lock ? "LockDoor" : "UnlockDoor", endpoint);
+  // After this returns the SDK starts its relock timer of at least 1 s (UnlockDoor with AutoRelockTime,
+  // UnlockWithTimeout). Timers run in the order of their due time, so this one, due now, always comes first and
+  // cancels it, no matter how long the CHIP thread is busy in between.
+  CHIP_ERROR timer_err = chip::DeviceLayer::SystemLayer().StartTimer(chip::System::Clock::kZero, cancel_relock,
+                                                                     relock_context(this->endpoint_));
+  if (timer_err != CHIP_NO_ERROR)
+    ESP_LOGW(TAG, "Could not schedule cancelling the relock timer");
+  // Called on the CHIP thread: hand over to the ESPHome main loop (defer is thread safe)
+  this->defer([this, lock]() {
+    if (lock) {
+      this->relock_.forget_automatic();
+      this->lock_->lock();
+      return;
+    }
+    this->unlock_requested();
+    if (this->pull_latch_ && this->lock_->traits.get_supports_open()) {
+      this->lock_->open();
+    } else {
+      // open() of a lock without support for it only logs, so the command would do nothing
+      if (this->pull_latch_)
+        ESP_LOGW(TAG, "The lock does not support open, unlocking only");
+      this->lock_->unlock();
+    }
+  });
+  return true;
+}
+
+void MatterLock::dump_config() {
+  ESP_LOGCONFIG(TAG, "Matter lock:\n  Endpoint: %u", this->endpoint_);
+#ifdef USE_MATTER_LOCK_DOOR
+  LOG_BINARY_SENSOR("  ", "Door sensor", this->door_sensor_);
+#endif
+#ifdef USE_MATTER_LOCK_CONTACT
+  ESP_LOGCONFIG(TAG, "  Contact endpoint: %u", this->contact_endpoint_);
+#endif
+#ifdef USE_MATTER_LOCK_LOW_BATTERY
+  LOG_TEXT_SENSOR("  ", "Lock battery", this->low_battery_);
+#endif
+#ifdef USE_MATTER_LOCK_CONTACT_BATTERY
+  LOG_SENSOR("  ", "Door sensor battery", this->contact_battery_);
+#endif
+#ifdef USE_MATTER_LOCK_DOORBELL
+  LOG_BINARY_SENSOR("  ", "Doorbell", this->doorbell_);
+  ESP_LOGCONFIG(TAG, "  Doorbell endpoint: %u", this->doorbell_endpoint_);
+#endif
+}
+
+#ifdef USE_MATTER_LOCK_SWITCH
+void MatterLockSwitch::dump_config() { LOG_SWITCH("", "Matter lock switch", this); }
+#endif
+
+// Called on the CHIP thread, inside esp_matter::start()
+void on_cluster_init(chip::EndpointId endpoint) {
+  if (global_matter_lock == nullptr || endpoint != global_matter_lock->get_endpoint())
+    return;
+  // Not via door_lock::attribute::create_auto_relock_time: that one does not survive a restart. A stored value is
+  // loaded here. esp_matter builds the AttributeList from the attributes of the cluster whenever it is read.
+  auto *cluster = esp_matter::cluster::get(endpoint, chip::app::Clusters::DoorLock::Id);
+  if (cluster == nullptr ||
+      esp_matter::attribute::create(cluster, Attributes::AutoRelockTime::Id,
+                                    esp_matter::ATTRIBUTE_FLAG_WRITABLE | esp_matter::ATTRIBUTE_FLAG_NONVOLATILE,
+                                    esp_matter_uint32(0)) == nullptr)
+    ESP_LOGW(TAG, "Could not create AutoRelockTime");
+  global_matter_lock->create_batteries();
+#ifdef USE_MATTER_LOCK_CONTACT
+  global_matter_lock->apply_contact_enabled();
+#endif
+#ifdef USE_MATTER_LOCK_DOORBELL
+  global_matter_lock->apply_doorbell_enabled();
+#endif
+}
+
+// Called on the CHIP thread when a controller writes it
+void on_auto_relock_time(chip::EndpointId endpoint, uint32_t seconds) {
+  ESP_LOGI(TAG, "Matter AutoRelockTime set to %" PRIu32 " s", seconds);
+  if (global_matter_lock != nullptr && endpoint == global_matter_lock->get_endpoint())
+    global_matter_lock->set_auto_relock_time(seconds);
+}
+
+// Should never run. The SDK has just set LockState to locked although nothing was locked. Written back in the same
+// timer callback, that is before the next report to the controllers (only the LockOperation event is already logged).
+void on_auto_relock(chip::EndpointId endpoint) {
+  ESP_LOGW(TAG, "SDK relock timer has run without locking the door, restoring the real LockState");
+  write_lock_state<OperationSourceEnum::kUnspecified>((static_cast<intptr_t>(endpoint) << 8) | last_lock_state);
+}
+
+bool forward_command(uint16_t endpoint, bool lock, OperationErrorEnum &err) {
+  if (global_matter_lock != nullptr && global_matter_lock->handle_command(endpoint, lock))
+    return true;
+  err = OperationErrorEnum::kUnspecified;
+  return false;
+}
+
+}  // namespace esphome::matter_lock
+
+bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId endpointId, const Nullable<chip::FabricIndex> &fabricIdx,
+                                            const Nullable<chip::NodeId> &nodeId,
+                                            const Optional<chip::ByteSpan> &pinCode, OperationErrorEnum &err) {
+  return esphome::matter_lock::forward_command(endpointId, true, err);
+}
+
+bool emberAfPluginDoorLockOnDoorUnlockCommand(chip::EndpointId endpointId, const Nullable<chip::FabricIndex> &fabricIdx,
+                                              const Nullable<chip::NodeId> &nodeId,
+                                              const Optional<chip::ByteSpan> &pinCode, OperationErrorEnum &err) {
+  return esphome::matter_lock::forward_command(endpointId, false, err);
+}
+
+void emberAfDoorLockClusterInitCallback(chip::EndpointId endpoint) {
+  DoorLockServer::Instance().InitServer(endpoint);
+  // esp_matter::start() runs Server::Init (which calls this) and then enables all endpoints, in one work item of the
+  // CHIP thread. Work scheduled here therefore runs right after that, before any controller can read the PartsList.
+  esphome::matter_lock::on_cluster_init(endpoint);
+}
+
+chip::Protocols::InteractionModel::Status emberAfPluginDoorLockOnAutoRelockTimeChange(chip::EndpointId endpointId,
+                                                                                      uint32_t newTime) {
+  esphome::matter_lock::on_auto_relock_time(endpointId, newTime);
+  return chip::Protocols::InteractionModel::Status::Success;
+}
+
+void emberAfPluginDoorLockOnAutoRelock(chip::EndpointId endpointId) {
+  esphome::matter_lock::on_auto_relock(endpointId);
+}
