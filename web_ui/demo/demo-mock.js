@@ -10,7 +10,8 @@
                  of eqiva_access (example_web_ui.yaml pairs them): finger:1 Permanent, finger:2 Timed,
                  finger:3 Blocked (fingers only: the web UI edits no other keys; the mock accepts any key)
        fw        ota platforms web_server (upload, ping "ota": true) and http_request ("Firmware URL")
-       homekit   component homekit_lock: QR code for Apple Home (mode "hkpaired": already added)
+       homekit   component homekit_lock: QR code for Apple Home (mode "hkpaired": already added) and its options
+       matter    Matter: QR code, open for pairing, and its options
        demo      title "Front Door", no "Write timeout" warning in the log stream (it would show a toast)
        live      like demo, title "Demo" (the public live demo)
        noshelly  YAML without the shelly_dw component
@@ -33,7 +34,7 @@
        hkpaired    (set homekit) the lock is already in Apple Home
      stream=<seconds>         the stream drops after this time (tests reconnects); default 0 = never
      shot=<name>              screenshot step of web_ui/dev/shots.js (not read here)
-   window.__mockPosts lists "<METHOD> <url>" of every request the page made. */
+   window.__mockPosts lists "<METHOD> <url>" of every command (POST) the page sent. */
 (() => {
 'use strict';
 
@@ -41,7 +42,7 @@
 const query = new URLSearchParams(location.search);
 // "+" in a query decodes to a space: accept "+", space and "," as separators.
 const words = (v) => (v || '').split(/[+ ,]/).filter(Boolean);
-const SET_NAMES = ['noshelly', 'nomac', 'minimal', 'finger', 'fw', 'homekit', 'demo', 'live'];
+const SET_NAMES = ['noshelly', 'nomac', 'minimal', 'finger', 'fw', 'homekit', 'matter', 'demo', 'live'];
 const MODE_NAMES = ['noread', 'slowsave', 'nolog', 'skippage', 'relockfail', 'dropfirst', 'unpaired', 'pairnoscan',
   'fpmatch', 'fpdenied', 'fpfail', 'fwbusy', 'fwnolog', 'hkpaired'];
 const SETS = new Set(query.has('set') ? words(query.get('set')).filter((s) => {
@@ -160,9 +161,16 @@ if (SETS.has('finger')) {   // fingerprint_grow device (fingerprint.yaml): 3 fin
 if (SETS.has('fw')) {   // ota platforms web_server (upload) and http_request ("Firmware URL" + "Firmware Update")
   STATES = STATES.concat([['text/Firmware URL', '', null], ['button/Firmware Update', null, null]]);
 }
+const options = (app) => [[`switch/${app} Door Sensor`, true, 'ON'], [`switch/${app} Pull Latch`, false, 'OFF'],
+  [`switch/${app} Doorbell`, true, 'ON']];
 if (SETS.has('homekit')) {   // component homekit_lock: not in Apple Home yet; mode "hkpaired": already added
   STATES = STATES.concat([['text_sensor/HomeKit Setup', MODE === 'hkpaired' ? 'PAIRED' : 'X-HM://0062ZWRSYDEMO', null],
-    ['button/Restart HomeKit', null, null], ['button/Reset HomeKit', null, null]]);
+    ['button/Restart HomeKit', null, null], ['button/Reset HomeKit', null, null]], options('HomeKit'));
+}
+if (SETS.has('matter')) {   // test codes of the Matter SDK
+  STATES = STATES.concat([['text_sensor/Matter Setup', 'MT:Y.K9042C00KA0648G00', null], ['text_sensor/Matter Pairing Code', '3497-011-2332', null],
+    ['binary_sensor/Matter Commissioning Window', true, 'ON'],
+    ['button/Open Matter Commissioning', null, null], ['button/Matter Factory Reset', null, null]], options('Matter'));
 }
 
 // What the device "has now": the listing at every connect sends these, like the real device (a reconnect
@@ -481,6 +489,10 @@ function handlePost(path, params) {
     if (path.includes('Reset') || current.get('text_sensor/HomeKit Setup').value !== 'PAIRED') {
       publish('text_sensor/HomeKit Setup', `X-HM://0062P${Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, '0')}DEMO`);
     }
+  } else if (path === '/button/Open Matter Commissioning/press') {
+    publish('binary_sensor/Matter Commissioning Window', true, 'ON');
+  } else if (path === '/button/Matter Factory Reset/press') {
+    after(0.3, () => restart());
   } else if (path === '/button/Reset Lock Connection/press') {
     ['text/Mac Address', 'text/User Key', 'text/Pairing Card Key'].forEach((ent) => publish(ent, ''));
     publish('text_sensor/Lock BLE State', 'IDLE');
@@ -559,8 +571,8 @@ function handlePost(path, params) {
 function fakeFetch(input, init) {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : String(input && input.url);
   const method = String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
+  if (method !== 'POST') return Promise.resolve(new Response('', { status: 404 }));   // also the page's questions for single states
   posts.push(method + ' ' + url);
-  if (method !== 'POST') return Promise.resolve(new Response('', { status: 404 }));
   // Every POST is answered 200, with or without a handler (like the web server for an existing entity).
   const u = new URL(url, location.href);
   let result;
