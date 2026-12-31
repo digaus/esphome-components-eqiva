@@ -27,11 +27,13 @@ CONF_LOCK_ID = "lock_id"
 CONF_SETUP_CODE = "setup_code"
 CONF_LOW_BATTERY = "low_battery"
 CONF_DOORBELL = "doorbell"
+CONF_DOOR_SENSOR = "door_sensor"
 CONF_MANUFACTURER = "manufacturer"
 CONF_MAX_CONNECTIONS = "max_connections"
 CONF_COMMAND_TIMEOUT = "command_timeout"
 CONF_OPEN_ON_UNLOCK = "open_on_unlock"
 CONF_SRP_PARAMETERS_ID = "srp_parameters_id"
+CONF_HOMEKIT_LOCK_ID = "homekit_lock_id"  # in the platforms
 
 homekit_lock_ns = cg.esphome_ns.namespace("homekit_lock")
 HomeKitLock = homekit_lock_ns.class_("HomeKitLock", cg.Component)
@@ -100,6 +102,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MODEL, default="eqiva"): validate_name,
             cv.Optional(CONF_LOW_BATTERY): cv.use_id(text_sensor.TextSensor),
             cv.Optional(CONF_DOORBELL): cv.use_id(binary_sensor.BinarySensor),
+            cv.Optional(CONF_DOOR_SENSOR): cv.use_id(binary_sensor.BinarySensor),  # ON: open
             cv.Optional(CONF_OPEN_ON_UNLOCK, default=False): cv.boolean,
             cv.Optional(CONF_COMMAND_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_PORT, default=51827): cv.port,
@@ -143,6 +146,9 @@ async def to_code(config):
     if CONF_DOORBELL in config:
         cg.add_define("USE_HOMEKIT_LOCK_DOORBELL")
         cg.add(var.set_doorbell(await cg.get_variable(config[CONF_DOORBELL])))
+    if CONF_DOOR_SENSOR in config:
+        cg.add_define("USE_HOMEKIT_LOCK_DOOR_SENSOR")
+        cg.add(var.set_door_sensor(await cg.get_variable(config[CONF_DOOR_SENSOR])))
     cg.add(var.set_open_on_unlock(config[CONF_OPEN_ON_UNLOCK]))
     cg.add(var.set_command_timeout(config[CONF_COMMAND_TIMEOUT]))
     cg.add(var.set_port(config[CONF_PORT]))
