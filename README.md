@@ -503,7 +503,7 @@ native OTA uses the API encryption key - but `web_username` and `web_password` f
   `python3 -I web_ui/dev/serve.py 8080` ([`serve.py`](web_ui/dev/serve.py) serves only `web_ui/` and only to
   `127.0.0.1` / `localhost`) and open `http://127.0.0.1:8080/web_ui/demo/`; `http://127.0.0.1:8080/web_ui/`
   redirects to the demo like the root of the live demo. Query parameters: `set=` (entity sets `finger`, `fw`,
-  `homekit`, `demo`, `live`, `noshelly`, `nomac`, `minimal`, joined by `+`; default `finger+fw+homekit+demo`), `mode=` (test modes,
+  `homekit`, `matter`, `demo`, `live`, `noshelly`, `nomac`, `minimal`, joined by `+`; default `finger+fw+homekit+demo`), `mode=` (test modes,
   listed in the header of `demo-mock.js`), `stream=` (seconds until a simulated reconnect).
 - [`web_ui/dev/screenshots.sh`](web_ui/dev/screenshots.sh) renders the two screenshots at the top with headless Chrome
   (`bash web_ui/dev/screenshots.sh`, macOS). [`web_ui/dev/smoke.sh`](web_ui/dev/smoke.sh) checks that every demo

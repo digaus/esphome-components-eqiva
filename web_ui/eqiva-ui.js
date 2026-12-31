@@ -5,6 +5,7 @@
    Cards, tiles, tabs and wizard steps of parts the YAML does not have stay hidden (F); the texts are in
    English (default) and German (TXT), chosen by the browser language or under Settings -> Device.
    Settings -> Apple Home: QR code of the component homekit_lock.
+   Settings -> Matter: QR code while the lock can be added, open the pairing again, factory reset.
    Settings -> Firmware: upload a .bin (ota platform web_server) and/or "Firmware URL" (http_request). */
 (() => {
 'use strict';
@@ -50,6 +51,11 @@ const N = {
   bAccSave: 'button/Save Access', bAccRead: 'button/Read Access',
   // Apple Home (component homekit_lock, optional): content of the HomeKit QR code, "PAIRED" once paired
   hkSetup: 'text_sensor/HomeKit Setup', bHkRestart: 'button/Restart HomeKit', bHkReset: 'button/Reset HomeKit',
+  hkDoor: 'switch/HomeKit Door Sensor', hkLatch: 'switch/HomeKit Pull Latch', hkBell: 'switch/HomeKit Doorbell',
+  // Matter (optional): content of the Matter QR code, the same as digits, ON while a controller can add the lock
+  mtSetup: 'text_sensor/Matter Setup', mtCode: 'text_sensor/Matter Pairing Code', mtWindow: 'binary_sensor/Matter Commissioning Window',
+  bMtOpen: 'button/Open Matter Commissioning', bMtReset: 'button/Matter Factory Reset',
+  mtDoor: 'switch/Matter Door Sensor', mtLatch: 'switch/Matter Pull Latch', mtBell: 'switch/Matter Doorbell',
   // Firmware (optional): download from "Firmware URL" (ota platform http_request). The upload (ota platform
   // web_server, POST /update) has no entity; the web server's first ping says "ota": true.
   fwUrl: 'text/Firmware URL', bFwUpdate: 'button/Firmware Update',
@@ -217,7 +223,7 @@ input[type="time"].input { -webkit-appearance: none; appearance: none; display: 
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 30; background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600; width: max-content; max-width: min(440px, calc(100% - 32px)); box-shadow: var(--shadow); }
 .hk { display: grid; gap: 12px; text-align: center; }
 .hk .qr { width: 100%; border-radius: 14px; background: #fff; }
-.hk .code { display: block; font-size: 34px; line-height: 1.2; font-weight: 700; letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
+.hk .code { display: block; font-size: min(34px, 9.4vw); line-height: 1.2; font-weight: 700; letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
 dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
 dl.kv dt { color: var(--muted); }
 dl.kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
@@ -327,6 +333,8 @@ const RIGHT_LETTER = { A: 'ADMIN', P: 'PERMANENT', T: 'TIMED', B: 'BLOCKED' };
 const STATE_KEYS = ['LOCKED', 'UNLOCKED', 'OPENED', 'MOVING', 'UNKNOWN'];
 const RELOCK = { NORMAL: { opt: 'Normal' }, ALWAYS: { opt: 'Always' }, PROGRAM: { opt: 'Program' } };
 const BLE_CONNECTED = ['CONNECTED', 'ESTABLISHED'];
+const BLE_LINKING = ['SEARCHING', 'DISCOVERED', 'READY_TO_CONNECT', 'CONNECTING', 'CONNECTED'];   // towards ESTABLISHED (CONNECTED: the lock's services are still being read)
+const BLE_PASSING = ['INIT', 'DISCONNECTING', ...BLE_LINKING];   // on the way to another one (INIT stays while Bluetooth is off)
 const bleText = (b) => tr.ble[b] || b || '–';
 
 /* ---------- Texts: English (default) and German ----------
@@ -475,6 +483,7 @@ const TXT = {
     resetHint: 'Disconnects the lock and deletes the MAC address, user key and card key on this ESP. Then the setup starts for pairing again.',
     doorSensor: 'Door sensor',
     doorMac: 'MAC address (Shelly BLU Door/Window)',
+    doorWait: 'The door state appears once the door has been opened or closed.',
     doorHint: 'Unencrypted BTHome (encryption off in the Shelly app). Leave empty if no door sensor is used.',
     mounting: 'Mounting',
     closingDir: 'Closing direction',
@@ -685,6 +694,26 @@ const TXT = {
     hkResetText: 'The ESP forgets all Apple devices. The lock can then be added again with a QR code.',
     hkResetWarn: 'Also remove the lock in the Home app, it stays there as “No Response”.',
     hkResetDone: 'Apple Home was reset.',
+    mtOpen: 'ready to pair',
+    mtClosed: 'pairing closed',
+    mtCode: 'Pairing code',
+    mtHow: 'In Google Home, Alexa, Apple Home or Home Assistant: add a device → Matter, then scan the QR code or enter the pairing code.',
+    mtClosedHint: 'To add the lock to another app, allow pairing again, or share it from an app that already has it.',
+    mtAllow: 'Allow pairing',
+    mtAllowDone: 'The lock can be added now.',
+    mtReset: 'Reset Matter',
+    mtResetTitle: 'Reset Matter?',
+    mtResetText: 'The ESP forgets all Matter apps and hubs. The lock can then be added again with the QR code.',
+    mtResetWarn: 'Also remove the lock in the apps that had it, it stays there as unreachable.',
+    mtResetDone: 'Matter was reset, the ESP is restarting.',
+    optDoor: 'Show door sensor (Shelly)',
+    optDoorHint: 'Shows the door sensor as a contact sensor of its own, e.g. for locking after closing.',
+    optLatch: 'Pull the latch when unlocking',
+    optLatchHint: 'Unlocking then opens the door.',
+    optBell: 'Doorbell',
+    hkBellHint: 'Rings in Apple Home: notification on the devices, chime on HomePods.',
+    mtBellHint: 'Appears as a button for automations, not as a doorbell. As far as known, Apple Home does not support Matter doorbells.',
+    optSwitched: (name, on) => `${name}: ${on ? 'on' : 'off'}.`,
     firmware: 'Firmware',
     fwFile: 'Upload a file',
     fwChoose: 'Choose file',
@@ -858,6 +887,7 @@ const TXT = {
     resetHint: 'Trennt das Schloss und löscht MAC-Adresse, Benutzer-Schlüssel und Karten-Schlüssel auf diesem ESP. Danach startet die Einrichtung zum neuen Koppeln.',
     doorSensor: 'Türsensor',
     doorMac: 'MAC-Adresse (Shelly BLU Door/Window)',
+    doorWait: 'Der Türzustand erscheint, sobald die Tür einmal geöffnet oder geschlossen wurde.',
     doorHint: 'Unverschlüsseltes BTHome (Verschlüsselung in der Shelly-App aus). Leer lassen, wenn kein Türsensor genutzt wird.',
     mounting: 'Montage',
     closingDir: 'Schließrichtung',
@@ -1068,6 +1098,26 @@ const TXT = {
     hkResetText: 'Der ESP vergisst alle Apple-Geräte. Danach lässt sich das Schloss mit einem QR-Code neu hinzufügen.',
     hkResetWarn: 'Entferne das Schloss auch in der Home-App, dort bleibt es sonst mit „Keine Antwort“ stehen.',
     hkResetDone: 'Apple Home wurde zurückgesetzt.',
+    mtOpen: 'bereit zum Koppeln',
+    mtClosed: 'Koppeln geschlossen',
+    mtCode: 'Kopplungscode',
+    mtHow: 'In Google Home, Alexa, Apple Home oder Home Assistant: Gerät hinzufügen → Matter, dann den QR-Code scannen oder den Kopplungscode eingeben.',
+    mtClosedHint: 'Für eine weitere App: Koppeln erneut erlauben oder das Schloss aus einer App teilen, die es schon hat.',
+    mtAllow: 'Koppeln erlauben',
+    mtAllowDone: 'Das Schloss kann jetzt hinzugefügt werden.',
+    mtReset: 'Matter zurücksetzen',
+    mtResetTitle: 'Matter zurücksetzen?',
+    mtResetText: 'Der ESP vergisst alle Matter-Apps und -Zentralen. Danach lässt sich das Schloss mit dem QR-Code neu hinzufügen.',
+    mtResetWarn: 'Entferne das Schloss auch in den Apps, die es hatten, dort bleibt es sonst als „nicht erreichbar“ stehen.',
+    mtResetDone: 'Matter wurde zurückgesetzt, der ESP startet neu.',
+    optDoor: 'Türsensor (Shelly) anzeigen',
+    optDoorHint: 'Zeigt den Türsensor als eigenen Kontaktsensor, z. B. zum Verriegeln nach dem Schließen.',
+    optLatch: 'Beim Aufschließen Falle ziehen',
+    optLatchHint: 'Aufschließen öffnet dann direkt die Tür.',
+    optBell: 'Türklingel',
+    hkBellHint: 'Klingelt in Apple Home: Mitteilung auf den Geräten, Ton auf HomePods.',
+    mtBellHint: 'Erscheint als Taste für Automationen, nicht als Türklingel. Apple Home unterstützt Matter-Türklingeln nach bisherigem Stand nicht.',
+    optSwitched: (name, on) => `${name}: ${on ? 'ein' : 'aus'}.`,
     firmware: 'Firmware',
     fwFile: 'Datei hochladen',
     fwChoose: 'Datei wählen',
@@ -1115,8 +1165,9 @@ applyLang();
 
 /* ---------- Entity store (filled by /events) ---------- */
 const E = Object.create(null);
-// uptimeRef: ESP uptime (s) seen at a local time; connectingSince: start of the current (re)connect, 0 = none
-const meta = { title: '', online: false, everOnline: false, uptimeRef: null, connectingSince: 0, listed: false, ota: false };
+// uptimeRef: ESP uptime (s) seen at a local time; connectingSince: start of the current (re)connect, 0 = none;
+// listing: the ESP is sending its state listing; listed: one was complete
+const meta = { title: '', online: false, everOnline: false, uptimeRef: null, connectingSince: 0, listing: false, listed: false, ota: false };
 const st = (id) => (E[id] && E[id].state != null ? String(E[id].state) : '');
 const val = (id) => (E[id] ? E[id].value : undefined);
 const known = (id) => id in E;
@@ -1159,9 +1210,19 @@ const F = {
   accesses: () => known(N.accEntries) && known(N.accProgram) && known(N.accKey) && known(N.accRights)
     && known(N.accProgText) && known(N.bAccSave) && known(N.bAccRead),
   homekit: () => known(N.hkSetup),
+  matter: () => known(N.mtSetup),
   fwUpload: () => meta.ota === true,
   fwUrl: () => known(N.fwUrl) && known(N.bFwUpdate),
 };
+/* web_server sends a door without a state as OFF. The Shelly reports only when the door moves, door and battery in
+   one frame: OFF without a battery value = nothing received since the ESP started. A live battery report without a
+   value comes when the sensor's MAC changes: the door state is gone too. Without a battery entity OFF counts. */
+const doorKnown = () => known(N.door) && !S.doorUnknown;
+function onDoorSensor(id, listed) {
+  const battery = num(N.doorBattery) !== null;
+  if (id === N.doorBattery ? battery : !listed || isOn(N.door)) S.doorUnknown = false;
+  else if (known(N.doorBattery) && !battery && (!listed || !isOn(N.door))) S.doorUnknown = true;
+}
 function users() {
   const s = st(N.users);
   if (!s || s === 'none' || s === 'unknown') return [];
@@ -1186,7 +1247,7 @@ function statusAt() {
 }
 
 /* ---------- UI state ---------- */
-const S = { tab: 'schloss', mode: 'auto', confirmOpen: false, showKey: false, sheet: null, draft: null, pending: null,
+const S = { tab: 'schloss', mode: 'auto', confirmOpen: false, showKey: false, sheet: null, draft: null, pending: null, connDraft: {}, connBase: {}, connSent: { mac: [], userId: [], userKey: [] },
   pos: 'LOCKED', target: 'LOCKED', angle: 0, moveText: '', bolt: 'out', latch: 'out' };
 try { const m = localStorage.getItem('eqiva-ui-mode'); if (m === 'light' || m === 'dark' || m === 'auto') S.mode = m; } catch (e) { /* no storage */ }
 const T = {};
@@ -1195,7 +1256,7 @@ const T = {};
 function urlFor(id, action, params) {
   const i = id.indexOf('/');
   const q = params ? `?${Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}` : '';
-  return `/${id.slice(0, i)}/${encodeURIComponent(id.slice(i + 1))}/${action}${q}`;
+  return `/${id.slice(0, i)}/${encodeURIComponent(id.slice(i + 1))}${action ? `/${action}` : ''}${q}`;
 }
 // No HTTP response at all (WebKit: "Load failed"): idempotent actions are sent once more after 800 ms.
 // A press is never repeated (open, save could run twice).
@@ -1458,11 +1519,7 @@ const savingNow = () => !!(savePending && Date.now() < savePending.until);
 const adminKnownNo = () => { const r = st(N.ownRights); return !!r && r !== 'ADMIN'; };
 function pumpReads() {
   if (readQ.current !== null || !readQ.list.length || !meta.online || document.visibilityState === 'hidden') return;
-  if (meta.listingUntil && Date.now() < meta.listingUntil) {   // a read-back during the listing would be lost
-    clearTimeout(readQ.retry);
-    readQ.retry = setTimeout(pumpReads, meta.listingUntil - Date.now() + 100);
-    return;
-  }
+  if (meta.listing) return;   // a read-back during the listing would be lost: listingDone() goes on
   // Checked here, after the listing (numbers are listed after the text sensors): no user programs in this YAML.
   if (!F.access()) { readQ.list = []; return; }
   if (savingNow()) {   // resume when the save is answered or its window ends
@@ -1544,7 +1601,7 @@ function sheetChanged() {
    one page per 500 ms. Entry: YYMMDDhhmm (or ----------) + source (0-7 user, K key, B button, A auto
    relock, ? unknown) + action (L lock, U unlock, O open, ?) + result ("" ok, ! refused, x failed, ?).
    "Show Log" outputs the cached read (no Bluetooth), "Read Log" reads the lock first. */
-const LOG = { entries: null, newer: false, pages: [], awaitZero: false, reading: false, fresh: false, retried: false, timer: 0, wait: 0, readAt: 0, error: '', expanded: false, debounce: 0 };
+const LOG = { entries: null, newer: false, pages: [], awaitZero: false, reading: false, fresh: false, retried: false, timer: 0, wait: null, readAt: 0, error: '', expanded: false, debounce: 0 };
 function parseLogPage(text) {
   const m = /^(\d+):(.*?)(;end)?$/.exec(String(text || ''));
   if (!m) return null;
@@ -1571,11 +1628,8 @@ function logTimer() {
 }
 function readLog(fresh) {
   if (!meta.online || LOG.reading || adminKnownNo()) return;
-  clearTimeout(LOG.wait);
-  if (meta.listingUntil && Date.now() < meta.listingUntil) {   // output during the listing would be lost
-    LOG.wait = setTimeout(() => readLog(fresh), meta.listingUntil - Date.now() + 100);
-    return;
-  }
+  LOG.wait = null;
+  if (meta.listing) { LOG.wait = () => readLog(fresh); schedule(); return; }   // output during the listing would be lost: listingDone()
   Object.assign(LOG, { reading: true, fresh, pages: [], awaitZero: false, error: '', retried: false });
   logTimer();
   press(fresh ? N.bLogRead : N.bLogShow).catch((e) => { clearTimeout(LOG.timer); LOG.reading = false; LOG.error = tr.error(e.message); schedule(); });
@@ -1651,7 +1705,7 @@ const waitUntil = (cond, ms) => new Promise((resolve) => {
 /* ---------- Header + nav ---------- */
 const TABS = ['schloss', 'benutzer', 'zeitplan', 'einstellungen'];
 const TAB_ICONS = { schloss: 'lock', benutzer: 'users', zeitplan: 'clock', einstellungen: 'sliders' };
-// Tabs without content in this YAML are hidden once the first state listing is complete.
+// Tabs without content in this YAML are hidden once the first state listing is certainly complete.
 const tabShown = (id) => !meta.listed || id === 'schloss' || id === 'einstellungen' ||
   (id === 'benutzer' ? F.users() || F.finger() : F.night() || F.relock());
 const currentTab = () => (tabShown(S.tab) ? S.tab : 'schloss');
@@ -1693,7 +1747,6 @@ function renderSchloss() {
   const rm = relockMode();
   const prog = st(N.program);
   const relockText = rm === 'PROGRAM' ? tr.relockSchedule(prog === 'always' ? tr.allDay : prog && prog !== 'none' && prog !== 'unknown' ? prog.replace(/-/g, '–') : '') : rm ? tr.relock[rm].label : '–';
-  const doorKnown = known(N.door) && !S.doorUnknown;   // unknown right after a door sensor MAC change
   const doorOpen = isOn(N.door);
   const battKnown = known(N.lowBattery) && !!st(N.lowBattery);
   const battLow = st(N.lowBattery) === 'true';
@@ -1703,7 +1756,7 @@ function renderSchloss() {
   const tiles = [
     known(N.lowBattery) && `<div class="tile"><span class="k">${ico('battery', 16)} ${tr.battery}</span><span class="v ${!battKnown ? '' : battLow ? 'danger' : 'ok'}">${!battKnown ? '–' : battLow ? tr.batteryLow : tr.ok}</span><span class="s">${tr.lockWord}</span></div>`,
     known(N.bleState) && `<div class="tile"><span class="k">${ico('ble', 16)} ${tr.connection}</span><span class="v">${esc(bleText(ble))}</span><span class="s">${tr.bleToLock}</span></div>`,
-    F.doorSet() && `<div class="tile"><span class="k">${ico('door', 16)} ${tr.door}</span><span class="v ${!doorKnown ? '' : doorOpen ? 'warn' : 'ok'}">${!doorKnown ? '–' : doorOpen ? tr.doorOpen : tr.doorClosed}</span><span class="s">${num(N.doorBattery) !== null ? tr.shellyBattery(Math.round(num(N.doorBattery))) : 'Shelly'}</span></div>`,
+    F.doorSet() && `<div class="tile"><span class="k">${ico('door', 16)} ${tr.door}</span><span class="v ${!doorKnown() ? '' : doorOpen ? 'warn' : 'ok'}">${!doorKnown() ? '–' : doorOpen ? tr.doorOpen : tr.doorClosed}</span><span class="s">${num(N.doorBattery) !== null ? tr.shellyBattery(Math.round(num(N.doorBattery))) : 'Shelly'}</span></div>`,
     F.night() && `<div class="tile"><span class="k">${ico('night', 16)} ${tr.night}</span><span class="v">${!night ? tr.off : nightActive ? tr.active : tr.ready}</span><span class="s">${night && nf !== null && nu !== null ? `${fmt(nf)}–${fmtEnd(nu)} · ESP` : tr.nightOffEsp}</span></div>`,
   ].filter(Boolean).join('');
   return `${offlineNote()}
@@ -2197,10 +2250,24 @@ const cardClass = (v) => (!v.trim() ? '' : parseCard(v) ? 'good' : 'bad');
 const MAC_RE = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 const macHint = (v) => (!v.trim() ? tr.macEmpty : MAC_RE.test(v.trim()) ? tr.macOk : tr.macBad);
 const macClass = (v) => (!v.trim() ? '' : MAC_RE.test(v.trim()) ? 'good' : 'bad');
-const doorKv = () => `<dl class="kv"><dt>${tr.door}</dt><dd>${!known(N.door) || S.doorUnknown ? '–' : isOn(N.door) ? tr.doorOpen : tr.doorClosed}</dd><dt>${tr.battery}</dt><dd>${num(N.doorBattery) !== null ? `${Math.round(num(N.doorBattery))} %` : '–'}</dd></dl>`;
+const doorKv = () => `<dl class="kv"><dt>${tr.door}</dt><dd>${!doorKnown() ? '–' : isOn(N.door) ? tr.doorOpen : tr.doorClosed}</dd><dt>${tr.battery}</dt><dd>${num(N.doorBattery) !== null ? `${Math.round(num(N.doorBattery))} %` : '–'}</dd></dl>
+    ${F.doorSet() && !doorKnown() ? `<p class="hint">${tr.doorWait}</p>` : ''}`;
+// "Connect" does nothing in the ESP while a connection is being built up - unless MAC, user no. or key were edited here.
+const connectOff = () => meta.online && BLE_LINKING.includes(st(N.bleState)) && !connEdited();
+// Typed here and not reported by the ESP yet: a render must not put its old value back ("Connect" sends the fields).
+const connVal = (k) => (S.connDraft[k] != null ? S.connDraft[k] : k !== 'userId' ? st(N[k]) : num(N.userId) !== null ? String(Math.round(num(N.userId))) : '');
+// connBase: the values before the first edit since the last "Connect" (null: that one failed).
+const connEdited = () => Object.keys(S.connBase).some((k) => S.connBase[k] === null || connVal(k).trim() !== S.connBase[k]);
+const connPost = (k, value) => { if (S.connSent[k]) S.connSent[k].push(value); return post(N[k], 'set', { value }); };   // also the pairing card
+// The ESP reports a value: it ends the draft, unless it is an earlier entry of this page that arrives late.
+function connReported(k, v, listed) {
+  const sent = S.connSent[k]; const i = sent.indexOf(v); const own = sent.lastIndexOf((S.connDraft[k] || '').trim());
+  if (i < 0 || (own >= 0 && i >= own)) delete S.connDraft[k];
+  if (!listed) sent.splice(0, i + 1);   // reports come in the order of sending
+}
+function syncConnect() { const b = appEl.querySelector('[data-a="connect"]'); if (b) b.disabled = connectOff(); }
 function renderEinstellungen() {
   const m = mount(); const ble = st(N.bleState);
-  const uid = num(N.userId);
   const smac = S.smacDraft != null ? S.smacDraft : st(N.shellyMac);   // an invalid entry stays visible with its hint
   const up = num(N.uptime);
   const lm = lockMount();
@@ -2211,14 +2278,14 @@ function renderEinstellungen() {
   return `${offlineNote()}
   <section class="card">
     <div class="card-head"><h2>${tr.connHead}</h2><span class="chip ${BLE_CONNECTED.includes(ble) ? 'ok' : ''}">${ico('ble', 16)} ${esc(bleText(ble))}</span></div>
-    <div class="field"><label for="f-mac">${tr.mac}</label><input id="f-mac" class="input mono" data-ent="mac" value="${esc(st(N.mac))}" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="f-mac">${tr.mac}</label><input id="f-mac" class="input mono" data-ent="mac" value="${esc(connVal('mac'))}" autocomplete="off" spellcheck="false"></div>
     <div class="row" style="align-items:flex-end">
-      <div class="field" style="width:96px"><label for="f-uid">${tr.userNo}</label><input id="f-uid" class="input mono" data-ent="userId" type="number" min="0" max="7" value="${uid !== null ? Math.round(uid) : ''}"></div>
+      <div class="field" style="width:96px"><label for="f-uid">${tr.userNo}</label><input id="f-uid" class="input mono" data-ent="userId" type="number" min="0" max="7" value="${esc(connVal('userId'))}"></div>
       <div class="field grow"><label for="f-key">${tr.userKey}</label>
-        <div class="row" style="flex-wrap:nowrap"><input id="f-key" class="input mono" data-ent="userKey" type="${S.showKey ? 'text' : 'password'}" value="${esc(st(N.userKey))}" autocomplete="off" spellcheck="false">
+        <div class="row" style="flex-wrap:nowrap"><input id="f-key" class="input mono" data-ent="userKey" type="${S.showKey ? 'text' : 'password'}" value="${esc(connVal('userKey'))}" autocomplete="off" spellcheck="false">
         <button class="icon-btn" data-a="showKey" aria-label="${tr.keyToggle(S.showKey)}" aria-pressed="${S.showKey}">${ico('eye', 18)}</button></div></div>
     </div>
-    <div class="row"><button class="btn primary grow" data-a="connect">${tr.connect}</button><button class="btn grow" data-a="disconnect">${tr.disconnect}</button></div>
+    <div class="row"><button class="btn primary grow" data-a="connect" ${connectOff() ? 'disabled' : ''}>${tr.connect}</button><button class="btn grow" data-a="disconnect">${tr.disconnect}</button></div>
     ${known(N.bReset) ? `<button class="btn danger" data-a="resetLock">${ico('trash', 18)} ${tr.resetConn}</button>
     <p class="hint">${tr.resetHint}</p>` : ''}
   </section>
@@ -2244,6 +2311,7 @@ function renderEinstellungen() {
       <div class="seg" role="group" aria-label="${tr.language}">${['auto', ...LANG_CODES].map((l) => `<button data-a="lang" data-v="${l}" aria-pressed="${langPref === l}">${l === 'auto' ? tr.langAuto : LANG_NAMES[l]}</button>`).join('')}</div></div>
   </section>
   ${F.homekit() ? renderHomekitCard() : ''}
+  ${F.matter() ? renderMatterCard() : ''}
   ${F.log() ? renderLogCard() : ''}
   ${F.fwUpload() || F.fwUrl() ? renderFirmwareCard() : ''}`;
 }
@@ -2273,15 +2341,16 @@ function renderLogCard() {
       + `<span class="log-main"><strong>${tr.logAct[act]}${res ? `<span class="log-res ${LOG_RES_CLS[e.res]}">${res}</span>` : ''}</strong><span class="log-who">${esc(logWho(e.src))}</span></span>`
       + `<span class="log-time">${logWhen(e.stamp)}</span></li>`;
   }).join('');
-  const state = LOG.reading ? tr.loading : LOG.readAt ? `${tr.asOf(`<span data-ago="${LOG.readAt}">${ago(LOG.readAt)}</span>`)}${LOG.newer ? tr.newEntries : ''}` : tr.notLoaded;
-  const off = LOG.reading || !meta.online ? 'disabled' : '';
+  const busy = LOG.reading || LOG.wait;
+  const state = busy ? tr.loading : LOG.readAt ? `${tr.asOf(`<span data-ago="${LOG.readAt}">${ago(LOG.readAt)}</span>`)}${LOG.newer ? tr.newEntries : ''}` : tr.notLoaded;
+  const off = busy || !meta.online ? 'disabled' : '';
   const auto = isOn(N.logAuto);
   return `<section class="card" data-card="log" aria-label="${tr.log}">${head}
     ${known(N.logAuto) ? `<div class="card-head">
       <span><strong>${tr.autoCheck}</strong><br><span class="hint">${auto ? tr.autoOn : tr.autoOff}</span></span>
       <button class="switch" role="switch" aria-checked="${auto}" data-a="logAutoToggle" aria-label="${tr.autoAria}" ${meta.online ? '' : 'disabled'}><span></span></button>
     </div>` : ''}
-    <div class="card-head"><span class="chip ${LOG.readAt && !LOG.reading && !LOG.newer ? 'ok' : ''}">${ico('clock', 16)} ${state}</span>
+    <div class="card-head"><span class="chip ${LOG.readAt && !busy && !LOG.newer ? 'ok' : ''}">${ico('clock', 16)} ${state}</span>
       <button class="btn sm" data-a="logShow" ${off}>${ico('refresh', 18)} ${tr.show}</button></div>
     ${LOG.error ? `<p class="hint">${esc(LOG.error)}</p>` : ''}
     ${LOG.entries === null ? `<p class="hint">${tr.logIdle}</p>`
@@ -2291,22 +2360,25 @@ function renderLogCard() {
   </section>`;
 }
 
-/* ---------- Apple Home (Settings) ----------
+/* ---------- Apple Home and Matter (Settings) ----------
    "HomeKit Setup" is the content of the QR code, always 20 characters: X-HM://, 9 base 36 digits (the setup code is
-   in the lower 27 bits) and a 4 character id. That is exactly a version 1 QR code (21 x 21) with error correction M. */
-function qrPath(text) {   // 20 characters of the QR alphabet -> SVG path of the dark modules
+   in the lower 27 bits) and a 4 character id. That is exactly a version 1 QR code (21 x 21) with error correction M.
+   "Matter Setup" has 22 characters: MT: and 19 base 38 digits; version 1 takes them with error correction L. */
+function qrPath(text) {   // up to 25 characters of the QR alphabet -> SVG path of the dark modules
   const n = 21; const ABC = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
-  let bits = '0010' + '000010100';   // alphanumeric mode, length 20
-  for (let i = 0; i < 20; i += 2) bits += (ABC.indexOf(text[i]) * 45 + ABC.indexOf(text[i + 1])).toString(2).padStart(11, '0');
-  bits = bits.padEnd(128, '0');
+  const low = text.length > 20; const size = low ? 19 : 16; const ecc = 26 - size;   // level L or M: data and check bytes
+  let bits = '0010' + text.length.toString(2).padStart(9, '0');   // alphanumeric mode, length
+  for (const [a, b] of text.match(/..?/g)) bits += (b ? ABC.indexOf(a) * 45 + ABC.indexOf(b) : ABC.indexOf(a)).toString(2).padStart(b ? 11 : 6, '0');
+  bits = bits.padEnd(Math.min(Math.ceil((bits.length + 4) / 8), size) * 8, '0');   // end mark: 4 zeros (fewer if full), whole bytes
   const data = bits.match(/.{8}/g).map((b) => parseInt(b, 2));
-  // 10 Reed-Solomon bytes over GF(256), polynomial 0x11d
+  for (let pad = 0xec; data.length < size; pad ^= 0xec ^ 0x11) data.push(pad);   // filled up with 0xec, 0x11 in turns
+  // Reed-Solomon bytes over GF(256), polynomial 0x11d
   const mul = (a, b) => { let x = 0; for (; b; b >>= 1) { if (b & 1) x ^= a; a = (a << 1) ^ (a & 128 ? 0x11d : 0); } return x; };
   let gen = [1];
-  for (let i = 0, root = 1; i < 10; i++, root = mul(root, 2)) gen = [...gen, 0].map((c, k) => c ^ (k ? mul(gen[k - 1], root) : 0));
-  const rest = [...data, ...Array(10).fill(0)];
-  for (let i = 0; i < 16; i++) { const f = rest[i]; gen.forEach((g, k) => { rest[i + k] ^= mul(g, f); }); }
-  const stream = [...data, ...rest.slice(16)].map((b) => b.toString(2).padStart(8, '0')).join('');
+  for (let i = 0, root = 1; i < ecc; i++, root = mul(root, 2)) gen = [...gen, 0].map((c, k) => c ^ (k ? mul(gen[k - 1], root) : 0));
+  const rest = [...data, ...Array(ecc).fill(0)];
+  for (let i = 0; i < size; i++) { const f = rest[i]; gen.forEach((g, k) => { rest[i + k] ^= mul(g, f); }); }
+  const stream = [...data, ...rest.slice(size)].map((b) => b.toString(2).padStart(8, '0')).join('');
   const grid = Array.from({ length: n }, () => Array(n).fill(null));
   for (const [y0, x0] of [[0, 0], [0, n - 7], [n - 7, 0]]) {   // finder patterns with their light border
     for (let y = -1; y < 8; y++) for (let x = -1; x < 8; x++) {
@@ -2314,7 +2386,7 @@ function qrPath(text) {   // 20 characters of the QR alphabet -> SVG path of the
     }
   }
   for (let i = 8; i < n - 8; i++) grid[6][i] = grid[i][6] = +(i % 2 === 0);   // timing
-  [...'101010000010010'].forEach((f, i) => {   // format, twice: level M, mask 0
+  [...(low ? '111011111000100' : '101010000010010')].forEach((f, i) => {   // format, twice: level L or M, mask 0
     if (i < 8) grid[8][i < 6 ? i : i + 1] = +f; else grid[i === 8 ? 7 : 14 - i][8] = +f;
     if (i < 7) grid[n - 1 - i][8] = +f; else grid[8][n - 15 + i] = +f;
   });
@@ -2328,18 +2400,40 @@ function qrPath(text) {   // 20 characters of the QR alphabet -> SVG path of the
   }
   return grid.map((row, y) => row.map((d, x) => (d ? `M${x} ${y}h1v1h-1z` : '')).join('')).join('');
 }
+// QR code (qr: its content, '' = none) with the code to type in below it
+const setupCode = (qr, label, code) => `<div class="hk">${qr ? `<svg class="qr" viewBox="-2 -2 25 25" shape-rendering="crispEdges" role="img" aria-label="QR-Code"><path d="${qrPath(qr)}" fill="#000"/></svg>` : ''}
+      ${code ? `<div><span class="label">${label}</span><strong class="code mono">${code}</strong></div>` : ''}</div>`;
+// The options of both cards, each only if the YAML has its switch. The id keeps the keyboard focus in render().
+const optionSwitch = (key, name, hint) => (known(N[key]) ? `<div class="card-head">
+      <span><strong>${name}</strong><br><span class="hint">${hint}</span></span>
+      <button class="switch" role="switch" id="sw-${key}" aria-checked="${isOn(N[key])}" data-a="optToggle" data-v="${key}" aria-label="${name}" ${meta.online ? '' : 'disabled'}><span></span></button>
+    </div>` : '');
+const optionSwitches = (c) => optionSwitch(`${c}Door`, tr.optDoor, tr.optDoorHint) + optionSwitch(`${c}Latch`, tr.optLatch, tr.optLatchHint)
+  + optionSwitch(`${c}Bell`, tr.optBell, tr[`${c}BellHint`]);
 function renderHomekitCard() {
   const uri = st(N.hkSetup); const open = uri.startsWith('X-HM://');
   const code = open ? String(parseInt(uri.slice(7, 16), 36) % 2 ** 27).padStart(8, '0').replace(/(...)(..)(...)/, '$1-$2-$3') : '';
   const restart = known(N.bHkRestart) ? `<button class="btn" data-a="restartHk">${ico('refresh', 18)} ${open ? tr.hkNewCode : tr.hkRestart}</button>` : '';
   return `<section class="card" data-card="homekit" aria-label="Apple Home">
     <div class="card-head"><h2>Apple Home</h2><span class="chip ${open ? '' : 'ok'}">${open ? tr.hkOpen : tr.hkPaired}</span></div>
-    ${open ? `<div class="hk">${/^X-HM:..[0-9A-Z]{13}$/.test(uri) ? `<svg class="qr" viewBox="-2 -2 25 25" shape-rendering="crispEdges" role="img" aria-label="QR-Code"><path d="${qrPath(uri)}" fill="#000"/></svg>` : ''}
-      <div><span class="label">${tr.hkCode}</span><strong class="code mono">${code}</strong></div></div>
+    ${open ? `${setupCode(/^X-HM:..[0-9A-Z]{13}$/.test(uri) ? uri : '', tr.hkCode, code)}
     ${restart}
     <p class="hint">${tr.hkHow}</p><p class="hint">${tr.hkOnce}</p>` : `<p class="hint">${tr.hkPairedHint}</p>
-    ${restart}
-    ${known(N.bHkReset) ? `<button class="btn danger" data-a="resetHk">${ico('trash', 18)} ${tr.hkReset}</button>` : ''}`}
+    ${restart}`}
+    ${optionSwitches('hk')}
+    ${!open && known(N.bHkReset) ? `<button class="btn danger" data-a="resetHk">${ico('trash', 18)} ${tr.hkReset}</button>` : ''}
+  </section>`;
+}
+// The window can be open with the lock already in an app, and closed with it in none: the card says only what is open.
+function renderMatterCard() {
+  const qr = st(N.mtSetup); const code = esc(st(N.mtCode)); const open = isOn(N.mtWindow);   // both codes: '' right after the start
+  return `<section class="card" data-card="matter" aria-label="Matter">
+    <div class="card-head"><h2>Matter</h2><span class="chip ${open ? '' : 'ok'}">${open ? tr.mtOpen : tr.mtClosed}</span></div>
+    ${open ? `${setupCode(/^MT:[0-9A-Z.-]{19}$/.test(qr) ? qr : '', tr.mtCode, code)}
+    <p class="hint">${tr.mtHow}</p>` : `<p class="hint">${tr.mtClosedHint}</p>
+    ${known(N.bMtOpen) ? `<button class="btn" data-a="openMt">${ico('plus', 18)} ${tr.mtAllow}</button>` : ''}`}
+    ${optionSwitches('mt')}
+    ${known(N.bMtReset) ? `<button class="btn danger" data-a="resetMt">${ico('trash', 18)} ${tr.mtReset}</button>` : ''}
   </section>`;
 }
 
@@ -2393,8 +2487,11 @@ function fwEnd(ok, key, arg) {
   FW.phase = null; FW.pct = 0;
   FW.result = { ok, key, arg };
   toast(fwText(FW.result));
+  ask([]);   // goes on with the questions the loading stopped
   schedule();
 }
+// The ESP is busy receiving the firmware: hardly any events, or none, until it restarts.
+const fwLoading = () => FW.phase === 'upload' || (FW.phase === 'url' && FW.pct < 100);
 function fwUpload() {
   const file = FW.file && FW.file.f;
   if (!file || FW.phase) return;
@@ -2445,7 +2542,7 @@ function renderFirmwareCard() {
   const status = FW.phase === 'upload' ? tr.fwUploading(FW.pct)
     : FW.phase === 'reboot' || (FW.phase === 'url' && FW.pct >= 100) ? tr.fwRebooting
       : FW.phase === 'url' ? tr.fwDownloading(FW.pct) : '';
-  const bar = FW.phase === 'upload' || (FW.phase === 'url' && FW.pct < 100);
+  const bar = fwLoading();
   return `<section class="card" data-card="firmware" aria-label="${tr.firmware}">
     <div class="card-head"><h2>${tr.firmware}</h2><span class="tag">ESP</span></div>
     ${F.fwUpload() ? `<div class="field"><span class="label">${tr.fwFile}</span>
@@ -2638,8 +2735,9 @@ function renderDialog() {
     document.getElementById('fd-cancel').focus();
     return;
   }
-  if (S.resetConfirm) {   // true: the connection to the lock, 'hk': Apple Home
-    const [title, text, warn] = S.resetConfirm === 'hk' ? [tr.hkResetTitle, tr.hkResetText, tr.hkResetWarn] : [tr.resetTitle, tr.resetText, tr.resetWarn];
+  if (S.resetConfirm) {   // true: the connection to the lock, 'hk': Apple Home, 'mt': Matter
+    const [title, text, warn] = S.resetConfirm === 'hk' ? [tr.hkResetTitle, tr.hkResetText, tr.hkResetWarn]
+      : S.resetConfirm === 'mt' ? [tr.mtResetTitle, tr.mtResetText, tr.mtResetWarn] : [tr.resetTitle, tr.resetText, tr.resetWarn];
     box.innerHTML = `<div class="overlay" data-a="resetCancelBg">
     <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="rd-t">
       <div class="sheet-head"><h3 id="rd-t">${title}</h3>
@@ -2674,9 +2772,8 @@ const wizNext = (cur) => { const l = wizSteps(); return l[l.indexOf(cur) + 1] ||
 const WIZ_PAIR_MS = 90000;
 const needsPairing = () => F.pairing() && known(N.userKey) && known(N.userId) && (!st(N.userKey).trim() || num(N.userId) === null);
 function maybeStartWizard() {
-  if (S.wizard || S.wizardDismissed || !meta.online) return;
-  if (meta.listingUntil && Date.now() < meta.listingUntil) return;
-  if (needsPairing()) { S.wizard = { step: 'pair', pairingSince: 0 }; wizardChanged(); }
+  if (S.wizard || S.wizardDismissed || !meta.online || meta.listing) return;
+  if (needsPairing()) { S.wizard = { step: 'pair', pairingSince: 0, auto: true }; wizardChanged(); }
 }
 function onWizardState() {
   const w = S.wizard;
@@ -2692,7 +2789,10 @@ function onWizardState() {
 function wizardChanged() {
   if (hold(wizardChanged)) return;   // not while a press is down (pointer gate)
   const a = document.activeElement;
-  if (S.wizard && a && a.tagName === 'INPUT' && a.closest('#wizard')) { S.wizard.needsRender = true; return; }
+  const w = S.wizard;
+  if (w && a && a.tagName === 'INPUT' && a.closest('#wizard')) { w.needsRender = true; return; }
+  // Opened by itself, then the ESP says it is paired (from elsewhere): closed, unless a card was typed or "Pair" pressed.
+  if (w && w.auto && w.step === 'pair' && !w.pairingSince && !w.typed && !S.pairConfirm && !needsPairing()) S.wizard = null;
   renderWizard();
 }
 function wizardBody(w) {
@@ -2775,8 +2875,11 @@ function render() {
   document.getElementById('top').innerHTML = renderTop();
   const nav = document.getElementById('nav');
   nav.innerHTML = renderNav(); nav.setAttribute('aria-label', tr.navLabel);
+  const focused = document.activeElement && document.activeElement.closest('#main button[id]');   // drawn anew: gets the keyboard focus back
   document.getElementById('main').innerHTML =
     tab === 'benutzer' ? renderBenutzer() : tab === 'zeitplan' ? renderZeitplan() : tab === 'einstellungen' ? renderEinstellungen() : renderSchloss();
+  const again = focused && document.getElementById(focused.id);
+  if (again) again.focus({ preventScroll: true });
   mountScene();
   if (S.wizard) wizardChanged();   // save progress, door state, mounting values
 }
@@ -2787,7 +2890,7 @@ const editing = () => { const a = document.activeElement; return !!(a && (a.tagN
 function schedule() {
   if (queued) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; if (hold(schedule)) return; if (editing()) { waiting = true; return; } render(); });
+  requestAnimationFrame(() => { queued = false; if (hold(schedule)) return; if (editing()) { waiting = true; syncConnect(); return; } render(); });
 }
 /* Pointer gate: a render between pointerdown and click replaces the pressed button, the click then lands on
    a detached element and is lost. While a press inside the app is down, renders caused by the device (state,
@@ -2857,9 +2960,100 @@ function onLog(raw) {
    becomes visible again, otherwise after 1, 2, 4 … max 10 s. While hidden the stream is closed,
    which also frees one of the ESP's few web server sockets. */
 let es = null; let retryTimer = 0; let retryDelay = 1000;
+let heardAt = 0;      // last event of the stream, or the start of the connection attempt
+let restartAt = 0;    // a button restarts the ESP: when it was pressed, 0 = no restart expected
+const restarting = () => restartAt && Date.now() - restartAt < 30000;
 function closeEvents() {
-  clearTimeout(retryTimer);
+  clearTimeout(retryTimer); clearTimeout(listTimer); clearTimeout(askTimer); clearTimeout(tabTimer); asks.list = [];
+  LOG.wait = null;   // a log read that waits for the listing: not by itself after the next connect, maybe hours later
   if (es) { es.close(); es = null; }
+}
+function streamLost() {
+  meta.online = false; meta.connectingSince = 0;
+  closeEvents();
+  if (document.visibilityState !== 'hidden') {
+    retryTimer = setTimeout(connectEvents, restarting() ? 2000 : retryDelay);
+    if (!restarting()) retryDelay = Math.min(retryDelay * 2, 10000);
+  }
+  schedule();
+}
+/* The ESP first lists all states to a new client and drops live updates for it until that is done, without saying
+   when: the listing counts as over 1 s after its last event; what waits for it goes on 15 s after the connect at the
+   latest. A value that changed after its turn stays old here until its next change, so the ones that would mislead
+   are asked once (first those a pairing or a save waits for). */
+const ASK_LISTED = ['bleState', 'lockState', 'userId', 'userKey', 'mac', 'mountOptions', 'users', 'statusUptime', 'lowBattery',
+  'door', 'doorBattery', 'dir', 'pos', 'turns', 'mtWindow', 'mtSetup', 'mtCode', 'hkSetup'].map((k) => N[k]);
+let listTimer = 0; let askTimer = 0; let tabTimer = 0; let listMax = 0;
+function listingFor(ms) {
+  const left = listMax - Date.now();
+  if (left > 0) { meta.listing = true; clearTimeout(listTimer); listTimer = setTimeout(listingDone, Math.min(ms, left)); }
+  clearTimeout(askTimer); askTimer = setTimeout(() => ask(ASK_LISTED.filter(known)), ms);
+  clearTimeout(tabTimer); tabTimer = setTimeout(tabsKnown, ms + 5000);
+}
+// Hiding a tab must not be a guess: a live update (the ESP sends none before the end of the listing) or a long silence.
+function tabsKnown() { if (!meta.listed) { meta.listed = true; schedule(); } }
+function listingDone() {
+  meta.listing = false;
+  pumpReads(); maybeStartWizard();   // no user key / id -> setup wizard
+  const wait = LOG.wait; LOG.wait = null; if (wait) wait();
+  schedule();
+}
+// Asks for single states, one at a time. A failed request is skipped, the stream brings the next change.
+const asks = { list: [], running: false, bleAt: 0 };   // bleAt: last question for a passing Bluetooth state
+async function ask(ids) {
+  asks.list = [...new Set([...ids, ...asks.list])];
+  if (asks.running) return;
+  asks.running = true;
+  while (asks.list.length && !fwLoading()) {
+    const id = asks.list.shift(); const src = es; const at = Date.now();
+    if (E[id].live && id !== N.bleState) continue;   // the stream has delivered it since the listing
+    const stop = new AbortController(); const timer = setTimeout(() => stop.abort(), 8000);
+    try {
+      const r = await fetch(urlFor(id), { signal: stop.signal });
+      const d = r.ok ? await r.json() : null;
+      if (d && d.id === id && es === src && E[id].at < at) onState(d, true);   // not over a newer event
+    } catch (e) { /* see above */ }
+    clearTimeout(timer);
+  }
+  asks.running = false;
+}
+/* An ESP that restarts or loses its Wi-Fi does not close the connection: the browser keeps the dead stream and
+   reports no error. The ESP pings every 10 s, so 25 s without any event count as an error, and so does an attempt
+   without an answer (each one gets more time, for a slow ESP). An open stream may be silent while firmware loads. */
+setInterval(() => {
+  if (!es) return;
+  if (es.readyState && fwLoading()) heardAt = Date.now();
+  else if (meta.online && !meta.listing && BLE_PASSING.includes(st(N.bleState))
+    && Date.now() - Math.max(E[N.bleState].at, asks.bleAt) > 5000) { asks.bleAt = Date.now(); ask([N.bleState]); }
+  if (Date.now() - heardAt > (es.readyState ? 25000 : 5000 + retryDelay)) streamLost();
+}, 1000);
+// After a button that restarts the ESP: no waiting for the silence. Until a ping shows the new start (or 30 s
+// are over) every connection is dropped again, it is still the old run.
+function awaitRestart() { restartAt = Date.now(); retryDelay = 1000; streamLost(); }
+// listed: from the state listing at every (re)connect (carries name / domain, live updates only id / value / state) or
+// an answer to ask(): a value, but no new event.
+function onState(d, listed) {
+  const before = val(d.id);
+  E[d.id] = Object.assign(E[d.id] || {}, d, { at: Date.now(), live: !listed });
+  if (d.id === N.uptime && num(N.uptime) !== null) meta.uptimeRef = { up: num(N.uptime), at: Date.now() };
+  if (d.id === N.lockState || d.id === N.dir || d.id === N.pos || d.id === N.turns) onLockChange();
+  if (d.id === N.program && S.draft && !S.draftDirty) S.draft = null;
+  if (d.id === N.userProgram) onUserProgram(listed);
+  if (d.id === N.lockLog) onLockLog(listed);
+  if (d.id === N.lastLogEntry) onLastLogEntry(listed);
+  if (d.id === N.fpEvent) onFingerEvent(listed);
+  if (d.id === N.accEntries) onAccessEntries();
+  if (d.id === N.accProgram) onAccessProgram(listed);
+  if (d.id === N.accEvent) onAccessEvent(listed);
+  if (d.id === N.fpNames && FP.sheet) fingerSheetChanged();
+  checkSaves();
+  if (S.wizard || ((d.id === N.userKey || d.id === N.userId) && !listed)) onWizardState();
+  if (d.id === N.shellyMac) S.smacDraft = null;   // a new value from the device replaces an unsaved entry
+  if (d.id === N.fwUrl) FW.urlDraft = null;
+  // A new value ends the draft, also one from the listing (changed elsewhere meanwhile); the old one repeated does not.
+  if (!listed || String(d.value) !== String(before)) Object.keys(S.connSent).forEach((k) => { if (d.id === N[k]) connReported(k, String(d.value), listed); });
+  if (d.id === N.door || d.id === N.doorBattery) onDoorSensor(d.id, listed);
+  schedule();
 }
 function connectEvents() {
   closeEvents();
@@ -2867,23 +3061,18 @@ function connectEvents() {
   meta.connectingSince = Date.now();
   setTimeout(schedule, RECONNECT_QUIET_MS + 100);  // show the banner if it takes longer
   const src = new EventSource('/events');
-  es = src;
+  es = src; heardAt = Date.now();
+  ['open', 'ping', 'state', 'log'].forEach((type) => src.addEventListener(type, () => { if (es === src) heardAt = Date.now(); }));
   src.addEventListener('open', () => {
     if (es !== src) return;
     retryDelay = 1000; meta.online = true; meta.everOnline = true; meta.connectingSince = 0;
-    // ESPHome first lists all states to the new client and drops live updates until that is done:
-    // program reads start 2 s later; a read cut off by the reconnect, and the read-back of a running
-    // save, are asked again.
-    meta.listingUntil = Date.now() + 2000;
+    listMax = Date.now() + 15000; listingFor(5000);
+    // Once the listing is over, a read cut off by the reconnect and the read-back of a running save are asked again.
     if (readQ.current !== null) { readQ.list.unshift(readQ.current); readQ.current = null; clearTimeout(readQ.timer); }
     if (savePending) enqueueRead(savePending.slot);
-    setTimeout(pumpReads, 2100);
     // An output cut off by the reconnect is asked again from the cache (no Bluetooth).
     const logCut = LOG.reading && !(LOG.fresh && LOG.pages.length === 0);   // a fresh read publishes only at its end
-    if (logCut) { LOG.reading = false; clearTimeout(LOG.timer); }
-    if (logCut) setTimeout(() => readLog(false), 2100);   // only an output that was asked for
-    setTimeout(() => { meta.listed = true; schedule(); }, 2100);   // optional parts missing in the YAML are hidden from now on
-    setTimeout(maybeStartWizard, 2100);   // after the state listing: no user key / id -> setup wizard
+    if (logCut) { LOG.reading = false; clearTimeout(LOG.timer); LOG.wait = () => readLog(false); }   // only an output that was asked for
     schedule();
   });
   src.addEventListener('ping', (ev) => {
@@ -2893,44 +3082,23 @@ function connectEvents() {
       const d = JSON.parse(ev.data);
       if (d && d.title) { meta.title = d.title; document.title = displayName(); }
       if (d && typeof d.ota === 'boolean') meta.ota = d.ota;   // only in the first ping of a connection
-      if (d && typeof d.uptime === 'number') { meta.uptimeRef = { up: d.uptime, at: Date.now() }; fwPing(d.uptime); }
+      if (d && typeof d.uptime === 'number') {
+        if (restarting() && d.uptime > (Date.now() - restartAt) / 1000 + 1) { streamLost(); return; }
+        restartAt = 0;
+        meta.uptimeRef = { up: d.uptime, at: Date.now() }; fwPing(d.uptime);
+      }
     } catch (e) { /* keep-alive ping without JSON */ }
     schedule();
   });
   src.addEventListener('state', (ev) => {
     let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
     if (!d || !d.id) return;
-    E[d.id] = Object.assign(E[d.id] || {}, d, { at: Date.now() });
-    if (d.id === N.uptime && num(N.uptime) !== null) meta.uptimeRef = { up: num(N.uptime), at: Date.now() };
-    if (d.id === N.lockState || d.id === N.dir || d.id === N.pos || d.id === N.turns) onLockChange();
-    if (d.id === N.program && S.draft && !S.draftDirty) S.draft = null;
-    // The state listing at every (re)connect carries name/domain; live updates carry only id/value/state.
-    if (d.id === N.userProgram) onUserProgram('name' in d || 'domain' in d);
-    if (d.id === N.lockLog) onLockLog('name' in d || 'domain' in d);
-    if (d.id === N.lastLogEntry) onLastLogEntry('name' in d || 'domain' in d);
-    if (d.id === N.fpEvent) onFingerEvent('name' in d || 'domain' in d);
-    if (d.id === N.accEntries) onAccessEntries();
-    if (d.id === N.accProgram) onAccessProgram('name' in d || 'domain' in d);
-    if (d.id === N.accEvent) onAccessEvent('name' in d || 'domain' in d);
-    if (d.id === N.fpNames && FP.sheet) fingerSheetChanged();
-    checkSaves();
-    if (S.wizard || ((d.id === N.userKey || d.id === N.userId) && !('name' in d || 'domain' in d))) onWizardState();
-    if (d.id === N.shellyMac) S.smacDraft = null;   // a new value from the device replaces an unsaved entry
-    if (d.id === N.fwUrl) FW.urlDraft = null;
-    if (d.id === N.door && !('name' in d || 'domain' in d)) S.doorUnknown = false;   // a live report of the (new) sensor
-    schedule();
+    const listed = 'name' in d || 'domain' in d;
+    if (es === src) { if (listed) listingFor(1000); else tabsKnown(); }
+    onState(d, listed);
   });
   src.addEventListener('log', (ev) => onLog(ev.data));
-  src.onerror = () => {
-    if (es !== src) return;
-    meta.online = false; meta.connectingSince = 0;
-    closeEvents();
-    if (document.visibilityState !== 'hidden') {
-      retryTimer = setTimeout(connectEvents, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, 10000);
-    }
-    schedule();
-  };
+  src.onerror = () => { if (es === src) streamLost(); };
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {   // no stream while hidden; pages of a running output are lost
@@ -3103,14 +3271,19 @@ function bindEvents() {
         return;
       }
       case 'showKey': S.showKey = !S.showKey; render(); return;
-      case 'connect':
+      case 'connect': {   // the fields are read at the click: a render between the requests replaces them
+        const [mac, uid, key] = ['f-mac', 'f-uid', 'f-key'].map((id) => document.getElementById(id).value.trim());
+        S.connBase = {};
         run(tr.connecting, async () => {
-          await post(N.mac, 'set', { value: document.getElementById('f-mac').value.trim() });
-          await post(N.userId, 'set', { value: document.getElementById('f-uid').value });
-          await post(N.userKey, 'set', { value: document.getElementById('f-key').value.trim() });
-          await sleep(300); await press(N.bConnect);
+          try {
+            await connPost('mac', mac);
+            await connPost('userId', uid);
+            await connPost('userKey', key);
+            await sleep(300); await press(N.bConnect);
+          } catch (e) { S.connBase.mac = null; schedule(); throw e; }   // not sent: may be pressed again
         });
         return;
+      }
       case 'disconnect': run(tr.disconnecting, () => press(N.bDisconnect)); return;
       case 'pair': {
         const src = el.dataset.src || 'f-card';
@@ -3128,11 +3301,20 @@ function bindEvents() {
       case 'resetLock': S.resetConfirm = true; renderDialog(); return;
       case 'restartHk': run(st(N.hkSetup) === 'PAIRED' ? tr.hkRestartDone : tr.hkNewCodeDone, () => press(N.bHkRestart)); return;
       case 'resetHk': S.resetConfirm = 'hk'; renderDialog(); return;
+      case 'optToggle': {   // Apple Home / Matter: shows what the ESP reports, not the click
+        const on = isOn(N[v]);
+        run(tr.optSwitched(tr[`opt${v.slice(2)}`], !on), () => post(N[v], on ? 'turn_off' : 'turn_on'));
+        return;
+      }
+      case 'openMt': run(tr.mtAllowDone, () => press(N.bMtOpen)); return;
+      case 'resetMt': S.resetConfirm = 'mt'; renderDialog(); return;
       case 'resetCancel': case 'resetCancelBg': S.resetConfirm = false; renderDialog(); return;
       case 'resetConfirm':
-        if (S.resetConfirm === 'hk') {
+        if (S.resetConfirm !== true) {   // Apple Home or Matter
+          const mt = S.resetConfirm === 'mt';
           S.resetConfirm = false; renderDialog();
-          press(N.bHkReset).then(() => toast(tr.hkResetDone)).catch((e) => toast(tr.error(e.message)));
+          if (mt) run(tr.mtResetDone, async () => { await press(N.bMtReset); awaitRestart(); });   // only this one restarts the ESP
+          else run(tr.hkResetDone, () => press(N.bHkReset));
           return;
         }
         S.resetConfirm = false; renderDialog();
@@ -3211,6 +3393,11 @@ function bindEvents() {
   });
   appEl.addEventListener('input', (ev) => {
     const t = ev.target;
+    if (['f-mac', 'f-uid', 'f-key'].includes(t.id)) {
+      const k = t.dataset.ent;
+      if (!(k in S.connBase)) S.connBase[k] = connVal(k).trim();
+      S.connDraft[k] = t.value; syncConnect();
+    }
     if (t.id === 'sh-name' && S.sheet) {
       S.sheet.name = t.value;
       const ns = nameState(t.value); const c = document.getElementById('sh-count');
@@ -3233,6 +3420,7 @@ function bindEvents() {
       FP.form = { name: g('fp-name') ? g('fp-name').value : '', id: g('fp-id').value, scans: g('fp-scans').value };
       if (t.id === 'fp-id') { const h = g('fp-id-hint'); if (h) h.innerHTML = fpIdHint(parseInt(t.value, 10), fingerNames()); }
     } else if (t.id === 'w-card') {
+      if (S.wizard) S.wizard.typed = true;
       const s = document.getElementById('w-card-state'); s.textContent = cardHint(t.value, st(N.mac)); s.className = `counter ${cardClass(t.value)}`;
     } else if (t.id === 'fw-url') {
       const h = fwUrlHint(t.value); const s = document.getElementById('fw-url-state');
@@ -3272,7 +3460,8 @@ function bindEvents() {
       run('', async () => { await post(N.fpLedState, 'set', { option: t.value }); await sleep(200); await press(N.bFpLed); });
     } else if (t.dataset.ent) {
       const key = t.dataset.ent;
-      run('', () => post(N[key], 'set', { value: key === 'userId' ? t.value : t.value.trim() }));
+      if (key === 'userId' && !/^[0-7]$/.test(t.value.trim())) { delete S.connDraft.userId; schedule(); return; }   // the ESP would refuse it without a report
+      run('', () => connPost(key, t.value.trim()));
     }
   });
   // Focus left an input: the renders deferred while typing run now (keyboard), or after the click when a
@@ -3303,7 +3492,7 @@ function bindEvents() {
 function route() {
   const h = location.hash.slice(1); S.tab = TABS.includes(h) ? h : 'schloss';
   if (S.tab !== 'zeitplan') { S.draft = null; S.draftDirty = false; }
-  S.smacDraft = null; FW.urlDraft = null;   // an unsaved invalid entry does not outlive the tab
+  S.smacDraft = null; FW.urlDraft = null; S.connDraft = {};   // an unsaved entry does not outlive the tab
   if (S.pairConfirm) { S.pairConfirm = null; renderDialog(); }
   render(); window.scrollTo(0, 0);
 }
