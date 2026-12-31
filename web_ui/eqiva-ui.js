@@ -5,6 +5,7 @@
    Cards, tiles, tabs and wizard steps of parts the YAML does not have stay hidden (F); the texts are in
    English (default) and German (TXT), chosen by the browser language or under Settings -> Device.
    Settings -> Apple Home: QR code of the component homekit_lock.
+   Settings -> Matter: QR code while the lock can be added, open the pairing again, factory reset.
    Settings -> Firmware: upload a .bin (ota platform web_server) and/or "Firmware URL" (http_request). */
 (() => {
 'use strict';
@@ -50,6 +51,11 @@ const N = {
   bAccSave: 'button/Save Access', bAccRead: 'button/Read Access',
   // Apple Home (component homekit_lock, optional): content of the HomeKit QR code, "PAIRED" once paired
   hkSetup: 'text_sensor/HomeKit Setup', bHkRestart: 'button/Restart HomeKit', bHkReset: 'button/Reset HomeKit',
+  hkDoor: 'switch/HomeKit Door Sensor', hkLatch: 'switch/HomeKit Pull Latch',
+  // Matter (optional): content of the Matter QR code, the same as digits, ON while a controller can add the lock
+  mtSetup: 'text_sensor/Matter Setup', mtCode: 'text_sensor/Matter Pairing Code', mtWindow: 'binary_sensor/Matter Commissioning Window',
+  bMtOpen: 'button/Open Matter Commissioning', bMtReset: 'button/Matter Factory Reset',
+  mtDoor: 'switch/Matter Door Sensor', mtLatch: 'switch/Matter Pull Latch',
   // Firmware (optional): download from "Firmware URL" (ota platform http_request). The upload (ota platform
   // web_server, POST /update) has no entity; the web server's first ping says "ota": true.
   fwUrl: 'text/Firmware URL', bFwUpdate: 'button/Firmware Update',
@@ -217,7 +223,7 @@ input[type="time"].input { -webkit-appearance: none; appearance: none; display: 
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 30; background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 600; width: max-content; max-width: min(440px, calc(100% - 32px)); box-shadow: var(--shadow); }
 .hk { display: grid; gap: 12px; text-align: center; }
 .hk .qr { width: 100%; border-radius: 14px; background: #fff; }
-.hk .code { display: block; font-size: 34px; line-height: 1.2; font-weight: 700; letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
+.hk .code { display: block; font-size: min(34px, 9.4vw); line-height: 1.2; font-weight: 700; letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
 dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
 dl.kv dt { color: var(--muted); }
 dl.kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
@@ -475,6 +481,7 @@ const TXT = {
     resetHint: 'Disconnects the lock and deletes the MAC address, user key and card key on this ESP. Then the setup starts for pairing again.',
     doorSensor: 'Door sensor',
     doorMac: 'MAC address (Shelly BLU Door/Window)',
+    doorWait: 'The door state appears once the door has been opened or closed.',
     doorHint: 'Unencrypted BTHome (encryption off in the Shelly app). Leave empty if no door sensor is used.',
     mounting: 'Mounting',
     closingDir: 'Closing direction',
@@ -685,6 +692,23 @@ const TXT = {
     hkResetText: 'The ESP forgets all Apple devices. The lock can then be added again with a QR code.',
     hkResetWarn: 'Also remove the lock in the Home app, it stays there as “No Response”.',
     hkResetDone: 'Apple Home was reset.',
+    mtOpen: 'ready to pair',
+    mtClosed: 'pairing closed',
+    mtCode: 'Pairing code',
+    mtHow: 'In Google Home, Alexa, Apple Home or Home Assistant: add a device → Matter, then scan the QR code or enter the pairing code.',
+    mtClosedHint: 'To add the lock to another app, allow pairing again, or share it from an app that already has it.',
+    mtAllow: 'Allow pairing',
+    mtAllowDone: 'The lock can be added now.',
+    mtReset: 'Reset Matter',
+    mtResetTitle: 'Reset Matter?',
+    mtResetText: 'The ESP forgets all Matter apps and hubs. The lock can then be added again with the QR code.',
+    mtResetWarn: 'Also remove the lock in the apps that had it, it stays there as unreachable.',
+    mtResetDone: 'Matter was reset, the ESP is restarting.',
+    optDoor: 'Show door sensor (Shelly)',
+    optDoorHint: 'Shows the door sensor as a contact sensor of its own, e.g. for locking after closing.',
+    optLatch: 'Pull the latch when unlocking',
+    optLatchHint: 'Unlocking then opens the door.',
+    optSwitched: (name, on) => `${name}: ${on ? 'on' : 'off'}.`,
     firmware: 'Firmware',
     fwFile: 'Upload a file',
     fwChoose: 'Choose file',
@@ -858,6 +882,7 @@ const TXT = {
     resetHint: 'Trennt das Schloss und löscht MAC-Adresse, Benutzer-Schlüssel und Karten-Schlüssel auf diesem ESP. Danach startet die Einrichtung zum neuen Koppeln.',
     doorSensor: 'Türsensor',
     doorMac: 'MAC-Adresse (Shelly BLU Door/Window)',
+    doorWait: 'Der Türzustand erscheint, sobald die Tür einmal geöffnet oder geschlossen wurde.',
     doorHint: 'Unverschlüsseltes BTHome (Verschlüsselung in der Shelly-App aus). Leer lassen, wenn kein Türsensor genutzt wird.',
     mounting: 'Montage',
     closingDir: 'Schließrichtung',
@@ -1068,6 +1093,23 @@ const TXT = {
     hkResetText: 'Der ESP vergisst alle Apple-Geräte. Danach lässt sich das Schloss mit einem QR-Code neu hinzufügen.',
     hkResetWarn: 'Entferne das Schloss auch in der Home-App, dort bleibt es sonst mit „Keine Antwort“ stehen.',
     hkResetDone: 'Apple Home wurde zurückgesetzt.',
+    mtOpen: 'bereit zum Koppeln',
+    mtClosed: 'Koppeln geschlossen',
+    mtCode: 'Kopplungscode',
+    mtHow: 'In Google Home, Alexa, Apple Home oder Home Assistant: Gerät hinzufügen → Matter, dann den QR-Code scannen oder den Kopplungscode eingeben.',
+    mtClosedHint: 'Für eine weitere App: Koppeln erneut erlauben oder das Schloss aus einer App teilen, die es schon hat.',
+    mtAllow: 'Koppeln erlauben',
+    mtAllowDone: 'Das Schloss kann jetzt hinzugefügt werden.',
+    mtReset: 'Matter zurücksetzen',
+    mtResetTitle: 'Matter zurücksetzen?',
+    mtResetText: 'Der ESP vergisst alle Matter-Apps und -Zentralen. Danach lässt sich das Schloss mit dem QR-Code neu hinzufügen.',
+    mtResetWarn: 'Entferne das Schloss auch in den Apps, die es hatten, dort bleibt es sonst als „nicht erreichbar“ stehen.',
+    mtResetDone: 'Matter wurde zurückgesetzt, der ESP startet neu.',
+    optDoor: 'Türsensor (Shelly) anzeigen',
+    optDoorHint: 'Zeigt den Türsensor als eigenen Kontaktsensor, z. B. zum Verriegeln nach dem Schließen.',
+    optLatch: 'Beim Aufschließen Falle ziehen',
+    optLatchHint: 'Aufschließen öffnet dann direkt die Tür.',
+    optSwitched: (name, on) => `${name}: ${on ? 'ein' : 'aus'}.`,
     firmware: 'Firmware',
     fwFile: 'Datei hochladen',
     fwChoose: 'Datei wählen',
@@ -1159,9 +1201,19 @@ const F = {
   accesses: () => known(N.accEntries) && known(N.accProgram) && known(N.accKey) && known(N.accRights)
     && known(N.accProgText) && known(N.bAccSave) && known(N.bAccRead),
   homekit: () => known(N.hkSetup),
+  matter: () => known(N.mtSetup),
   fwUpload: () => meta.ota === true,
   fwUrl: () => known(N.fwUrl) && known(N.bFwUpdate),
 };
+/* web_server sends a door without a state as OFF. The Shelly reports only when the door moves, door and battery in
+   one frame: OFF without a battery value = nothing received since the ESP started. A live battery report without a
+   value comes when the sensor's MAC changes: the door state is gone too. Without a battery entity OFF counts. */
+const doorKnown = () => known(N.door) && !S.doorUnknown;
+function onDoorSensor(id, listed) {
+  const battery = num(N.doorBattery) !== null;
+  if (id === N.doorBattery ? battery : !listed || isOn(N.door)) S.doorUnknown = false;
+  else if (known(N.doorBattery) && !battery && (!listed || !isOn(N.door))) S.doorUnknown = true;
+}
 function users() {
   const s = st(N.users);
   if (!s || s === 'none' || s === 'unknown') return [];
@@ -1693,7 +1745,6 @@ function renderSchloss() {
   const rm = relockMode();
   const prog = st(N.program);
   const relockText = rm === 'PROGRAM' ? tr.relockSchedule(prog === 'always' ? tr.allDay : prog && prog !== 'none' && prog !== 'unknown' ? prog.replace(/-/g, '–') : '') : rm ? tr.relock[rm].label : '–';
-  const doorKnown = known(N.door) && !S.doorUnknown;   // unknown right after a door sensor MAC change
   const doorOpen = isOn(N.door);
   const battKnown = known(N.lowBattery) && !!st(N.lowBattery);
   const battLow = st(N.lowBattery) === 'true';
@@ -1703,7 +1754,7 @@ function renderSchloss() {
   const tiles = [
     known(N.lowBattery) && `<div class="tile"><span class="k">${ico('battery', 16)} ${tr.battery}</span><span class="v ${!battKnown ? '' : battLow ? 'danger' : 'ok'}">${!battKnown ? '–' : battLow ? tr.batteryLow : tr.ok}</span><span class="s">${tr.lockWord}</span></div>`,
     known(N.bleState) && `<div class="tile"><span class="k">${ico('ble', 16)} ${tr.connection}</span><span class="v">${esc(bleText(ble))}</span><span class="s">${tr.bleToLock}</span></div>`,
-    F.doorSet() && `<div class="tile"><span class="k">${ico('door', 16)} ${tr.door}</span><span class="v ${!doorKnown ? '' : doorOpen ? 'warn' : 'ok'}">${!doorKnown ? '–' : doorOpen ? tr.doorOpen : tr.doorClosed}</span><span class="s">${num(N.doorBattery) !== null ? tr.shellyBattery(Math.round(num(N.doorBattery))) : 'Shelly'}</span></div>`,
+    F.doorSet() && `<div class="tile"><span class="k">${ico('door', 16)} ${tr.door}</span><span class="v ${!doorKnown() ? '' : doorOpen ? 'warn' : 'ok'}">${!doorKnown() ? '–' : doorOpen ? tr.doorOpen : tr.doorClosed}</span><span class="s">${num(N.doorBattery) !== null ? tr.shellyBattery(Math.round(num(N.doorBattery))) : 'Shelly'}</span></div>`,
     F.night() && `<div class="tile"><span class="k">${ico('night', 16)} ${tr.night}</span><span class="v">${!night ? tr.off : nightActive ? tr.active : tr.ready}</span><span class="s">${night && nf !== null && nu !== null ? `${fmt(nf)}–${fmtEnd(nu)} · ESP` : tr.nightOffEsp}</span></div>`,
   ].filter(Boolean).join('');
   return `${offlineNote()}
@@ -2197,7 +2248,8 @@ const cardClass = (v) => (!v.trim() ? '' : parseCard(v) ? 'good' : 'bad');
 const MAC_RE = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 const macHint = (v) => (!v.trim() ? tr.macEmpty : MAC_RE.test(v.trim()) ? tr.macOk : tr.macBad);
 const macClass = (v) => (!v.trim() ? '' : MAC_RE.test(v.trim()) ? 'good' : 'bad');
-const doorKv = () => `<dl class="kv"><dt>${tr.door}</dt><dd>${!known(N.door) || S.doorUnknown ? '–' : isOn(N.door) ? tr.doorOpen : tr.doorClosed}</dd><dt>${tr.battery}</dt><dd>${num(N.doorBattery) !== null ? `${Math.round(num(N.doorBattery))} %` : '–'}</dd></dl>`;
+const doorKv = () => `<dl class="kv"><dt>${tr.door}</dt><dd>${!doorKnown() ? '–' : isOn(N.door) ? tr.doorOpen : tr.doorClosed}</dd><dt>${tr.battery}</dt><dd>${num(N.doorBattery) !== null ? `${Math.round(num(N.doorBattery))} %` : '–'}</dd></dl>
+    ${F.doorSet() && !doorKnown() ? `<p class="hint">${tr.doorWait}</p>` : ''}`;
 function renderEinstellungen() {
   const m = mount(); const ble = st(N.bleState);
   const uid = num(N.userId);
@@ -2244,6 +2296,7 @@ function renderEinstellungen() {
       <div class="seg" role="group" aria-label="${tr.language}">${['auto', ...LANG_CODES].map((l) => `<button data-a="lang" data-v="${l}" aria-pressed="${langPref === l}">${l === 'auto' ? tr.langAuto : LANG_NAMES[l]}</button>`).join('')}</div></div>
   </section>
   ${F.homekit() ? renderHomekitCard() : ''}
+  ${F.matter() ? renderMatterCard() : ''}
   ${F.log() ? renderLogCard() : ''}
   ${F.fwUpload() || F.fwUrl() ? renderFirmwareCard() : ''}`;
 }
@@ -2291,22 +2344,25 @@ function renderLogCard() {
   </section>`;
 }
 
-/* ---------- Apple Home (Settings) ----------
+/* ---------- Apple Home and Matter (Settings) ----------
    "HomeKit Setup" is the content of the QR code, always 20 characters: X-HM://, 9 base 36 digits (the setup code is
-   in the lower 27 bits) and a 4 character id. That is exactly a version 1 QR code (21 x 21) with error correction M. */
-function qrPath(text) {   // 20 characters of the QR alphabet -> SVG path of the dark modules
+   in the lower 27 bits) and a 4 character id. That is exactly a version 1 QR code (21 x 21) with error correction M.
+   "Matter Setup" has 22 characters: MT: and 19 base 38 digits; version 1 takes them with error correction L. */
+function qrPath(text) {   // up to 25 characters of the QR alphabet -> SVG path of the dark modules
   const n = 21; const ABC = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
-  let bits = '0010' + '000010100';   // alphanumeric mode, length 20
-  for (let i = 0; i < 20; i += 2) bits += (ABC.indexOf(text[i]) * 45 + ABC.indexOf(text[i + 1])).toString(2).padStart(11, '0');
-  bits = bits.padEnd(128, '0');
+  const low = text.length > 20; const size = low ? 19 : 16; const ecc = 26 - size;   // level L or M: data and check bytes
+  let bits = '0010' + text.length.toString(2).padStart(9, '0');   // alphanumeric mode, length
+  for (const [a, b] of text.match(/..?/g)) bits += (b ? ABC.indexOf(a) * 45 + ABC.indexOf(b) : ABC.indexOf(a)).toString(2).padStart(b ? 11 : 6, '0');
+  bits = bits.padEnd(Math.min(Math.ceil((bits.length + 4) / 8), size) * 8, '0');   // end mark: 4 zeros (fewer if full), whole bytes
   const data = bits.match(/.{8}/g).map((b) => parseInt(b, 2));
-  // 10 Reed-Solomon bytes over GF(256), polynomial 0x11d
+  for (let pad = 0xec; data.length < size; pad ^= 0xec ^ 0x11) data.push(pad);   // filled up with 0xec, 0x11 in turns
+  // Reed-Solomon bytes over GF(256), polynomial 0x11d
   const mul = (a, b) => { let x = 0; for (; b; b >>= 1) { if (b & 1) x ^= a; a = (a << 1) ^ (a & 128 ? 0x11d : 0); } return x; };
   let gen = [1];
-  for (let i = 0, root = 1; i < 10; i++, root = mul(root, 2)) gen = [...gen, 0].map((c, k) => c ^ (k ? mul(gen[k - 1], root) : 0));
-  const rest = [...data, ...Array(10).fill(0)];
-  for (let i = 0; i < 16; i++) { const f = rest[i]; gen.forEach((g, k) => { rest[i + k] ^= mul(g, f); }); }
-  const stream = [...data, ...rest.slice(16)].map((b) => b.toString(2).padStart(8, '0')).join('');
+  for (let i = 0, root = 1; i < ecc; i++, root = mul(root, 2)) gen = [...gen, 0].map((c, k) => c ^ (k ? mul(gen[k - 1], root) : 0));
+  const rest = [...data, ...Array(ecc).fill(0)];
+  for (let i = 0; i < size; i++) { const f = rest[i]; gen.forEach((g, k) => { rest[i + k] ^= mul(g, f); }); }
+  const stream = [...data, ...rest.slice(size)].map((b) => b.toString(2).padStart(8, '0')).join('');
   const grid = Array.from({ length: n }, () => Array(n).fill(null));
   for (const [y0, x0] of [[0, 0], [0, n - 7], [n - 7, 0]]) {   // finder patterns with their light border
     for (let y = -1; y < 8; y++) for (let x = -1; x < 8; x++) {
@@ -2314,7 +2370,7 @@ function qrPath(text) {   // 20 characters of the QR alphabet -> SVG path of the
     }
   }
   for (let i = 8; i < n - 8; i++) grid[6][i] = grid[i][6] = +(i % 2 === 0);   // timing
-  [...'101010000010010'].forEach((f, i) => {   // format, twice: level M, mask 0
+  [...(low ? '111011111000100' : '101010000010010')].forEach((f, i) => {   // format, twice: level L or M, mask 0
     if (i < 8) grid[8][i < 6 ? i : i + 1] = +f; else grid[i === 8 ? 7 : 14 - i][8] = +f;
     if (i < 7) grid[n - 1 - i][8] = +f; else grid[8][n - 15 + i] = +f;
   });
@@ -2328,18 +2384,39 @@ function qrPath(text) {   // 20 characters of the QR alphabet -> SVG path of the
   }
   return grid.map((row, y) => row.map((d, x) => (d ? `M${x} ${y}h1v1h-1z` : '')).join('')).join('');
 }
+// QR code (qr: its content, '' = none) with the code to type in below it
+const setupCode = (qr, label, code) => `<div class="hk">${qr ? `<svg class="qr" viewBox="-2 -2 25 25" shape-rendering="crispEdges" role="img" aria-label="QR-Code"><path d="${qrPath(qr)}" fill="#000"/></svg>` : ''}
+      ${code ? `<div><span class="label">${label}</span><strong class="code mono">${code}</strong></div>` : ''}</div>`;
+// The options of both cards, each only if the YAML has its switch. The id keeps the keyboard focus in render().
+const optionSwitch = (key, name, hint) => (known(N[key]) ? `<div class="card-head">
+      <span><strong>${name}</strong><br><span class="hint">${hint}</span></span>
+      <button class="switch" role="switch" id="sw-${key}" aria-checked="${isOn(N[key])}" data-a="optToggle" data-v="${key}" aria-label="${name}" ${meta.online ? '' : 'disabled'}><span></span></button>
+    </div>` : '');
+const optionSwitches = (door, latch) => optionSwitch(door, tr.optDoor, tr.optDoorHint) + optionSwitch(latch, tr.optLatch, tr.optLatchHint);
 function renderHomekitCard() {
   const uri = st(N.hkSetup); const open = uri.startsWith('X-HM://');
   const code = open ? String(parseInt(uri.slice(7, 16), 36) % 2 ** 27).padStart(8, '0').replace(/(...)(..)(...)/, '$1-$2-$3') : '';
   const restart = known(N.bHkRestart) ? `<button class="btn" data-a="restartHk">${ico('refresh', 18)} ${open ? tr.hkNewCode : tr.hkRestart}</button>` : '';
   return `<section class="card" data-card="homekit" aria-label="Apple Home">
     <div class="card-head"><h2>Apple Home</h2><span class="chip ${open ? '' : 'ok'}">${open ? tr.hkOpen : tr.hkPaired}</span></div>
-    ${open ? `<div class="hk">${/^X-HM:..[0-9A-Z]{13}$/.test(uri) ? `<svg class="qr" viewBox="-2 -2 25 25" shape-rendering="crispEdges" role="img" aria-label="QR-Code"><path d="${qrPath(uri)}" fill="#000"/></svg>` : ''}
-      <div><span class="label">${tr.hkCode}</span><strong class="code mono">${code}</strong></div></div>
+    ${open ? `${setupCode(/^X-HM:..[0-9A-Z]{13}$/.test(uri) ? uri : '', tr.hkCode, code)}
     ${restart}
     <p class="hint">${tr.hkHow}</p><p class="hint">${tr.hkOnce}</p>` : `<p class="hint">${tr.hkPairedHint}</p>
-    ${restart}
-    ${known(N.bHkReset) ? `<button class="btn danger" data-a="resetHk">${ico('trash', 18)} ${tr.hkReset}</button>` : ''}`}
+    ${restart}`}
+    ${optionSwitches('hkDoor', 'hkLatch')}
+    ${!open && known(N.bHkReset) ? `<button class="btn danger" data-a="resetHk">${ico('trash', 18)} ${tr.hkReset}</button>` : ''}
+  </section>`;
+}
+// The window can be open with the lock already in an app, and closed with it in none: the card says only what is open.
+function renderMatterCard() {
+  const qr = st(N.mtSetup); const code = esc(st(N.mtCode)); const open = isOn(N.mtWindow);   // both codes: '' right after the start
+  return `<section class="card" data-card="matter" aria-label="Matter">
+    <div class="card-head"><h2>Matter</h2><span class="chip ${open ? '' : 'ok'}">${open ? tr.mtOpen : tr.mtClosed}</span></div>
+    ${open ? `${setupCode(/^MT:[0-9A-Z.-]{19}$/.test(qr) ? qr : '', tr.mtCode, code)}
+    <p class="hint">${tr.mtHow}</p>` : `<p class="hint">${tr.mtClosedHint}</p>
+    ${known(N.bMtOpen) ? `<button class="btn" data-a="openMt">${ico('plus', 18)} ${tr.mtAllow}</button>` : ''}`}
+    ${optionSwitches('mtDoor', 'mtLatch')}
+    ${known(N.bMtReset) ? `<button class="btn danger" data-a="resetMt">${ico('trash', 18)} ${tr.mtReset}</button>` : ''}
   </section>`;
 }
 
@@ -2395,6 +2472,8 @@ function fwEnd(ok, key, arg) {
   toast(fwText(FW.result));
   schedule();
 }
+// The ESP is busy receiving the firmware: hardly any events, or none, until it restarts.
+const fwLoading = () => FW.phase === 'upload' || (FW.phase === 'url' && FW.pct < 100);
 function fwUpload() {
   const file = FW.file && FW.file.f;
   if (!file || FW.phase) return;
@@ -2445,7 +2524,7 @@ function renderFirmwareCard() {
   const status = FW.phase === 'upload' ? tr.fwUploading(FW.pct)
     : FW.phase === 'reboot' || (FW.phase === 'url' && FW.pct >= 100) ? tr.fwRebooting
       : FW.phase === 'url' ? tr.fwDownloading(FW.pct) : '';
-  const bar = FW.phase === 'upload' || (FW.phase === 'url' && FW.pct < 100);
+  const bar = fwLoading();
   return `<section class="card" data-card="firmware" aria-label="${tr.firmware}">
     <div class="card-head"><h2>${tr.firmware}</h2><span class="tag">ESP</span></div>
     ${F.fwUpload() ? `<div class="field"><span class="label">${tr.fwFile}</span>
@@ -2638,8 +2717,9 @@ function renderDialog() {
     document.getElementById('fd-cancel').focus();
     return;
   }
-  if (S.resetConfirm) {   // true: the connection to the lock, 'hk': Apple Home
-    const [title, text, warn] = S.resetConfirm === 'hk' ? [tr.hkResetTitle, tr.hkResetText, tr.hkResetWarn] : [tr.resetTitle, tr.resetText, tr.resetWarn];
+  if (S.resetConfirm) {   // true: the connection to the lock, 'hk': Apple Home, 'mt': Matter
+    const [title, text, warn] = S.resetConfirm === 'hk' ? [tr.hkResetTitle, tr.hkResetText, tr.hkResetWarn]
+      : S.resetConfirm === 'mt' ? [tr.mtResetTitle, tr.mtResetText, tr.mtResetWarn] : [tr.resetTitle, tr.resetText, tr.resetWarn];
     box.innerHTML = `<div class="overlay" data-a="resetCancelBg">
     <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="rd-t">
       <div class="sheet-head"><h3 id="rd-t">${title}</h3>
@@ -2775,8 +2855,11 @@ function render() {
   document.getElementById('top').innerHTML = renderTop();
   const nav = document.getElementById('nav');
   nav.innerHTML = renderNav(); nav.setAttribute('aria-label', tr.navLabel);
+  const focused = document.activeElement && document.activeElement.closest('#main button[id]');   // drawn anew: gets the keyboard focus back
   document.getElementById('main').innerHTML =
     tab === 'benutzer' ? renderBenutzer() : tab === 'zeitplan' ? renderZeitplan() : tab === 'einstellungen' ? renderEinstellungen() : renderSchloss();
+  const again = focused && document.getElementById(focused.id);
+  if (again) again.focus({ preventScroll: true });
   mountScene();
   if (S.wizard) wizardChanged();   // save progress, door state, mounting values
 }
@@ -2857,17 +2940,41 @@ function onLog(raw) {
    becomes visible again, otherwise after 1, 2, 4 … max 10 s. While hidden the stream is closed,
    which also frees one of the ESP's few web server sockets. */
 let es = null; let retryTimer = 0; let retryDelay = 1000;
+let heardAt = 0;      // last event of the stream, or the start of the connection attempt
+let restartAt = 0;    // a button restarts the ESP: when it was pressed, 0 = no restart expected
+const restarting = () => restartAt && Date.now() - restartAt < 30000;
 function closeEvents() {
   clearTimeout(retryTimer);
   if (es) { es.close(); es = null; }
 }
+function streamLost() {
+  meta.online = false; meta.connectingSince = 0;
+  closeEvents();
+  if (document.visibilityState !== 'hidden') {
+    retryTimer = setTimeout(connectEvents, restarting() ? 2000 : retryDelay);
+    if (!restarting()) retryDelay = Math.min(retryDelay * 2, 10000);
+  }
+  schedule();
+}
+/* An ESP that restarts or loses its Wi-Fi does not close the connection: the browser keeps the dead stream and
+   reports no error. The ESP pings every 10 s, so 25 s without any event count as an error, and so does an attempt
+   without an answer (each one gets more time, for a slow ESP). An open stream may be silent while firmware loads. */
+setInterval(() => {
+  if (!es) return;
+  if (es.readyState && fwLoading()) heardAt = Date.now();
+  if (Date.now() - heardAt > (es.readyState ? 25000 : 5000 + retryDelay)) streamLost();
+}, 1000);
+// After a button that restarts the ESP: no waiting for the silence. Until a ping shows the new start (or 30 s
+// are over) every connection is dropped again, it is still the old run.
+function awaitRestart() { restartAt = Date.now(); retryDelay = 1000; streamLost(); }
 function connectEvents() {
   closeEvents();
   if (document.visibilityState === 'hidden') return;
   meta.connectingSince = Date.now();
   setTimeout(schedule, RECONNECT_QUIET_MS + 100);  // show the banner if it takes longer
   const src = new EventSource('/events');
-  es = src;
+  es = src; heardAt = Date.now();
+  ['open', 'ping', 'state', 'log'].forEach((type) => src.addEventListener(type, () => { if (es === src) heardAt = Date.now(); }));
   src.addEventListener('open', () => {
     if (es !== src) return;
     retryDelay = 1000; meta.online = true; meta.everOnline = true; meta.connectingSince = 0;
@@ -2893,7 +3000,11 @@ function connectEvents() {
       const d = JSON.parse(ev.data);
       if (d && d.title) { meta.title = d.title; document.title = displayName(); }
       if (d && typeof d.ota === 'boolean') meta.ota = d.ota;   // only in the first ping of a connection
-      if (d && typeof d.uptime === 'number') { meta.uptimeRef = { up: d.uptime, at: Date.now() }; fwPing(d.uptime); }
+      if (d && typeof d.uptime === 'number') {
+        if (restarting() && d.uptime > (Date.now() - restartAt) / 1000 + 1) { streamLost(); return; }
+        restartAt = 0;
+        meta.uptimeRef = { up: d.uptime, at: Date.now() }; fwPing(d.uptime);
+      }
     } catch (e) { /* keep-alive ping without JSON */ }
     schedule();
   });
@@ -2917,20 +3028,11 @@ function connectEvents() {
     if (S.wizard || ((d.id === N.userKey || d.id === N.userId) && !('name' in d || 'domain' in d))) onWizardState();
     if (d.id === N.shellyMac) S.smacDraft = null;   // a new value from the device replaces an unsaved entry
     if (d.id === N.fwUrl) FW.urlDraft = null;
-    if (d.id === N.door && !('name' in d || 'domain' in d)) S.doorUnknown = false;   // a live report of the (new) sensor
+    if (d.id === N.door || d.id === N.doorBattery) onDoorSensor(d.id, 'name' in d || 'domain' in d);
     schedule();
   });
   src.addEventListener('log', (ev) => onLog(ev.data));
-  src.onerror = () => {
-    if (es !== src) return;
-    meta.online = false; meta.connectingSince = 0;
-    closeEvents();
-    if (document.visibilityState !== 'hidden') {
-      retryTimer = setTimeout(connectEvents, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, 10000);
-    }
-    schedule();
-  };
+  src.onerror = () => { if (es === src) streamLost(); };
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {   // no stream while hidden; pages of a running output are lost
@@ -3128,11 +3230,20 @@ function bindEvents() {
       case 'resetLock': S.resetConfirm = true; renderDialog(); return;
       case 'restartHk': run(st(N.hkSetup) === 'PAIRED' ? tr.hkRestartDone : tr.hkNewCodeDone, () => press(N.bHkRestart)); return;
       case 'resetHk': S.resetConfirm = 'hk'; renderDialog(); return;
+      case 'optToggle': {   // Apple Home / Matter: shows what the ESP reports, not the click
+        const on = isOn(N[v]);
+        run(tr.optSwitched(v.endsWith('Door') ? tr.optDoor : tr.optLatch, !on), () => post(N[v], on ? 'turn_off' : 'turn_on'));
+        return;
+      }
+      case 'openMt': run(tr.mtAllowDone, () => press(N.bMtOpen)); return;
+      case 'resetMt': S.resetConfirm = 'mt'; renderDialog(); return;
       case 'resetCancel': case 'resetCancelBg': S.resetConfirm = false; renderDialog(); return;
       case 'resetConfirm':
-        if (S.resetConfirm === 'hk') {
+        if (S.resetConfirm !== true) {   // Apple Home or Matter
+          const mt = S.resetConfirm === 'mt';
           S.resetConfirm = false; renderDialog();
-          press(N.bHkReset).then(() => toast(tr.hkResetDone)).catch((e) => toast(tr.error(e.message)));
+          if (mt) run(tr.mtResetDone, async () => { await press(N.bMtReset); awaitRestart(); });   // only this one restarts the ESP
+          else run(tr.hkResetDone, () => press(N.bHkReset));
           return;
         }
         S.resetConfirm = false; renderDialog();
