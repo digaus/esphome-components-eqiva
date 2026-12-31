@@ -1,0 +1,289 @@
+# The lock as a Matter door lock, e.g. for Apple Home, without Home Assistant in between (component matter_lock).
+# - Matter itself comes from esphome-matter (https://github.com/DavidvtWout/esphome-matter), a third-party component
+#   under the Apache License 2.0. It is pinned to the tested version. The first compile downloads the Matter SDK.
+# - Open the ESP's web page: pair the lock first (setup wizard), then Settings -> Matter shows the QR code and the
+#   pairing code. The device is not certified, so the app may ask for a confirmation or refuse it (see the README).
+# - Matter needs IPv6 in the local network. The app may need a hub, e.g. Apple Home a HomePod or Apple TV.
+# - Matter "unlock" only unlocks. With the switch "Matter Pull Latch" it also pulls the latch (the door opens).
+# - Automatic locking is set in the app, e.g. "Lock After Closing" in Apple Home, and done by the ESP. WARNING: without
+#   a door sensor (door_sensor_id below) it also locks while the door is open. Leave it off in the app then.
+# - Needs an ESP32-S3 with 8 MB flash or more.
+# - secrets.yaml needs: wifi_ssid, wifi_password, api_encryption_key, web_username, web_password
+# - Copy web_ui/eqiva-ui.js next to this YAML. All parts of the web UI: example_web_ui.yaml.
+
+esphome:
+  name: eqiva-matter
+  friendly_name: Front Door
+
+esp32:
+  variant: ESP32S3
+  board: seeed_xiao_esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      # Announces the device type while pairing (10 = door lock)
+      CONFIG_ENABLE_COMMISSIONABLE_DEVICE_TYPE: y
+      CONFIG_DEVICE_TYPE: "10"
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+# Optional: Home Assistant can stay connected at the same time.
+api:
+  reboot_timeout: 0s   # no restart while Home Assistant is not connected
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    encryption: {}
+
+web_server:
+  port: 80
+  version: 3
+  local: false
+  js_url: ""
+  js_include: eqiva-ui.js
+  # The page can open the door and shows the Matter code: keep the login.
+  auth:
+    username: !secret web_username
+    password: !secret web_password
+    type: digest
+
+network:
+  enable_ipv6: true
+
+# matter_lock was tested over Ethernet (see below), with Wi-Fi it was only compiled so far.
+wifi:
+  reboot_timeout: 0s   # no restart without Wi-Fi: the ESP connects to the lock only after Wi-Fi is there
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  on_connect:
+    - eqiva_key_ble.connect:
+        mac_address: !lambda 'return id(mac_address).state;'
+        user_id: !lambda 'return id(user_id).state;'
+        user_key: !lambda 'return id(user_key).state;'
+
+# Ethernet instead of wifi:, here a W5500 with the pins of the LilyGO T-ETH-Lite ESP32-S3 (board: esp32-s3-devkitc-1,
+# flash_size: 16MB)
+# ethernet:
+#   type: W5500
+#   clk_pin: GPIO10
+#   mosi_pin: GPIO12
+#   miso_pin: GPIO11
+#   cs_pin: GPIO9
+#   interrupt_pin: GPIO13
+#   reset_pin: GPIO14
+#   on_connect:
+#     - eqiva_key_ble.connect:
+#         mac_address: !lambda 'return id(mac_address).state;'
+#         user_id: !lambda 'return id(user_id).state;'
+#         user_key: !lambda 'return id(user_key).state;'
+
+external_components:
+  - source: github://digaus/esphome-components-eqiva
+  - source: github://DavidvtWout/esphome-matter@58fee87e81d13497b00516ceeda6cf2732068e06
+    components: [matter]
+
+matter:
+  product_name: Front Door         # shown while pairing, default: the name of the device
+  endpoints:
+    1:
+      door_lock:
+        # with_features: [door_position_sensor]  # with the door sensor
+      power_source:                # the battery of the lock; after door_lock, which has to come first
+        with_features: [battery]
+    # 2:                           # with the door sensor: a contact sensor of its own
+    #   contact_sensor:            # empty, matter_lock sets the state
+    #   power_source:
+    #     with_features: [battery]
+    # 3:                           # with the doorbell button
+    #   generic_switch:
+    #     with_features: [momentary_switch]
+
+matter_lock:
+  id: matter_door_lock
+  lock_id: door_lock
+  endpoint: 1
+  low_battery_id: low_battery
+  # door_sensor_id: door_status    # the state of the door, see shelly_dw below; needed for automatic locking
+  # contact_endpoint: 2            # optional: the door also as a contact sensor
+  # contact_battery_id: door_battery  # optional: the battery of the door sensor
+  # doorbell_id: doorbell_button   # optional: a doorbell button, see binary_sensor below
+  # doorbell_endpoint: 3
+  # Automatic locking waits until the lock is connected and has reported that it is unlocked. Otherwise the command
+  # would stay pending and lock later, maybe with the door open again.
+  auto_relock_condition: |-
+    return id(lock_ble_state).state == "ESTABLISHED" && id(lock_status_fresh) &&
+           (id(lock_state).state == "UNLOCKED" || id(lock_state).state == "OPENED");
+
+# The scan always runs and is never stopped: without it the state of the door sensor would be outdated, and the
+# automatic locking could lock an open door. The ESP only knows the last report of the sensor (see the README).
+esp32_ble_tracker:
+  scan_parameters:
+    window: 300ms
+    continuous: true
+
+eqiva_ble:
+
+eqiva_key_ble:
+  id: key_ble
+  on_pair_success:
+    - text.set: {id: mac_address, value: !lambda 'return mac;'}
+    - number.set: {id: user_id, value: !lambda 'return user_id;'}
+    - text.set: {id: user_key, value: !lambda 'return user_key;'}
+
+time:
+  - platform: sntp
+    on_time:
+      - seconds: 0
+        minutes: /4
+        then:
+          - eqiva_key_ble.status:
+
+globals:
+  - id: was_locked
+    type: bool
+    initial_value: 'false'
+  - id: lock_status_fresh          # the lock has reported its state since it was connected
+    type: bool
+    initial_value: 'false'
+
+# Door sensor (Shelly BLU Door/Window), together with its options in matter: and matter_lock: above and the switch
+# door_sensor below
+# shelly_dw:
+#   - mac_address: AA:BB:CC:DD:EE:FF
+#     door:
+#       id: door_status
+#       name: "Status"               # ON = open
+#     battery:
+#       id: door_battery
+#       name: "Shelly Battery"
+
+binary_sensor:
+  - platform: matter
+    commissioning_window:
+      name: "Matter Commissioning Window"  # ON: an app can add the lock
+  # Doorbell button (to GND) on the ESP, together with its options in matter: and matter_lock: above and the switch
+  # doorbell below
+  # - platform: gpio
+  #   id: doorbell_button
+  #   name: "Doorbell"
+  #   pin: {number: GPIO4, mode: {input: true, pullup: true}, inverted: true}
+  #   filters:
+  #     - delayed_on: 20ms
+
+switch:
+  - platform: matter_lock
+    pull_latch:
+      name: "Matter Pull Latch"    # ON: "unlock" in the app also opens the door
+    # door_sensor:                 # ON: the app shows the door sensor as a contact sensor
+    #   name: "Matter Door Sensor"
+    # doorbell:                    # ON: the app shows the doorbell button
+    #   name: "Matter Doorbell"
+
+lock:
+  - platform: template
+    id: door_lock
+    name: "Lock"
+    icon: "mdi:lock"
+    lambda: |-
+      const std::string &state = id(lock_state).state;
+      if (state == "LOCKED") {
+        id(was_locked) = true;
+        return LOCK_STATE_LOCKED;
+      }
+      if (state == "UNLOCKED" || state == "OPENED") {
+        id(was_locked) = false;
+        return LOCK_STATE_UNLOCKED;
+      }
+      if (state == "MOVING")
+        return id(was_locked) ? LOCK_STATE_UNLOCKING : LOCK_STATE_LOCKING;
+      if (state == "UNKNOWN")
+        return LOCK_STATE_JAMMED;
+      return {};  // nothing reported yet: "unknown" in Matter
+    lock_action:
+      - eqiva_key_ble.lock:
+    # unlock_requested() first: the time of the automatic locking starts again, so it cannot replace this command
+    unlock_action:
+      - lambda: 'id(matter_door_lock).unlock_requested();'
+      - eqiva_key_ble.unlock:
+    open_action:
+      - lambda: 'id(matter_door_lock).unlock_requested();'
+      - eqiva_key_ble.open:
+
+text_sensor:
+  - platform: matter
+    qr_code:
+      name: "Matter Setup"         # the web UI shows it as a QR code
+    pairing_code:
+      name: "Matter Pairing Code"
+  - platform: eqiva_key_ble
+    lock_status:
+      id: lock_state
+      name: "Lock State"
+      on_value:
+        - lambda: 'id(lock_status_fresh) = true;'
+    low_battery:
+      id: low_battery
+      name: "Low Battery"
+    lock_ble_state:
+      id: lock_ble_state
+      name: "Lock BLE State"
+      on_value:
+        - lambda: 'if (x != "ESTABLISHED") id(lock_status_fresh) = false;'
+
+text:
+  - platform: template
+    id: card_key
+    name: "Pairing Card Key"
+    mode: text
+    optimistic: true
+  - platform: template
+    id: mac_address
+    name: "Mac Address"
+    mode: text
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: user_key
+    name: "User Key"
+    mode: text
+    optimistic: true
+    restore_value: true
+
+number:
+  - platform: template
+    id: user_id
+    name: "User ID"
+    mode: box
+    min_value: 0
+    max_value: 7
+    step: 1
+    optimistic: true
+    restore_value: true
+
+button:
+  - platform: template
+    name: "Pair"
+    on_press:
+      - eqiva_key_ble.pair:
+          card_key: !lambda 'return id(card_key).state;'
+  - platform: template
+    name: "Connect"
+    on_press:
+      - eqiva_key_ble.connect:
+          mac_address: !lambda 'return id(mac_address).state;'
+          user_id: !lambda 'return id(user_id).state;'
+          user_key: !lambda 'return id(user_key).state;'
+  - platform: template
+    name: "Open Matter Commissioning"  # to add the lock to another app
+    entity_category: config
+    on_press:
+      - matter.open_commissioning_window:
+  - platform: template
+    name: "Matter Factory Reset"   # forgets all apps and restarts; the pairing of the lock itself stays
+    entity_category: config
+    on_press:
+      - matter.factory_reset:
