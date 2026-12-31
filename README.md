@@ -380,12 +380,15 @@ homekit_lock:
   low_battery: low_battery         # optional: the low_battery text sensor of eqiva_key_ble
   # doorbell: doorbell_button      # optional: a binary_sensor, rings in Apple Home when it turns on
   # door_sensor: door_status       # optional: a binary_sensor, ON = open, a contact sensor in Apple Home
+  # door_sensor_battery: door_battery  # optional: its battery in %, a warning in Apple Home at 20 % or less
 
 # Optional: settings that can be changed at runtime
 # switch:
 #   - platform: homekit_lock
 #     door_sensor:
 #       name: "HomeKit Door Sensor"  # shows the contact sensor in Apple Home or hides it
+#     doorbell:
+#       name: "HomeKit Doorbell"     # rings in Apple Home or not
 #     pull_latch:
 #       name: "HomeKit Pull Latch"   # "unlock" in Apple Home also pulls the latch
 
@@ -424,7 +427,7 @@ In an existing YAML also give the lock and the `low_battery` text sensor an `id:
 with `return {};`, see "State" below.
 
 <details>
-<summary>Options of <code>homekit_lock</code> (12)</summary>
+<summary>Options of <code>homekit_lock</code> (13)</summary>
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -432,8 +435,9 @@ with `return {};`, see "State" below.
 | `setup_code` | generated | Your own fixed code, `"XXX-XX-XXX"`. Trivial codes that Apple rejects are refused. The firmware then contains only a verifier, and the code itself only if one of the text sensors shows it. |
 | `name` | `friendly_name` | Name in Apple Home (can be changed there). |
 | `low_battery` | - | A text sensor with `true` / `false`; Apple Home warns about a low battery. |
-| `doorbell` | - | A binary sensor (the button); every change to `ON` rings in Apple Home. See "Doorbell" below. |
+| `doorbell` | - | A binary sensor (the button); every change from `OFF` to `ON` rings in Apple Home. See "Doorbell" below. |
 | `door_sensor` | - | A binary sensor (`ON` = open), e.g. of `shelly_dw`; a contact sensor in Apple Home. See "Door sensor" below. |
+| `door_sensor_battery` | - | A sensor in %, e.g. the `battery` of `shelly_dw`; the contact sensor reports a low battery at 20 % or less. Needs `door_sensor`. |
 | `open_on_unlock` | `false` | `true`: "unlock" in Apple Home pulls the latch (the lock's `open`), so the door opens. To change it at runtime use the switch `pull_latch` instead. |
 | `command_timeout` | `20s` | If the lock has not reached the requested state by then, Apple Home goes back to the real state. |
 | `manufacturer`, `model` | `eQ-3`, `eqiva` | Shown in the accessory details. |
@@ -449,14 +453,22 @@ with `return {};`, see "State" below.
   accessory, so no new pairing is needed. Notifications need a home hub. The Home app only has a tile and settings for
   doorbells with video, so there is none for this one. Leave the option out if a video doorbell already rings in Apple
   Home (e.g. Scrypted with the same button), otherwise every press notifies twice.
+  The first state after a restart of the ESP never rings, nor does the first one after the state was unknown (e.g.
+  because of a `timeout` filter), so the binary sensor has to report `OFF` before a press (a GPIO does that by itself).
 - **Door sensor:** `door_sensor:` adds a contact sensor to the same accessory, so no new pairing is needed. It is meant
   for an automation that locks after the door was closed (needs a home hub). As long as the binary sensor has no state,
   Apple Home gets "open" and a fault, never "closed". The first "closed" after a restart of the ESP therefore looks
   like a door that has just been closed, and such an automation may lock it.
-- **Switches** (`switch: - platform: homekit_lock`, both optional and `OFF` by default, the state survives a restart):
+  With `door_sensor_battery:` the contact sensor also reports a low battery, separately from the battery of the lock.
+  HomeKit only gets normal or low, not the percentage; a battery level that is not known counts as normal, also after a
+  restart of the ESP until the sensor has reported again.
+- **Switches** (`switch: - platform: homekit_lock`, all optional and `OFF` by default, the state survives a restart):
   - `door_sensor`: the contact sensor is only part of the accessory while the switch is `ON`; without the switch it
     always is. No new pairing is needed after a change, but expect that Apple Home forgets the automations of a sensor
     that disappears.
+  - `doorbell`: the same for the doorbell of `doorbell:`. Switching it on does not ring. A doorbell that already rings
+    in Apple Home disappears when this switch is added, until it is turned on; `restore_mode: RESTORE_DEFAULT_ON`
+    avoids that.
   - `pull_latch`: `ON`: "unlock" in Apple Home also pulls the latch, so the door opens. A lock without `open` is only
     unlocked. Cannot be combined with `open_on_unlock: true`.
 - **`homekit_lock.restart`** (action, optional `id:`) closes all connections, announces the lock in the network again

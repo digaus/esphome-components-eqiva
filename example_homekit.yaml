@@ -66,6 +66,7 @@ homekit_lock:
   low_battery: low_battery         # optional
   # doorbell: doorbell_button      # optional: a doorbell button without a camera, see binary_sensor below
   # door_sensor: door_status       # optional: a contact sensor in Apple Home, see shelly_dw below
+  # door_sensor_battery: door_battery  # optional: warns about a low battery of the door sensor
   # open_on_unlock: false          # fixed setting instead of the switch pull_latch below
   # command_timeout: 20s
   # port: 51827
@@ -98,7 +99,7 @@ globals:
     type: bool
     initial_value: 'false'
 
-# Doorbell button (to GND) on the ESP, together with doorbell: above
+# Doorbell button (to GND) on the ESP, together with doorbell: above and the switch doorbell below
 # binary_sensor:
 #   - platform: gpio
 #     id: doorbell_button
@@ -113,6 +114,9 @@ globals:
 #     door:
 #       id: door_status
 #       name: "Door"                 # ON = open
+#     battery:
+#       id: door_battery
+#       name: "Door Sensor Battery"
 
 switch:
   - platform: homekit_lock
@@ -120,6 +124,8 @@ switch:
       name: "HomeKit Pull Latch"   # ON: "unlock" in Apple Home also opens the door
     # door_sensor:                 # ON: Apple Home shows the door sensor, e.g. to lock after closing
     #   name: "HomeKit Door Sensor"
+    # doorbell:                    # ON: the doorbell button rings in Apple Home
+    #   name: "HomeKit Doorbell"
 
 lock:
   - platform: template

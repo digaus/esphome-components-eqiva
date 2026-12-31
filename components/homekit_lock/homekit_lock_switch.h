@@ -22,12 +22,15 @@ class SettingSwitch : public switch_::Switch, public Component, public Parented<
   virtual void apply_(bool state) = 0;
 };
 
-#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
 class DoorSensorSwitch : public SettingSwitch {
  protected:
-  void apply_(bool state) override { this->parent_->set_door_sensor_shown(state); }
+  void apply_(bool state) override { this->parent_->set_service_shown(SERVICE_DOOR_SENSOR, state); }
 };
-#endif
+
+class DoorbellSwitch : public SettingSwitch {
+ protected:
+  void apply_(bool state) override { this->parent_->set_service_shown(SERVICE_DOORBELL, state); }
+};
 
 class PullLatchSwitch : public SettingSwitch {
  protected:

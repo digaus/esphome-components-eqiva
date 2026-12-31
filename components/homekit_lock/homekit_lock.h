@@ -9,6 +9,9 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
 #include "esphome/components/lock/lock.h"
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+#include "esphome/components/sensor/sensor.h"
+#endif
 #include "esphome/components/socket/socket.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
@@ -47,6 +50,13 @@ struct ConfigNumber {
   uint32_t hash;
   uint32_t number;
 };
+
+// Services that a switch can hide, as bits.
+enum OptionalService : uint8_t {
+  SERVICE_DOOR_SENSOR = 1 << 0,
+  SERVICE_DOORBELL = 1 << 1,
+};
+static constexpr uint8_t SERVICE_COMBINATIONS = 1 << 2;
 
 struct Session {
   std::unique_ptr<socket::Socket> socket;
@@ -101,8 +111,9 @@ class HomeKitLock : public Component {
 #endif
 #ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
   void set_door_sensor(binary_sensor::BinarySensor *sensor) { this->door_sensor_ = sensor; }
-  // Adds the contact sensor to the accessory or removes it, also at runtime. Shown if nobody calls this.
-  void set_door_sensor_shown(bool shown);
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+  void set_door_sensor_battery(sensor::Sensor *sensor) { this->door_battery_ = sensor; }
 #endif
   // JSON string literals, prepared by __init__.py
   void set_info(const char *name, const char *name_json, const char *manufacturer_json, const char *model_json,
@@ -128,6 +139,8 @@ class HomeKitLock : public Component {
   void set_open_on_unlock(bool open) { this->open_on_unlock_ = open; }
   // The same as a setting at runtime; a lock that cannot open is unlocked.
   void set_pull_latch(bool pull) { this->pull_latch_ = pull; }
+  // Adds a configured service to the accessory or removes it, also at runtime. Shown if nobody calls this.
+  void set_service_shown(OptionalService service, bool shown);
 
   // Closes all connections, announces the lock again and, as long as it is not paired, generates a new setup code.
   // The pairings stay.
@@ -189,6 +202,9 @@ class HomeKitLock : public Component {
 #ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
   void on_door_state_(optional<bool> open);
 #endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+  void on_door_battery_(float level);
+#endif
   void notify_(uint32_t iid, const Session *except = nullptr);
 
   lock::Lock *lock_{nullptr};
@@ -202,8 +218,10 @@ class HomeKitLock : public Component {
 #ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR
   binary_sensor::BinarySensor *door_sensor_{nullptr};
   optional<bool> door_open_;  // empty: not known
-  bool door_shown_{true};
-  uint32_t database_hashes_[2]{};  // without and with the contact sensor
+#endif
+#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+  sensor::Sensor *door_battery_{nullptr};
+  bool door_battery_is_low_{false};
 #endif
   const char *name_{""};
   const char *name_json_{""};
@@ -227,6 +245,8 @@ class HomeKitLock : public Component {
   ESPPreferenceObject identity_pref_;
   std::vector<Pairing> pairings_list_;  // MAX_PAIRINGS slots
   ESPPreferenceObject pairing_prefs_[MAX_PAIRINGS];
+  uint8_t hidden_services_{0};  // OptionalService
+  uint32_t database_hashes_[SERVICE_COMBINATIONS]{};  // by hidden_services_
   ConfigNumber config_{};  // number 0: before setup()
   ESPPreferenceObject config_pref_;
 
