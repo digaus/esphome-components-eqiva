@@ -29,12 +29,12 @@ curl -sf -o /dev/null "http://127.0.0.1:$PORT/web_ui/demo/demo-mock.js" \
 kill -0 "$SP" 2>/dev/null || { echo "serve.py exited (port $PORT taken?):"; cat "$W/serve.log"; exit 1; }
 : > "$ACCESS"   # forget the readiness polls: from here on only Chrome's requests count
 
-# Same states and queries as screenshots.sh.
-STATES="lock lock-dark lock-de users user-editor fingerprint finger-access schedule settings log firmware homekit pairing"
+# Every state of shots.js, with all parts of the demo (pairing: the setup wizard).
+STATES="lock lock-dark lock-de users user-editor fingerprint finger-access schedule settings connection mounting door log homekit matter general firmware pairing"
 ok=0; total=0; fail=0
 for name in $STATES; do
   total=$((total + 1))
-  query="set=finger+fw+homekit+demo"
+  query="set=finger+fw+homekit+matter+demo"
   [ "$name" = pairing ] && query="mode=unpaired&set=demo"
   log="$W/$name.chrome.log"
   "$CHROME" --headless=new --no-sandbox --disable-gpu --lang=en-US --accept-lang=en-US --enable-logging=stderr --v=0 \

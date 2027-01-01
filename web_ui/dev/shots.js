@@ -15,7 +15,7 @@
   const SHOTS = {
     'lock': [{ hash: 'schloss' }],
     'lock-dark': [{ hash: 'schloss' }, { click: '[data-a=mode][data-v=dark]' }],
-    'lock-de': [{ hash: 'einstellungen' }, { click: '[data-a=lang][data-v=de]' }, { hash: 'schloss' }],
+    'lock-de': [{ hash: 'einstellungen/general' }, { click: '[data-a=lang][data-v=de]' }, { hash: 'schloss' }],
     'users': [{ hash: 'benutzer' }],
     'user-editor': [{ hash: 'benutzer' }, { click: '[data-a=editUser][data-slot="2"]' }],
     'fingerprint': [{ hash: 'benutzer' }, { click: '[data-a=fpOpen][data-id="1"]' }],
@@ -23,10 +23,16 @@
     // finger 2 is Timed: its sheet reads the entry first, the week editor unlocks with the answer of "Read Access"
     'finger-access': [{ hash: 'benutzer' }, { click: '[data-a=fpOpen][data-id="2"]' },
       { until: '#fsheet .access-edit:not([disabled])' }],
-    'settings': [{ hash: 'einstellungen' }],
-    'log': [{ hash: 'einstellungen' }, { click: '[data-a=logShow]' }, { crop: '[data-a=logShow]', wait: 2500 }],
-    'firmware': [{ hash: 'einstellungen' }, { crop: '[data-card=firmware]' }],
-    'homekit': [{ hash: 'einstellungen' }, { crop: '[data-card=homekit]' }],
+    // the overview, and its pages: the first one opened by its row, the others by their address
+    'settings': [{ hash: 'einstellungen' }, { until: '#set-firmware' }],
+    'connection': [{ hash: 'einstellungen' }, { click: '#set-connection' }, { crop: '[data-card=connection]' }],
+    'mounting': [{ hash: 'einstellungen/mounting' }, { until: '[data-card=mounting] .scene' }, { crop: '[data-card=mounting]' }],
+    'door': [{ hash: 'einstellungen/door' }, { crop: '[data-card=door]' }],
+    'log': [{ hash: 'einstellungen/log' }, { click: '[data-a=logShow]' }, { crop: '[data-a=logShow]', wait: 2500 }],
+    'homekit': [{ hash: 'einstellungen/homekit' }, { crop: '[data-card=homekit]' }],
+    'matter': [{ hash: 'einstellungen/matter' }, { crop: '[data-card=matter]' }],
+    'general': [{ hash: 'einstellungen/general' }, { crop: '[data-card=general]' }],
+    'firmware': [{ hash: 'einstellungen/firmware' }, { crop: '[data-card=firmware]' }],
     'pairing': [{ hash: 'schloss' }],   // mock mode "unpaired": the setup wizard opens by itself
   };
   const READY = { pairing: '#wizard' };   // the element that shows the page is rendered (default: the tab bar)

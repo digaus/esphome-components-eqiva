@@ -29,7 +29,7 @@ kill -0 "$SP" 2>/dev/null || { echo "serve.py exited (port $PORT taken?):"; cat 
 
 # name | page query (demo-mock.js) | window height. The README shows only these two (the live demo shows the rest);
 # smoke.sh renders every state of shots.js. Other names from shots.js can be added here (settings and the card
-# shots log/firmware: two passes, see below).
+# shots of its pages: two passes, see below; homekit and matter need their set in the query, e.g. +matter).
 SHOTS="
 lock|set=finger+fw+demo|1100
 lock-dark|set=finger+fw+demo|1100

@@ -130,7 +130,7 @@ web_server:
 > [!IMPORTANT]
 > Protect the page with `auth:` — it can open the door.
 
-- **Languages and theme:** English and German, chosen by the browser language or under Settings -> Device;
+- **Languages and theme:** English and German, chosen by the browser language or under Settings -> General;
   light/dark/automatic in the header.
 - **Firmware updates from the UI:** Settings -> Firmware. Upload a `.bin` (needs `ota: - platform: web_server`)
   or enter a base URL and press "Firmware Update" (needs `ota: - platform: http_request` and `http_request:`):
@@ -164,7 +164,7 @@ sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them except
 | Part | Entities (`domain/name`) | Shown when present |
 |---|---|---|
 | Lock | `lock/Lock`, `text_sensor/Lock State`, `text_sensor/Low Battery`, `text_sensor/Lock BLE State`, `button/Request Status`, `sensor/Lock Status Uptime`, `sensor/Uptime Sensor` | always |
-| Connection | `text/Mac Address`, `number/User ID`, `text/User Key`, `text_sensor/Current User ID`, `button/Connect`, `button/Disconnect`, `button/Reset Lock Connection` | always |
+| Connection | `text/Mac Address`, `number/User ID`, `text/User Key`, `text_sensor/Current User ID`, `button/Connect`, `button/Disconnect`, `button/Reset Lock Connection`, `select/Power Mode` | always |
 | Pairing (wizard) | `text/Pairing Card Key`, `button/Pair` | both |
 | Mounting | `select/Close Direction`, `select/Key Position`, `select/Turns`, `button/Save`, `text_sensor/Mount Options` | `select/Close Direction` and `button/Save` |
 | Door sensor | `binary_sensor/Status`, `sensor/Shelly Battery`, `text/Shelly MAC` | `binary_sensor/Status` or `text/Shelly MAC` |
@@ -314,7 +314,8 @@ and pass `id:` to the actions.
 </details>
 
 The power mode can be switched at runtime with `id(key_ble).set_power_mode(0|1|2)` (fast/balanced/eco), see
-[`example_power_mode_select.yaml`](example_power_mode_select.yaml).
+[`example_power_mode_select.yaml`](example_power_mode_select.yaml). With a fixed `power_mode: eco` and the web UI, add the
+"Power Mode" select of that example with `initial_option: "Eco"`: otherwise the settings show the disconnected lock as a warning.
 
 **Actions** (all take an optional `id:` of the lock; values can be templated with `!lambda`):
 
