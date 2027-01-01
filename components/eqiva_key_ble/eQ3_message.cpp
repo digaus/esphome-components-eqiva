@@ -1,6 +1,5 @@
 #include <math.h>
 #include <string>
-#include <sstream>
 #include "eQ3_message.h"
 
 using namespace std;
@@ -183,16 +182,16 @@ eQ3Message::StatusRequestMessage::StatusRequestMessage() {
 // --[encode]-------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 std::string eQ3Message::StatusRequestMessage::encode(ClientState *state) {
-    std::stringstream ss;
+    std::string bytes;
     time_t theTime = time(nullptr);
     struct tm *aTime = localtime(&theTime);
-    ss.put((char) (aTime->tm_year - 100));  // tm_year counts from 1900, the lock expects years since 2000
-    ss.put((char) (aTime->tm_mon + 1));
-    ss.put((char) (aTime->tm_mday));
-    ss.put((char) (aTime->tm_hour));
-    ss.put((char) (aTime->tm_min));
-    ss.put((char) (aTime->tm_sec));
-    return ss.str();
+    bytes.append(1, (char) (aTime->tm_year - 100));  // tm_year counts from 1900, the lock expects years since 2000
+    bytes.append(1, (char) (aTime->tm_mon + 1));
+    bytes.append(1, (char) (aTime->tm_mday));
+    bytes.append(1, (char) (aTime->tm_hour));
+    bytes.append(1, (char) (aTime->tm_min));
+    bytes.append(1, (char) (aTime->tm_sec));
+    return bytes;
 }
 
 // -----------------------------------------------------------------------------
@@ -213,10 +212,10 @@ eQ3Message::Connection_Request_Message::Connection_Request_Message() {
 // --[encode]-------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 std::string eQ3Message::Connection_Request_Message::encode(ClientState *state) {
-    std::stringstream ss;
-    ss.put(state->user_id);
-    ss << state->local_session_nonce;
-    return ss.str();
+    std::string bytes;
+    bytes.append(1, state->user_id);
+    bytes.append(state->local_session_nonce);
+    return bytes;
 }
 
 // -----------------------------------------------------------------------------
@@ -231,9 +230,7 @@ eQ3Message::CommandMessage::CommandMessage(char command) {
 // --[encode]-------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 std::string eQ3Message::CommandMessage::encode(ClientState *state) {
-    std::stringstream ss;
-    ss.put(this->command);
-    return ss.str();
+    return std::string(1, this->command);
 }
 
 // -----------------------------------------------------------------------------
@@ -277,7 +274,7 @@ eQ3Message::Mount_Options_Set_Message::Mount_Options_Set_Message() {
 // --[encode]-------------------------------------------------------------------
 // -----------------------------------------------------------------------------
 std::string eQ3Message::Mount_Options_Set_Message::encode(ClientState *state) {
-    std::stringstream ss;
+    std::string bytes;
     char bit;
     if (state->turn_left && state->key_horizontal) {
         bit = 3;
@@ -288,9 +285,9 @@ std::string eQ3Message::Mount_Options_Set_Message::encode(ClientState *state) {
     } else if (state->turn_left == false && state->key_horizontal == false) {
         bit = 0;
     }  
-    ss.put(bit);
-    ss.put(state->lock_turns);
+    bytes.append(1, bit);
+    bytes.append(1, state->lock_turns);
 
-    return ss.str();
+    return bytes;
 }
 

@@ -4,7 +4,6 @@
 #include <cinttypes>
 #include "eQ3_util.h"
 #include "eQ3_message.h"
-#include <sstream>
 #include "esp_random.h"
 #include <cstring>
 #include <ctime>

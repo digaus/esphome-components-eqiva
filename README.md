@@ -141,8 +141,8 @@ web_server:
 
 > [!NOTE]
 > **Flash:** the UI takes about 63 KB (gzip), minified 46 KB; `homekit_lock` adds about 68 KB. [`example_web_ui.yaml`](example_web_ui.yaml) with every part
-> (fingerprint sensor, access entries and both firmware update paths, but not `homekit_lock` and `matter_lock`) uses about 1.75 MB, 95.4 % of the
-> 1.8 MB app partition of a 4 MB ESP32 - fine for the example, but little room for more components. Boards with 8 MB
+> (fingerprint sensor, access entries and both firmware update paths, but not `homekit_lock` and `matter_lock`) uses about 1.57 MB, 85.6 % of the
+> 1.8 MB app partition of a 4 MB ESP32, which leaves about 260 KB for more components. Boards with 8 MB
 > flash, the minified UI, or leaving out optional parts give more room.
 
 ### Entity names
@@ -740,6 +740,8 @@ login).
       /tmp/${t}_test
   done
   ```
+- [`tests/eqiva_key_ble/`](tests/eqiva_key_ble) tests the bytes of the messages to the lock in the same way; the command
+  is in the header of [`message_test.cpp`](tests/eqiva_key_ble/message_test.cpp).
 
 ## Troubleshooting
 
