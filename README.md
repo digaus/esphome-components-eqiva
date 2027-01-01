@@ -175,7 +175,7 @@ sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them except
 | Log | `text_sensor/Lock Log`, `text_sensor/Last Log Entry`, `button/Read Log`, `button/Show Log`, `switch/Log Auto Read` | `text_sensor/Lock Log` and `button/Show Log` |
 | Finger rights (in the finger dialog) | `text_sensor/Access Entries`, `text_sensor/Access Program`, `text_sensor/Access Event`, `text/Access Key`, `select/Access Rights`, `text/Access Program Text`, `button/Save Access`, `button/Read Access` | all of them except `text_sensor/Access Event` (which adds the reason of a denied finger) |
 | Apple Home | `text_sensor/HomeKit Setup`, `button/Restart HomeKit`, `button/Reset HomeKit`, `switch/HomeKit Door Sensor`, `switch/HomeKit Pull Latch`, `switch/HomeKit Doorbell` | `text_sensor/HomeKit Setup` |
-| Matter | `text_sensor/Matter Setup`, `text_sensor/Matter Pairing Code`, `binary_sensor/Matter Commissioning Window`, `button/Open Matter Commissioning`, `button/Matter Factory Reset`, `switch/Matter Door Sensor`, `switch/Matter Pull Latch`, `switch/Matter Doorbell` | `text_sensor/Matter Setup` |
+| Matter | `text_sensor/Matter Setup`, `text_sensor/Matter Pairing Code`, `binary_sensor/Matter Commissioning Window`, `button/Open Matter Commissioning`, `button/Matter Factory Reset`, `switch/Matter Door Sensor`, `switch/Matter Pull Latch`, `switch/Matter Doorbell`, `switch/Matter Battery Percent` | `text_sensor/Matter Setup` |
 | Fingerprints | `text_sensor/Finger Event`, `text/Finger Names`, `number/Finger ID`, `number/Num Scans`, `button/Enroll`, `button/Cancel enroll`, `button/Remove finger`, `button/Remove all`, `sensor/Fingerprint Count`, `sensor/Fingerprint Capacity`, `sensor/Fingerprint Security Level`, `sensor/Fingerprint Last Finger ID`, `sensor/Fingerprint Last Confidence`, `select/State`, `select/Color`, `button/Set Color` | `text_sensor/Finger Event`, `number/Finger ID` and `button/Enroll` |
 | Firmware | `text/Firmware URL`, `button/Firmware Update` (URL update); `ota: - platform: web_server` (upload, no entity) | either |
 
@@ -526,6 +526,8 @@ matter_lock:
 #       name: "Matter Doorbell"     # shows the doorbell button or hides it
 #     pull_latch:
 #       name: "Matter Pull Latch"   # "unlock" also pulls the latch
+#     battery_percent:
+#       name: "Matter Battery Percent"  # battery of the lock as 100 % or 10 %, meant for Alexa
 
 text_sensor:
   - platform: matter_lock
@@ -585,7 +587,7 @@ e.g. for a second app.
 | `product_name` | name of the device | Shown while pairing, at most 32 bytes. |
 | `vendor_name` | `ESPHome` | The name of the manufacturer, at most 32 bytes. |
 | `connectivity` | - | `wifi` or `ethernet`; only needed if the configuration has both. |
-| `low_battery_id` | - | A text sensor with `true` / `false`. |
+| `low_battery_id` | - | A text sensor with `true` / `false`. As a percentage: the switch `battery_percent` below. |
 | `door_sensor_id` | - | A binary sensor (`ON` = open), e.g. of `shelly_dw`: the state of the door as a part of the lock. |
 | `contact_sensor` | `false` | `true`: shows the same door also as a contact sensor. Needs `door_sensor_id`. |
 | `contact_battery_id` | - | A sensor in %, e.g. the `battery` of `shelly_dw`; low at 20 % or less. Needs `contact_sensor`. |
@@ -662,6 +664,8 @@ e.g. for a second app.
     without the switch it always is.
   - `pull_latch`: `ON`: "unlock" in the app also pulls the latch, so the door opens. A lock without `open` is only
     unlocked.
+  - `battery_percent`: `ON`: the battery of the lock is also reported as a percentage. Meant for Alexa, which shows 0 %
+    without a percentage. It is an estimate: 100 % while the battery is OK, 10 % when it is low. Needs `low_battery_id`.
 - **`matter_lock.factory_reset`** (action) makes the ESP forget all apps, switches the automatic locking
   off and restarts the ESP. The lock itself stays paired. In the apps the lock stays as not reachable until it is removed
   there.
@@ -674,12 +678,16 @@ e.g. for a second app.
   still there.
 - The doorbell with a press simulated by the ESP: it runs the action assigned in Apple Home.
 
-Matter over Wi-Fi was only compiled, not run. Google Home and Alexa were never tested.
+With Alexa, these were tested: pairing, lock, unlock with and without `pull_latch`, the battery of the door sensor, the
+battery of the lock with `battery_percent`, and the doorbell, where a simulated press started a routine. Alexa blocks
+unlocking by default, it has to be allowed in the Alexa app.
+
+Matter over Wi-Fi was only compiled, not run. Google Home was never tested.
 
 **Limitations of `matter_lock`:**
 
-- Needs a lot of memory: [`example_matter.yaml`](example_matter.yaml) uses 1.93 MB of flash and 56 % of the static RAM
-  of an ESP32-S3. It does not fit an ESP32-C3 with 4 MB flash and OTA (2.09 MB, the app partition has 1.8 MB), and does
+- Needs a lot of memory: [`example_matter.yaml`](example_matter.yaml) uses 1.77 MB of flash and 55 % of the static RAM
+  of an ESP32-S3. It does not fit an ESP32-C3 with 4 MB flash and OTA (1.93 MB, the app partition has 1.8 MB), and does
   not link for the classic ESP32 (too little static RAM). Other chips were not tried.
 - One lock per ESP, and no other Matter devices on the same ESP. No Thread, and no pairing over Bluetooth.
 - Not certified: the device uses the test vendor id `0xFFF1`. Google Home and Home Assistant only accept it after
@@ -691,9 +699,15 @@ Matter over Wi-Fi was only compiled, not run. Google Home and Alexa were never t
   `pull_latch`.
 - The contact sensor has no "unknown": a door whose state is not known counts as open. The first "closed" after a
   restart of the ESP therefore looks like a door that has just been closed.
-- The battery of the lock is only OK or low. The percentage of the door sensor is sent at most every 10 seconds.
+- The battery of the lock is only OK or low, so Alexa shows 0 % unless the switch `battery_percent` is `ON`. Its
+  percentage is an estimate, not measured. After switching it `OFF`, Alexa keeps showing the last percentage.
+- After a restart of the ESP, the lock and the door sensor have no percentage until their first report, so Alexa may show
+  0 % for a while.
+- A new percentage is sent at most every 10 seconds. Switching `battery_percent` and a change from or to "unknown"
+  are sent at once.
 - The doorbell is a button (Generic Switch) with a single press, not a Matter doorbell; as far as known, Apple Home does
-  not support those. Matter stores the last presses, so an app that was not connected may get an old one later.
+  not support those. Matter stores the last presses, so an app that was not connected may get an old one later. Alexa
+  shows the one button as two remotes (cause unknown). A press triggers both, so one routine on one of them is enough.
 
 ## Examples
 

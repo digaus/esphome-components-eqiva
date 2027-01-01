@@ -170,7 +170,8 @@ if (SETS.has('homekit')) {   // component homekit_lock: not in Apple Home yet; m
 if (SETS.has('matter')) {   // test codes of the Matter SDK
   STATES = STATES.concat([['text_sensor/Matter Setup', 'MT:Y.K9042C00KA0648G00', null], ['text_sensor/Matter Pairing Code', '3497-011-2332', null],
     ['binary_sensor/Matter Commissioning Window', true, 'ON'],
-    ['button/Open Matter Commissioning', null, null], ['button/Matter Factory Reset', null, null]], options('Matter'));
+    ['button/Open Matter Commissioning', null, null], ['button/Matter Factory Reset', null, null]], options('Matter'),
+    [['switch/Matter Battery Percent', false, 'OFF']]);
 }
 
 // What the device "has now": the listing at every connect sends these, like the real device (a reconnect

@@ -24,6 +24,24 @@ static void test_text() {
   CHECK(from_text("unknown") == UNKNOWN);
 }
 
+static void test_estimate_percent() {
+  // OFF: nothing changes
+  CHECK(estimate_percent(from_text("false"), false) == FLAG_NOT_LOW);
+  CHECK(estimate_percent(from_text("true"), false) == FLAG_LOW);
+  CHECK(estimate_percent(from_text(""), false) == UNKNOWN);
+  // ON: 100 % and 10 %, and never a number while nothing is known
+  CHECK(estimate_percent(from_text("false"), true) == from_percent(100.0f));
+  CHECK(estimate_percent(from_text("true"), true) == from_percent(10.0f));
+  CHECK(estimate_percent(from_text(""), true) == UNKNOWN);
+  CHECK(!has_percent(estimate_percent(from_text(""), true)));
+  // Whether the battery is low does not depend on the switch
+  for (const char *text : {"true", "false", ""})
+    CHECK(is_low(estimate_percent(from_text(text), true)) == is_low(from_text(text)));
+  // A measured percentage stays as it is
+  for (int value = 0; value <= FULL; value++)
+    CHECK(estimate_percent(value, true) == value);
+}
+
 static void test_percent() {
   CHECK(from_percent(0.0f) == 0);
   CHECK(from_percent(24.0f) == 48);  // the example of the spec
@@ -62,10 +80,16 @@ static void test_report_delay() {
   CHECK(report_delay(100, 98, REPORT_INTERVAL_MS) == 0);
   CHECK(report_delay(UNKNOWN, 98, 0) == 0);
   CHECK(report_delay(100, UNKNOWN, 0) == 0);
+  // Without a percentage there is no BatPercentRemaining to be reported
+  CHECK(report_delay(FLAG_NOT_LOW, FLAG_LOW, 0) == 0);
+  CHECK(report_delay(FLAG_NOT_LOW, FULL, 0) == 0);
+  CHECK(report_delay(FULL, FLAG_NOT_LOW, 0) == 0);
+  CHECK(report_delay(FULL, ESTIMATE_LOW, 0) == REPORT_INTERVAL_MS);
 }
 
 int main() {
   test_text();
+  test_estimate_percent();
   test_percent();
   test_has_percent();
   test_low();

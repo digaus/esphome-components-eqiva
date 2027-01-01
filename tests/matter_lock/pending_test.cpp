@@ -1,10 +1,13 @@
-// Host test of components/matter_lock/pending.h, also together with doorbell.h. From the root of the repo:
+// Host test of components/matter_lock/pending.h, also together with doorbell.h and battery.h. From the root of the repo:
 // clang++ -std=c++17 -Wall -Wextra -Icomponents/matter_lock tests/matter_lock/pending_test.cpp \
 //   -o /tmp/pending_test && /tmp/pending_test
+#include "battery.h"
 #include "doorbell.h"
 #include "pending.h"
 
 #include <cstdio>
+#include <optional>
+#include <string>
 #include <vector>
 
 using namespace pending;
@@ -165,6 +168,61 @@ static void test_doorbell() {
   }
 }
 
+// The battery of the lock and the switch for its percentage, as in hand_over_ and write_low_battery: one update for both,
+// so Matter gets the right percentage in the end, no matter when the queue has been full.
+static void test_battery_percent() {
+  static constexpr int NO_ATTRIBUTE = -2, IS_NULL = -1;
+  // All sequences of 5 steps, one decimal digit each: what changes, and whether there is space for one update
+  for (int sequence = 0; sequence < 100000; sequence++) {
+    Updates updates;
+    std::string text;
+    bool percent = false;
+    uint8_t reported = battery::UNKNOWN;
+    std::optional<bool> percent_reported;
+    uint32_t reported_at = 0;
+    bool waiting = false;
+    int space = 0;
+    int matter = NO_ATTRIBUTE;
+    bool low = false;
+    uint32_t now = 0;
+    auto hand_over = [&](Item) {
+      const uint8_t value = battery::estimate_percent(battery::from_text(text), percent);
+      if (value == reported && percent_reported == percent)
+        return true;
+      waiting = battery::report_delay(reported, value, now - reported_at) != 0;
+      if (waiting)
+        return true;
+      if (space == 0)
+        return false;
+      space--;
+      matter = !percent ? NO_ATTRIBUTE : battery::has_percent(value) ? value : IS_NULL;
+      low = battery::is_low(value);
+      reported = value;
+      percent_reported = percent;
+      reported_at = now;
+      return true;
+    };
+    for (int step = 0, rest = sequence; step < 40; step++, rest /= 10, now += RETRY_INTERVAL_MS) {
+      space = step < 5 ? rest % 2 : 1;
+      if (step < 5) {
+        const int change = rest % 10 / 2;
+        if (change < 2) {
+          percent = change == 1;
+        } else {
+          text = change == 2 ? "" : change == 3 ? "false" : "true";
+        }
+      }
+      if (step < 5 || waiting)
+        updates.update(Item::LOW_BATTERY, now, hand_over);
+      updates.retry(now, hand_over);
+    }
+    const int expected = !percent ? NO_ATTRIBUTE : text.empty() ? IS_NULL : text == "true" ? 20 : 200;
+    CHECK(!updates.any());
+    CHECK(matter == expected);
+    CHECK(low == (text == "true"));
+  }
+}
+
 int main() {
   test_no_failure();
   test_retry();
@@ -172,6 +230,7 @@ int main() {
   test_partly();
   test_overflow();
   test_doorbell();
+  test_battery_percent();
   printf(failures == 0 ? "PASS\n" : "%d FAILED\n", failures);
   return failures != 0;
 }

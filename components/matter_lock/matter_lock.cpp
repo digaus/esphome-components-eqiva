@@ -14,6 +14,7 @@
 #include <app/clusters/switch-server/CodegenIntegration.h>
 #endif
 #include <esp_matter.h>
+#include <esp_matter_data_model_provider.h>
 #include <platform/CHIPDeviceLayer.h>
 
 #include <cinttypes>
@@ -29,6 +30,13 @@
 //    this component calls lock() after that time. See auto_relock.h for when, and for the deviations from the spec.
 //    The SDK would start a timer after every unlock and then only claim LockState = locked, without locking anything.
 //    So that timer is cancelled wherever it can be started, see cancel_relock.
+
+#ifdef USE_MATTER_LOCK_BATTERY_PERCENT
+// Only declared in a private header of esp_matter: data_model/private/esp_matter_data_model_priv.h
+namespace esp_matter::attribute {
+esp_err_t destroy(cluster_t *cluster, attribute_t *attribute);
+}  // namespace esp_matter::attribute
+#endif
 
 using namespace chip::app::Clusters::DoorLock;
 
@@ -182,7 +190,7 @@ static void write_battery(intptr_t context) {
                                                                    : PowerSource::BatChargeLevelEnum::kOk) ==
         Status::Success;
   ok &= PowerSource::Attributes::BatReplacementNeeded::Set(endpoint, low) == Status::Success;
-  // Optional: only a battery with a percentage has the attribute, see create_batteries
+  // Optional: only a battery with a percentage has the attribute, see create_battery_percent
   chip::app::DataModel::Nullable<uint8_t> percent;
   if (esp_matter::attribute::get(endpoint, PowerSource::Id, PowerSource::Attributes::BatPercentRemaining::Id)) {
     if (battery::has_percent(value))
@@ -192,6 +200,48 @@ static void write_battery(intptr_t context) {
   ESP_LOGI(TAG, "Matter battery of endpoint %u write %s: %s%s, BatPercentRemaining %d (-1 = null or none)", endpoint,
            ok ? "ok" : "FAILED", value == battery::UNKNOWN ? "unknown" : "known", low ? ", low" : "",
            percent.IsNull() ? -1 : percent.Value());
+}
+#endif
+
+#if defined(USE_MATTER_LOCK_CONTACT_BATTERY) || defined(USE_MATTER_LOCK_BATTERY_PERCENT)
+// CHIP thread only. Starts with null.
+static void create_battery_percent(uint16_t endpoint) {
+  auto *cluster = esp_matter::cluster::get(endpoint, PowerSource::Id);
+  if (cluster == nullptr || esp_matter::cluster::power_source::attribute::create_bat_percent_remaining(
+                                cluster, nullable<uint8_t>(), nullable<uint8_t>(0),
+                                nullable<uint8_t>(battery::FULL)) == nullptr)
+    ESP_LOGW(TAG, "Could not create BatPercentRemaining");
+}
+#endif
+
+#ifdef USE_MATTER_LOCK_BATTERY_PERCENT
+// CHIP thread only.
+// Apps may treat a percentage that is null as 0 %, so a battery without one does not have the attribute at all. Adding
+// and removing it while apps are connected is safe here: everything that reads the attributes of a cluster runs on this
+// thread and looks them up each time, a report works with a list of ids made for it.
+static void set_battery_percent_enabled(chip::EndpointId endpoint, bool enabled) {
+  using PowerSource::Attributes::BatPercentRemaining::Id;
+  auto *attribute = esp_matter::attribute::get(endpoint, PowerSource::Id, Id);
+  if ((attribute != nullptr) == enabled)
+    return;
+  // Only marks both as changed, the report is built later. Before the change, so that a report that is just being sent
+  // in several parts still finds its place and starts with this cluster again.
+  auto &provider = esp_matter::data_model::provider::get_instance();
+  provider.ReportAttributeChanged({endpoint, PowerSource::Id, PowerSource::Attributes::AttributeList::Id});
+  provider.ReportAttributeChanged({endpoint, PowerSource::Id, Id});
+  if (enabled) {
+    create_battery_percent(endpoint);
+  } else {
+    esp_matter::attribute::destroy(esp_matter::cluster::get(endpoint, PowerSource::Id), attribute);
+  }
+  ESP_LOGI(TAG, "Matter battery of endpoint %u: BatPercentRemaining %s", endpoint, enabled ? "added" : "removed");
+}
+
+// Runs on the CHIP thread. context = endpoint << 8 | battery. PERCENT: whether the battery has a percentage.
+// Both in one work item: a percentage just added never stays without its value, even if the queue is full in between.
+template<bool PERCENT> static void write_low_battery(intptr_t context) {
+  set_battery_percent_enabled(static_cast<chip::EndpointId>(context >> 8), PERCENT);
+  write_battery(context);
 }
 #endif
 
@@ -422,11 +472,28 @@ bool MatterLock::hand_over_(pending::Item item) {
     case pending::Item::LOW_BATTERY_INIT:
       return schedule(init_battery, ENDPOINT_LOCK, 0, "lock battery");
     case pending::Item::LOW_BATTERY: {
+#ifdef USE_MATTER_LOCK_BATTERY_PERCENT
+      const bool percent = this->battery_percent_;
+      const uint8_t value = battery::estimate_percent(battery::from_text(this->low_battery_->state), percent);
+      if (value == this->low_battery_reported_ && this->battery_percent_reported_ == percent)
+        return true;
+      const uint32_t now = millis();
+      const uint32_t delay = battery::report_delay(this->low_battery_reported_, value, now - this->low_battery_time_);
+      if (delay != 0) {  // as for CONTACT_BATTERY
+        this->set_timeout("low_battery", delay, [this]() { this->update_(pending::Item::LOW_BATTERY); });
+        return true;
+      }
+      if (!schedule(percent ? write_low_battery<true> : write_low_battery<false>, ENDPOINT_LOCK, value, "lock battery"))
+        return false;
+      this->battery_percent_reported_ = percent;
+      this->low_battery_time_ = now;
+#else
       const uint8_t value = battery::from_text(this->low_battery_->state);
       if (value == this->low_battery_reported_)
         return true;
       if (!schedule(write_battery, ENDPOINT_LOCK, value, "lock battery"))
         return false;
+#endif
       this->low_battery_reported_ = value;
       return true;
     }
@@ -589,15 +656,22 @@ void MatterLock::create_batteries() {
 #ifdef USE_MATTER_LOCK_LOW_BATTERY
   init(pending::Item::LOW_BATTERY_INIT);
 #endif
+#ifdef USE_MATTER_LOCK_BATTERY_PERCENT
+  if (this->battery_percent_)  // here already, before any controller can read the AttributeList
+    create_battery_percent(ENDPOINT_LOCK);
+#endif
 #ifdef USE_MATTER_LOCK_CONTACT_BATTERY
-  auto *cluster = esp_matter::cluster::get(ENDPOINT_CONTACT, PowerSource::Id);
-  if (cluster == nullptr || esp_matter::cluster::power_source::attribute::create_bat_percent_remaining(
-                                cluster, nullable<uint8_t>(), nullable<uint8_t>(0),
-                                nullable<uint8_t>(battery::FULL)) == nullptr)
-    ESP_LOGW(TAG, "Could not create BatPercentRemaining");
+  create_battery_percent(ENDPOINT_CONTACT);
   init(pending::Item::CONTACT_BATTERY_INIT);
 #endif
 }
+
+#ifdef USE_MATTER_LOCK_BATTERY_PERCENT
+void MatterLock::set_battery_percent(bool enabled) {
+  this->battery_percent_ = enabled;
+  this->update_(pending::Item::LOW_BATTERY);
+}
+#endif
 
 #ifdef USE_MATTER_LOCK_CONTACT
 void MatterLock::set_contact_enabled(bool enabled) {
@@ -652,6 +726,9 @@ void MatterLock::dump_config() {
 #ifdef USE_MATTER_LOCK_LOW_BATTERY
   LOG_TEXT_SENSOR("  ", "Lock battery", this->low_battery_);
 #endif
+#ifdef USE_MATTER_LOCK_BATTERY_PERCENT
+  ESP_LOGCONFIG(TAG, "  Estimated percentage of the lock battery: %s", ONOFF(this->battery_percent_));
+#endif
 #ifdef USE_MATTER_LOCK_CONTACT_BATTERY
   LOG_SENSOR("  ", "Door sensor battery", this->contact_battery_);
 #endif
@@ -664,10 +741,31 @@ void MatterLock::dump_config() {
 void MatterLockSwitch::dump_config() { LOG_SWITCH("", "Matter lock switch", this); }
 #endif
 
+// emberAfWriteAttribute of esp_matter 1.6.1 (data_model_provider/esp_matter_ember_stubs.cpp) reports a changed value,
+// but does not raise the data version of its cluster, so an app that subscribes again with the version it knows would
+// not get the new value. This raises it with every reported change and can go once the SDK does so itself. Writes that
+// raise it already, e.g. those of an app, then raise it twice, which does no harm.
+// Only for clusters whose version esp_matter keeps. Known gap of the SDK: the Descriptor has its own and does not raise
+// it for the PartsList when the contact or doorbell endpoint is switched on or off. No clean way to do that from here.
+class DataVersionListener : public chip::app::DataModel::AttributeChangeListener {
+ public:
+  void OnAttributeChanged(const chip::app::ConcreteAttributePath &path,
+                          chip::app::DataModel::AttributeChangeType /* type */) override {
+    // Soon enough: the report is not built here, but in later work of the CHIP thread
+    auto *cluster = esp_matter::cluster::get(path.mEndpointId, path.mClusterId);
+    if (cluster != nullptr)
+      esp_matter::cluster::increase_data_version(cluster);
+  }
+};
+static DataVersionListener data_version_listener;  // NOLINT
+
 // Called on the CHIP thread, inside esp_matter::start()
 void on_cluster_init(chip::EndpointId endpoint) {
   if (global_matter_lock == nullptr || endpoint != ENDPOINT_LOCK)
     return;
+  auto &provider = esp_matter::data_model::provider::get_instance();
+  provider.UnregisterAttributeChangeListener(data_version_listener);  // twice in the list would be an endless loop
+  provider.RegisterAttributeChangeListener(data_version_listener);
   // Not via door_lock::attribute::create_auto_relock_time: that one does not survive a restart. A stored value is
   // loaded here. esp_matter builds the AttributeList from the attributes of the cluster whenever it is read.
   auto *cluster = esp_matter::cluster::get(endpoint, chip::app::Clusters::DoorLock::Id);

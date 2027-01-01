@@ -43,6 +43,10 @@ class MatterLock : public Component {
 #ifdef USE_MATTER_LOCK_LOW_BATTERY
   void set_low_battery(text_sensor::TextSensor *sensor) { this->low_battery_ = sensor; }
 #endif
+#ifdef USE_MATTER_LOCK_BATTERY_PERCENT
+  // Whether the battery of the lock also has an estimated percentage. May be called before setup().
+  void set_battery_percent(bool enabled);
+#endif
 #ifdef USE_MATTER_LOCK_CONTACT_BATTERY
   void set_contact_battery(sensor::Sensor *sensor) { this->contact_battery_ = sensor; }
 #endif
@@ -107,6 +111,11 @@ class MatterLock : public Component {
   text_sensor::TextSensor *low_battery_{nullptr};
   uint8_t low_battery_reported_{battery::UNKNOWN};
 #endif
+#ifdef USE_MATTER_LOCK_BATTERY_PERCENT
+  bool battery_percent_{false};
+  optional<bool> battery_percent_reported_{};  // battery_percent_ as last handed over, always together with the value
+  uint32_t low_battery_time_{0};  // ms, of the last report
+#endif
 #ifdef USE_MATTER_LOCK_CONTACT_BATTERY
   sensor::Sensor *contact_battery_{nullptr};
   uint32_t contact_battery_time_{0};  // ms, of the last report
@@ -158,6 +167,16 @@ class PullLatchSwitch : public MatterLockSwitch {
     this->publish_state(state);
   }
 };
+
+#ifdef USE_MATTER_LOCK_BATTERY_PERCENT
+class BatteryPercentSwitch : public MatterLockSwitch {
+ protected:
+  void write_state(bool state) override {
+    this->parent_->set_battery_percent(state);
+    this->publish_state(state);
+  }
+};
+#endif
 #endif
 
 }  // namespace esphome::matter_lock

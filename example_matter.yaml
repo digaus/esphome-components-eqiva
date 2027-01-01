@@ -152,6 +152,8 @@ switch:
   - platform: matter_lock
     pull_latch:
       name: "Matter Pull Latch"    # ON: "unlock" in the app also opens the door
+    battery_percent:
+      name: "Matter Battery Percent"  # ON: battery of the lock as 100 % or 10 % (estimated), meant for Alexa
     # door_sensor:                 # ON: the app shows the door sensor as a contact sensor
     #   name: "Matter Door Sensor"
     # doorbell:                    # ON: the app shows the doorbell button
