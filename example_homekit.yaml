@@ -24,6 +24,7 @@ logger:
 
 # Optional: Home Assistant can stay connected at the same time.
 api:
+  reboot_timeout: 0s   # no restart while Home Assistant is not connected
   encryption:
     key: !secret api_encryption_key
 
@@ -104,7 +105,7 @@ globals:
 #   - platform: gpio
 #     id: doorbell_button
 #     name: "Doorbell"
-#     pin: {number: GPIO3, mode: {input: true, pullup: true}, inverted: true}
+#     pin: {number: GPIO4, mode: {input: true, pullup: true}, inverted: true}
 #     filters:
 #       - delayed_on: 20ms
 
