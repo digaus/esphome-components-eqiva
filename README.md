@@ -66,7 +66,8 @@ One ESP can serve several locks; each lock needs one BLE connection slot of the 
 - ESPHome (tested with 2026.11 and 2026.12) with the ESP-IDF framework.
 - An eQ-3 eqiva Bluetooth Smart lock and its key card (for pairing).
 - Optional: Shelly BLU Door/Window with BTHome encryption switched off.
-- Only for `matter_lock`: an ESP32-S3 with at least 8 MB flash, and IPv6 in the local network.
+- Only for `matter_lock`: an ESP32-S3 with at least 8 MB flash, and IPv6 in the local network. An ESP32-C3 with 4 MB
+  might work with fewer features, see [`matter_lock`](#matter_lock).
 - Optional: a fingerprint sensor supported by ESPHome's
   [`fingerprint_grow`](https://esphome.io/components/fingerprint_grow/) (e.g. R503).
 
@@ -687,8 +688,8 @@ Matter over Wi-Fi was only compiled, not run. Google Home was never tested.
 **Limitations of `matter_lock`:**
 
 - Needs a lot of memory: [`example_matter.yaml`](example_matter.yaml) uses 1.77 MB of flash and 55 % of the static RAM
-  of an ESP32-S3. It does not fit an ESP32-C3 with 4 MB flash and OTA (1.93 MB, the app partition has 1.8 MB), and does
-  not link for the classic ESP32 (too little static RAM). Other chips were not tried.
+  of an ESP32-S3. Without changes it does not fit an ESP32-C3 with 4 MB flash and OTA (1.93 MB, the app partition has
+  1.8 MB), see below. It does not link for the classic ESP32 (too little static RAM). Other chips were not tried.
 - One lock per ESP, and no other Matter devices on the same ESP. No Thread, and no pairing over Bluetooth.
 - Not certified: the device uses the test vendor id `0xFFF1`. Google Home and Home Assistant only accept it after
   [additional steps](https://github.com/DavidvtWout/esphome-matter#ecosystem-specific-settings).
@@ -708,6 +709,43 @@ Matter over Wi-Fi was only compiled, not run. Google Home was never tested.
 - The doorbell is a button (Generic Switch) with a single press, not a Matter doorbell; as far as known, Apple Home does
   not support those. Matter stores the last presses, so an app that was not connected may get an old one later. Alexa
   shows the one button as two remotes (cause unknown). A press triggers both, so one routine on one of them is enough.
+
+<details>
+<summary>ESP32-C3 with 4 MB flash (not tested)</summary>
+
+An ESP32-S3 with 8 MB flash is recommended. With the options below `example_matter.yaml` also fits an ESP32-C3 with 4 MB
+flash and OTA. This was **only compiled, never run**: it could work, but nobody has checked yet whether the RAM is enough
+while Wi-Fi, Bluetooth and Matter are running.
+
+```yaml
+esp32:
+  variant: ESP32C3
+  board: esp32-c3-devkitm-1
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT: y  # a failed assert no longer says where
+      CONFIG_ESP_ERR_TO_NAME_LOOKUP: n                   # errors as numbers instead of names
+      CONFIG_MBEDTLS_ERROR_STRINGS: n                    # the same for TLS
+      CONFIG_BT_BLE_42_DTM_TEST_EN: n                    # no radio test mode
+      CONFIG_BT_GATTS_ENABLE: n                          # the ESP cannot be a Bluetooth server, e.g. for esp32_improv
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: WARN                                            # no info and debug messages in the log
+```
+
+| Compiled with these options | Size | App partition (1.84 MB) |
+|---|---|---|
+| `example_matter.yaml` | 1.78 MB | 55 KB free |
+| The same with a fingerprint sensor, without access entries | 1.82 MB | 14 KB free |
+| With users, access entries, night lock, door sensor, fingerprint sensor and fallback hotspot, minified UI | 1.94 MB | **99 KB too big** |
+
+[`web_ui/eqiva-ui.min.js`](web_ui/eqiva-ui.min.js) instead of `eqiva-ui.js` saves about 17 KB more. Later versions of
+ESPHome or the Matter SDK can need more, so an update may no longer fit.
+
+</details>
 
 ## Examples
 
