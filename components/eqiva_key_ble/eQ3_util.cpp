@@ -6,8 +6,9 @@
 #endif
 #include <string>
 #include <string.h>
-#include <sstream>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <esp_log.h>
 
 using std::string;
@@ -34,12 +35,8 @@ std::string string_to_hex(const std::string &input) {
 // -----------------------------------------------------------------------------
 std::string hexstring_to_string(const std::string& hex_chars) {
     std::string bytes;
-    // must be int for correct overload!
-    unsigned int c;
     for (int i = 0; i < hex_chars.length(); i+=2) {
-        std::istringstream hex_chars_stream(hex_chars.substr(i,2));
-        hex_chars_stream >> std::hex >> c;
-        bytes.append(1, (char) c);
+        bytes.append(1, (char) strtoul(hex_chars.substr(i,2).c_str(), nullptr, 16));
     }
     return bytes;
 }
@@ -63,7 +60,7 @@ std::string encrypt_aes_ecb(std::string &data, std::string &key) { // input shou
     mbedtls_aes_init(&context);
     int status = mbedtls_aes_setkey_enc(&context, reinterpret_cast<const unsigned char *>(key.data()), 128);
 #endif
-    std::stringstream output_data;
+    std::string output_data;
     for (size_t i = 0; status == 0 && i < data.size(); i += 16) {
         const auto *input = reinterpret_cast<const unsigned char *>(data.data() + i);
         unsigned char output[16];
@@ -73,7 +70,7 @@ std::string encrypt_aes_ecb(std::string &data, std::string &key) { // input shou
         status = mbedtls_aes_crypt_ecb(&context, MBEDTLS_AES_ENCRYPT, input, output);
 #endif
         if (status == 0) {
-            output_data.write(reinterpret_cast<const char *>(output), sizeof(output));
+            output_data.append(reinterpret_cast<const char *>(output), sizeof(output));
         }
     }
 #if ESP_IDF_VERSION_MAJOR >= 6
@@ -85,7 +82,7 @@ std::string encrypt_aes_ecb(std::string &data, std::string &key) { // input shou
         ESP_LOGE("eqiva_key_ble", "AES encryption failed (%d)", status);
         return {};
     }
-    return output_data.str();
+    return output_data;
 }
 
 // ------------------------------------------a-----------------------------------
@@ -102,14 +99,13 @@ std::string xor_array(std::string data, std::string xor_array, int offset = 0) {
 // --[compute_nonce]------------------------------------------------------------
 // -----------------------------------------------------------------------------
 std::string compute_nonce(char msg_type_id, std::string session_open_nonce, uint16_t security_counter) {
-    std::stringstream ss;
-    ss.put(msg_type_id);
-    ss << session_open_nonce;
-    ss.put(0);
-    ss.put(0);
-    ss.put((char) (security_counter >> 8));
-    ss.put((char) security_counter);
-    return ss.str();
+    std::string nonce;
+    nonce.append(1, msg_type_id);
+    nonce.append(session_open_nonce);
+    nonce.append(2, 0);
+    nonce.append(1, (char) (security_counter >> 8));
+    nonce.append(1, (char) security_counter);
+    return nonce;
 }
 
 // -----------------------------------------------------------------------------
