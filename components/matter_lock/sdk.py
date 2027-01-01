@@ -167,13 +167,13 @@ def _add_platform_layer():
     add_idf_sdkconfig_option("CONFIG_CHIP_EXTERNAL_PLATFORM_DIR", PLATFORM_DIR)
 
 
-def add_sdk(connectivity, *, product_name, contact, doorbell):
+def add_sdk(connectivity, *, product_name, vendor_name, contact, doorbell):
     wifi = connectivity == WIFI
     add_idf_component(name="espressif/esp_matter", ref=ESP_MATTER_VERSION)
     # The app component of ESPHome is "src", the SDK expects "main"
     cg.add_cmake_arg("EXECUTABLE_COMPONENT_NAME", "src")
     _add_platform_layer()
-    _write_project_config("ESPHome", product_name)
+    _write_project_config(vendor_name, product_name)
 
     # The crypto of Matter; ESPHome leaves AES-CCM out if nobody asks for it
     add_idf_sdkconfig_option("CONFIG_MBEDTLS_HKDF_C", True)

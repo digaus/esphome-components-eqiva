@@ -17,6 +17,7 @@ CONFLICTS_WITH = ["matter", "openthread"]  # there is only one Matter device per
 
 CONF_LOCK_ID = "lock_id"
 CONF_PRODUCT_NAME = "product_name"
+CONF_VENDOR_NAME = "vendor_name"
 CONF_CONNECTIVITY = "connectivity"
 CONF_DOOR_SENSOR_ID = "door_sensor_id"
 CONF_CONTACT_SENSOR = "contact_sensor"
@@ -33,7 +34,7 @@ FactoryResetAction = matter_lock_ns.class_("FactoryResetAction", automation.Acti
 OpenCommissioningWindowAction = matter_lock_ns.class_("OpenCommissioningWindowAction", automation.Action)
 
 
-def validate_product_name(value):
+def validate_name(value):
     value = cv.string_strict(value).strip()
     if not 1 <= len(value.encode()) <= 32:
         raise cv.Invalid("The name must have 1-32 bytes")
@@ -55,7 +56,9 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(CONF_MATTER_NODE_ID): cv.declare_id(MatterNode),
             cv.Required(CONF_LOCK_ID): cv.use_id(lock.Lock),
             # Shown while pairing, default: the name of the device
-            cv.Optional(CONF_PRODUCT_NAME): validate_product_name,
+            cv.Optional(CONF_PRODUCT_NAME): validate_name,
+            # The manufacturer in the apps
+            cv.Optional(CONF_VENDOR_NAME, default="ESPHome"): validate_name,
             # Only needed if the configuration has both
             cv.Optional(CONF_CONNECTIVITY): cv.one_of(WIFI, ETHERNET, lower=True),
             # ON = open
@@ -111,6 +114,7 @@ async def to_code(config):
         _connectivity(config),
         # CHIP has room for 32 bytes
         product_name=config.get(CONF_PRODUCT_NAME) or CORE.name[:32],
+        vendor_name=config[CONF_VENDOR_NAME],
         contact=config[CONF_CONTACT_SENSOR],
         doorbell=CONF_DOORBELL_ID in config,
     )

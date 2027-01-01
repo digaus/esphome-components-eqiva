@@ -1,29 +1,38 @@
 # Lets matter_lock use the official SDK (espressif/esp_matter) as it is. Its CMakeLists.txt includes this file because of
 # CONFIG_CHIP_ENABLE_EXTERNAL_PLATFORM and takes the files of the platform layer from the three EXPLANT_ lists.
 #
-# This is the platform layer of the SDK for the ESP32, not a copy of it. Differences:
+# This is the platform layer of the SDK for the ESP32, not a copy of it, plus one file from outside of it. Differences:
 # - NetworkCommissioningDriver_Ethernet.cpp is left out. It does not compile for chips without EMAC, like the ESP32-S3,
 #   and is not needed: ESPHome runs the Ethernet hardware.
 # - ESP32DnssdImpl.cpp is also built without Wi-Fi.
 # - ESP32DnssdImpl.cpp and ConnectivityManagerImpl_WiFi.cpp are patched, because ESPHome has already set up mDNS and
-#   Wi-Fi when Matter starts. The patches are from https://github.com/DavidvtWout/connectedhomeip (commits 08ce97f,
-#   9a1ebd0, 29188d1 and 3d1a14c, Apache License 2.0, see LICENSE-APACHE-2.0 in the folder above).
+#   Wi-Fi when Matter starts (commits 08ce97f, 9a1ebd0, 29188d1 and 3d1a14c).
+# - Discovery_ImplPlatform.cpp in lib/dnssd is patched, so that a failed search for a node (app or hub) is reported for
+#   that node. Otherwise it only ends after 45 s, and there is no new search for the node before (commit 492f5fd; its
+#   author has marked it as not tested on a device). The commit adds members to the class in the header. Here they are
+#   variables in the .cpp, because the header of the SDK must stay the only one. There is only one object of the class,
+#   so that is the same.
+# The patches are from https://github.com/DavidvtWout/connectedhomeip (Apache License 2.0, see LICENSE-APACHE-2.0 in the
+# folder above).
 #
-# For every new version of the SDK: compare the list of excluded files with the "else()" of
-# "if(CONFIG_CHIP_ENABLE_EXTERNAL_PLATFORM)" in its CMakeLists.txt. A patch that no longer fits stops the build.
+# For every new version of the SDK:
+# - Compare the list of excluded files with the "else()" of "if(CONFIG_CHIP_ENABLE_EXTERNAL_PLATFORM)" in its
+#   CMakeLists.txt.
+# - A patch that no longer fits stops the build. Look whether the SDK has the fix by now, otherwise adapt the patch.
+# - compile_commands.json in the build folder must have each patched file once, from PATCHED_DIR.
 
 set(ESP32_PLATFORM_DIR "${MATTER_SDK_PATH}/src/platform/ESP32")
-set(PATCHED_PLATFORM_DIR "${CMAKE_CURRENT_BINARY_DIR}/matter_lock_platform")
+set(PATCHED_DIR "${CMAKE_CURRENT_BINARY_DIR}/matter_lock_platform")
 
 if(CONFIG_ENABLE_CHIPOBLE OR CONFIG_ENABLE_MATTER_OVER_THREAD OR CONFIG_CHIP_USE_OT_ENDPOINT OR CONFIG_USE_MINIMAL_MDNS)
     message(FATAL_ERROR "matter_lock only supports Matter over Wi-Fi or Ethernet, with the mDNS component of ESPHome and "
                         "without commissioning over Bluetooth")
 endif()
 
-# matter_lock_patch(<file> <old> <new> [<old> <new>...]): writes a copy of a file of the platform layer with each <old>
-# replaced. Every <old> must be in the file exactly once.
+# matter_lock_patch(<file> <old> <new> [<old> <new>...]): writes a copy of a file of the SDK (path from src/) with each
+# <old> replaced to PATCHED_DIR. Every <old> must be in the file exactly once. The original must be excluded below.
 function(matter_lock_patch file)
-    file(READ "${ESP32_PLATFORM_DIR}/${file}" content)
+    file(READ "${MATTER_SDK_PATH}/src/${file}" content)
     math(EXPR last "${ARGC} - 1")
     foreach(i RANGE 1 ${last} 2)
         math(EXPR j "${i} + 1")
@@ -34,7 +43,8 @@ function(matter_lock_patch file)
         endif()
         string(REPLACE "${ARGV${i}}" "${ARGV${j}}" content "${content}")
     endforeach()
-    set(output "${PATCHED_PLATFORM_DIR}/${file}")
+    get_filename_component(name "${file}" NAME)
+    set(output "${PATCHED_DIR}/${name}")
     set(old_content "")
     if(EXISTS "${output}")
         file(READ "${output}" old_content)
@@ -44,7 +54,7 @@ function(matter_lock_patch file)
     endif()
 endfunction()
 
-matter_lock_patch(ESP32DnssdImpl.cpp
+matter_lock_patch(platform/ESP32/ESP32DnssdImpl.cpp
 [==[
 static constexpr size_t kMaxResults     = 20;
 ]==]
@@ -164,8 +174,150 @@ CHIP_ERROR EspDnssdInit(DnssdAsyncReturnCallback initCallback, DnssdAsyncReturnC
                                                          MDNS_TYPE_TXT, kTimeoutMilli, kMaxResolveResults, MdnsQueryNotifier);
 ]==])
 
+matter_lock_patch(lib/dnssd/Discovery_ImplPlatform.cpp
+[==[
+} // namespace
+
+void DiscoveryImplPlatform::HandleNodeIdResolve(void * context, DnssdService * result, const Span<Inet::IPAddress> & addresses,
+                                                CHIP_ERROR error)
+{
+    DiscoveryImplPlatform * impl = static_cast<DiscoveryImplPlatform *>(context);
+]==]
+[==[
+// The platform doesn't report which node it failed to resolve, so remember the node of every active request.
+struct NodeIdRequest
+{
+    uintptr_t id = 0; // 0 if unused
+    PeerId peerId;
+};
+constexpr size_t kMaxNodeIdRequests = 8;
+
+NodeIdRequest sNodeIdRequests[kMaxNodeIdRequests];
+uintptr_t sLastNodeIdRequestId = 0;
+
+// Returns the context to pass to the platform. This is an ID instead of a pointer, so that it's safe if the platform calls
+// the callback more than once, or after the request has been dropped.
+void * AddNodeIdRequest(const PeerId & peerId)
+{
+    // Unused requests have the lowest ID. If all of them are in use, replace the oldest one. A failure of that request is then no
+    // longer reported.
+    NodeIdRequest * request = &sNodeIdRequests[0];
+    for (NodeIdRequest & candidate : sNodeIdRequests)
+    {
+        if (candidate.id < request->id)
+        {
+            request = &candidate;
+        }
+    }
+
+    if (++sLastNodeIdRequestId == 0)
+    {
+        ++sLastNodeIdRequestId;
+    }
+    request->id     = sLastNodeIdRequestId;
+    request->peerId = peerId;
+    return reinterpret_cast<void *>(request->id);
+}
+
+// Returns an empty PeerId if the request is unknown.
+PeerId TakeNodeIdRequest(void * context)
+{
+    const uintptr_t id = reinterpret_cast<uintptr_t>(context);
+    VerifyOrReturnValue(id != 0, PeerId());
+
+    for (NodeIdRequest & request : sNodeIdRequests)
+    {
+        if (request.id == id)
+        {
+            const PeerId peerId = request.peerId;
+            request             = NodeIdRequest();
+            return peerId;
+        }
+    }
+    return PeerId();
+}
+
+} // namespace
+
+void DiscoveryImplPlatform::HandleNodeIdResolve(void * context, DnssdService * result, const Span<Inet::IPAddress> & addresses,
+                                                CHIP_ERROR error)
+{
+    DiscoveryImplPlatform * impl = &GetInstance();
+    const PeerId requestedPeerId = TakeNodeIdRequest(context);
+]==]
+[==[
+    if (CHIP_NO_ERROR != error)
+    {
+        impl->mOperationalDelegate->OnOperationalNodeResolutionFailed(PeerId(), error);
+        return;
+    }
+
+    if (result == nullptr)
+    {
+        impl->mOperationalDelegate->OnOperationalNodeResolutionFailed(PeerId(), CHIP_ERROR_UNKNOWN_RESOURCE_ID);
+        return;
+    }
+
+    PeerId peerId;
+    error = ExtractIdFromInstanceName(result->mName, &peerId);
+    if (CHIP_NO_ERROR != error)
+    {
+        impl->mOperationalDelegate->OnOperationalNodeResolutionFailed(PeerId(), error);
+        return;
+    }
+]==]
+[==[
+    if (CHIP_NO_ERROR != error)
+    {
+        impl->mOperationalDelegate->OnOperationalNodeResolutionFailed(requestedPeerId, error);
+        return;
+    }
+
+    if (result == nullptr)
+    {
+        impl->mOperationalDelegate->OnOperationalNodeResolutionFailed(requestedPeerId, CHIP_ERROR_UNKNOWN_RESOURCE_ID);
+        return;
+    }
+
+    PeerId peerId;
+    error = ExtractIdFromInstanceName(result->mName, &peerId);
+    if (CHIP_NO_ERROR != error)
+    {
+        impl->mOperationalDelegate->OnOperationalNodeResolutionFailed(requestedPeerId, error);
+        return;
+    }
+]==]
+[==[
+    return ChipDnssdResolve(&service, Inet::InterfaceId::Null(), HandleNodeIdResolve, this);
+]==]
+[==[
+    void * requestContext = AddNodeIdRequest(peerId);
+    CHIP_ERROR error      = ChipDnssdResolve(&service, Inet::InterfaceId::Null(), HandleNodeIdResolve, requestContext);
+    if (error != CHIP_NO_ERROR)
+    {
+        (void) TakeNodeIdRequest(requestContext);
+    }
+    return error;
+]==]
+[==[
+void DiscoveryImplPlatform::NodeIdResolutionNoLongerNeeded(const PeerId & peerId)
+{
+]==]
+[==[
+void DiscoveryImplPlatform::NodeIdResolutionNoLongerNeeded(const PeerId & peerId)
+{
+    for (NodeIdRequest & request : sNodeIdRequests)
+    {
+        if (request.id != 0 && request.peerId == peerId)
+        {
+            request = NodeIdRequest();
+        }
+    }
+
+]==])
+
 if(CONFIG_ENABLE_WIFI_STATION)
-matter_lock_patch(ConnectivityManagerImpl_WiFi.cpp
+matter_lock_patch(platform/ESP32/ConnectivityManagerImpl_WiFi.cpp
 [==[
     mLastStationConnectFailTime   = System::Clock::kZero;
     mWiFiStationMode              = kWiFiStationMode_Disabled;
@@ -192,19 +344,19 @@ matter_lock_patch(ConnectivityManagerImpl_WiFi.cpp
     }
 ]==])
 else()
-    file(REMOVE "${PATCHED_PLATFORM_DIR}/ConnectivityManagerImpl_WiFi.cpp")  # of an earlier build with Wi-Fi
+    file(REMOVE "${PATCHED_DIR}/ConnectivityManagerImpl_WiFi.cpp")  # of an earlier build with Wi-Fi
 endif()
 
 set(EXPLANT_SRC_DIRS_LIST "${ESP32_PLATFORM_DIR}"
                           "${ESP32_PLATFORM_DIR}/route_hook"
-                          "${PATCHED_PLATFORM_DIR}")
+                          "${PATCHED_DIR}")
 
 set(EXPLANT_INCLUDE_DIRS_LIST "${ESP32_PLATFORM_DIR}"
                               "${ESP32_PLATFORM_DIR}/bluedroid"
                               "${ESP32_PLATFORM_DIR}/nimble"
                               "${ESP32_PLATFORM_DIR}/route_hook")
 
-# The first two are built from PATCHED_PLATFORM_DIR
+# The first two are built from PATCHED_DIR, like Discovery_ImplPlatform.cpp below
 set(excluded ESP32DnssdImpl.cpp
              ConnectivityManagerImpl_WiFi.cpp
              NetworkCommissioningDriver_Ethernet.cpp
@@ -247,7 +399,7 @@ foreach(mode Internal External Default)
     endif()
 endforeach()
 
-set(EXPLANT_EXCLUDE_SRCS_LIST)
+set(EXPLANT_EXCLUDE_SRCS_LIST "${MATTER_SDK_PATH}/src/lib/dnssd/Discovery_ImplPlatform.cpp")
 foreach(file ${excluded})
     list(APPEND EXPLANT_EXCLUDE_SRCS_LIST "${ESP32_PLATFORM_DIR}/${file}")
 endforeach()

@@ -1,3 +1,6 @@
+# Based on esphome-matter (https://github.com/DavidvtWout/esphome-matter), Apache License 2.0, see LICENSE-APACHE-2.0.
+# Changed: belongs to the node of matter_lock, without the sensors for the fabrics (apps).
+
 import esphome.codegen as cg
 from esphome.components import text_sensor
 import esphome.config_validation as cv
