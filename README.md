@@ -665,12 +665,12 @@ e.g. for a second app.
   off and restarts the ESP. The lock itself stays paired. In the apps the lock stays as not reachable until it is removed
   there.
 
-**Tested** with an ESP32-S3 (LilyGO T-ETH-Lite, 16 MB flash, Ethernet with W5500):
+**Tested** with an ESP32-S3 (LilyGO T-ETH-Lite, 16 MB flash, Ethernet with W5500), a real lock and Apple Home:
 
-- The previous version on top of esphome-matter, with a real lock and Apple Home: lock, unlock, door state, automatic
-  locking, both batteries and the contact sensor.
-- The current version with the official SDK: so far only the update from the previous version. It starts, and the
-  pairings, the pairing code and the settings stayed. Commands and states with a lock and an app were not tested yet.
+- The current version with the official SDK: lock, unlock, automatic locking after closing the door, and reporting the
+  door state and a lock that was turned by hand. After the update from the previous version the pairings, the pairing
+  code and the settings were still there.
+- Only the previous version on top of esphome-matter: how Apple Home shows both batteries and the contact sensor.
 
 Matter over Wi-Fi was only compiled, not run. Google Home, Alexa and the doorbell button were never tested.
 
