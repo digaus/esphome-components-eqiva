@@ -105,7 +105,7 @@ globals:
 #   - platform: gpio
 #     id: doorbell_button
 #     name: "Doorbell"
-#     pin: {number: GPIO3, mode: {input: true, pullup: true}, inverted: true}
+#     pin: {number: GPIO4, mode: {input: true, pullup: true}, inverted: true}
 #     filters:
 #       - delayed_on: 20ms
 
