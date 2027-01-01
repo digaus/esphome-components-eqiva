@@ -686,8 +686,8 @@ Matter over Wi-Fi was only compiled, not run. Google Home was never tested.
 
 **Limitations of `matter_lock`:**
 
-- Needs a lot of memory: [`example_matter.yaml`](example_matter.yaml) uses 1.93 MB of flash and 56 % of the static RAM
-  of an ESP32-S3. It does not fit an ESP32-C3 with 4 MB flash and OTA (2.09 MB, the app partition has 1.8 MB), and does
+- Needs a lot of memory: [`example_matter.yaml`](example_matter.yaml) uses 1.77 MB of flash and 55 % of the static RAM
+  of an ESP32-S3. It does not fit an ESP32-C3 with 4 MB flash and OTA (1.93 MB, the app partition has 1.8 MB), and does
   not link for the classic ESP32 (too little static RAM). Other chips were not tried.
 - One lock per ESP, and no other Matter devices on the same ESP. No Thread, and no pairing over Bluetooth.
 - Not certified: the device uses the test vendor id `0xFFF1`. Google Home and Home Assistant only accept it after
