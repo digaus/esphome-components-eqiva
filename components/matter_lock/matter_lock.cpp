@@ -14,6 +14,7 @@
 #include <app/clusters/switch-server/CodegenIntegration.h>
 #endif
 #include <esp_matter.h>
+#include <esp_matter_data_model_provider.h>
 #include <platform/CHIPDeviceLayer.h>
 
 #include <cinttypes>
@@ -664,10 +665,31 @@ void MatterLock::dump_config() {
 void MatterLockSwitch::dump_config() { LOG_SWITCH("", "Matter lock switch", this); }
 #endif
 
+// emberAfWriteAttribute of esp_matter 1.6.1 (data_model_provider/esp_matter_ember_stubs.cpp) reports a changed value,
+// but does not raise the data version of its cluster, so an app that subscribes again with the version it knows would
+// not get the new value. This raises it with every reported change and can go once the SDK does so itself. Writes that
+// raise it already, e.g. those of an app, then raise it twice, which does no harm.
+// Only for clusters whose version esp_matter keeps. Known gap of the SDK: the Descriptor has its own and does not raise
+// it for the PartsList when the contact or doorbell endpoint is switched on or off. No clean way to do that from here.
+class DataVersionListener : public chip::app::DataModel::AttributeChangeListener {
+ public:
+  void OnAttributeChanged(const chip::app::ConcreteAttributePath &path,
+                          chip::app::DataModel::AttributeChangeType /* type */) override {
+    // Soon enough: the report is not built here, but in later work of the CHIP thread
+    auto *cluster = esp_matter::cluster::get(path.mEndpointId, path.mClusterId);
+    if (cluster != nullptr)
+      esp_matter::cluster::increase_data_version(cluster);
+  }
+};
+static DataVersionListener data_version_listener;  // NOLINT
+
 // Called on the CHIP thread, inside esp_matter::start()
 void on_cluster_init(chip::EndpointId endpoint) {
   if (global_matter_lock == nullptr || endpoint != ENDPOINT_LOCK)
     return;
+  auto &provider = esp_matter::data_model::provider::get_instance();
+  provider.UnregisterAttributeChangeListener(data_version_listener);  // twice in the list would be an endless loop
+  provider.RegisterAttributeChangeListener(data_version_listener);
   // Not via door_lock::attribute::create_auto_relock_time: that one does not survive a restart. A stored value is
   // loaded here. esp_matter builds the AttributeList from the attributes of the cluster whenever it is read.
   auto *cluster = esp_matter::cluster::get(endpoint, chip::app::Clusters::DoorLock::Id);
