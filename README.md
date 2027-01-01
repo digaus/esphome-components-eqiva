@@ -654,8 +654,9 @@ e.g. for a second app.
 
 - **Contact sensor:** `contact_sensor` shows the door a second time as a sensor of its own, e.g. for automations of
   the app. Switching it on or off with `door_sensor` needs no new pairing.
-- **Doorbell:** the button appears as a programmable button for automations. The first state after a restart of the ESP
-  is never a press, nor is the first one after the state was unknown.
+- **Doorbell:** the button appears as a programmable button for automations. Apple Home shows it as not configured until
+  an action is assigned to the press. A press runs that action, but does not ring a chime. The first state after a
+  restart of the ESP is never a press, nor is the first one after the state was unknown.
 - **Switches** (`switch: - platform: matter_lock`, all optional and `OFF` by default, the state survives a restart):
   - `door_sensor`, `doorbell`: the contact sensor or the button is only part of the device while the switch is `ON`;
     without the switch it always is.
@@ -671,8 +672,9 @@ e.g. for a second app.
   the door state, the contact sensor and both batteries.
 - The update from the previous version on top of esphome-matter: the pairings, the pairing code and the settings were
   still there.
+- The doorbell with a press simulated by the ESP: it runs the action assigned in Apple Home.
 
-Matter over Wi-Fi was only compiled, not run. Google Home, Alexa and the doorbell button were never tested.
+Matter over Wi-Fi was only compiled, not run. Google Home and Alexa were never tested.
 
 **Limitations of `matter_lock`:**
 
