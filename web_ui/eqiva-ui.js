@@ -3,7 +3,7 @@
    (no ESPHome table). States come from /events (SSE event "state", id "<domain>/<entity name>"),
    commands go to POST /<domain>/<entity name>/<action>. The names in N must match the YAML.
    Cards, tiles, tabs and wizard steps of parts the YAML does not have stay hidden (F); the texts are in
-   English (default) and German (TXT), chosen by the browser language or under Settings -> Device.
+   English (default) and German (TXT), chosen by the browser language or under Settings -> General.
    Settings -> Apple Home: QR code of the component homekit_lock.
    Settings -> Matter: QR code while the lock can be added, open the pairing again, factory reset.
    Settings -> Firmware: upload a .bin (ota platform web_server) and/or "Firmware URL" (http_request). */
@@ -36,7 +36,7 @@ const N = {
   bLogRead: 'button/Read Log', bLogShow: 'button/Show Log', logAuto: 'switch/Log Auto Read',
   // Door sensor (component shelly_dw) and the night-lock delay
   shellyMac: 'text/Shelly MAC', nightDelay: 'number/Night Lock Delay',
-  bReset: 'button/Reset Lock Connection',
+  bReset: 'button/Reset Lock Connection', powerMode: 'select/Power Mode',
   // Fingerprint sensor (fingerprint_grow, optional): see the fingerprint section
   fpEvent: 'text_sensor/Finger Event', fpNames: 'text/Finger Names', fpCount: 'sensor/Fingerprint Count',
   fpCapacity: 'sensor/Fingerprint Capacity', fpSecurity: 'sensor/Fingerprint Security Level',
@@ -169,6 +169,8 @@ h2 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color:
 .scene[data-bolt="out"] .bolt { fill: var(--st); }
 .scene .dir { fill: none; stroke: var(--ok); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
 .scene .dir-label { fill: var(--muted); font: 650 11px var(--font); }
+[data-card="mounting"] .scene { max-width: 250px; }   /* a preview: smaller than on the lock tab, its label readable */
+[data-card="mounting"] .dir-label { font-size: 13px; }
 .state-text { text-align: center; display: flex; flex-direction: column; gap: 2px; }
 .state-text strong { font-size: 30px; line-height: 1.15; letter-spacing: -.02em; color: var(--st); font-weight: 800; transition: color .3s; }
 .state-text span { font-size: 14px; color: var(--muted); }
@@ -199,6 +201,17 @@ h2 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color:
 .pill.TIMED { background: var(--warn-soft); color: var(--warn); }
 .pill.BLOCKED { background: var(--danger-soft); color: var(--danger); }
 .chev { color: var(--muted); }
+.group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.group h2 { padding: 4px 4px 0; font-size: 14px; text-transform: none; letter-spacing: 0; }
+.group .card { padding-block: 4px; gap: 0; }
+.set { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 0; border: 0; background: none; font-weight: 650; text-align: left; white-space: nowrap; cursor: pointer; }
+.set + .set { border-top: 1px solid var(--line); }
+.set .i { color: var(--muted); }
+.set .i:last-child { margin: 0 -5px 0 -4px; }   /* the arrow fills half of its box: ends with the divider */
+.set .v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; font-size: 13.5px; font-weight: 400; color: var(--muted); }
+.set .v.warn { color: var(--warn); font-weight: 650; }
+.set .v.bad { color: var(--danger); font-weight: 650; }
+.back { align-self: flex-start; display: flex; align-items: center; gap: 4px; min-height: 44px; margin: -8px 0; padding: 0 8px 0 0; border: 0; background: none; color: var(--accent); font-weight: 650; cursor: pointer; }
 .bar { position: relative; height: 30px; border-radius: 9px; background: var(--surface-2); overflow: hidden; }
 .bar i { position: absolute; top: 0; bottom: 0; background: var(--ok); opacity: .85; }
 .bar.off i { background: var(--muted); opacity: .45; }
@@ -307,6 +320,10 @@ const P = {
   trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
+  back: '<path d="M15 6l-6 6 6 6"/>',
+  key: '<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8 20 3M16 7l3 3"/>',
+  list: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6v.01M4.5 12v.01M4.5 18v.01"/>',
+  home: '<path d="M3.5 11 12 4l8.5 7"/><path d="M6 9v11h12V9"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
@@ -340,7 +357,7 @@ const bleText = (b) => tr.ble[b] || b || '–';
 
 /* ---------- Texts: English (default) and German ----------
    The language follows the browser (the first of navigator.languages offered here, else English) unless
-   one is chosen under Settings -> Device (kept in localStorage). Both tables have the same keys. */
+   one is chosen under Settings -> General (kept in localStorage). Both tables have the same keys. */
 const WD_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WD_DE = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
@@ -473,6 +490,9 @@ const TXT = {
     macBad: 'Not saved – format: AA:BB:CC:DD:EE:FF',
     fromLock: 'Values from the lock.',
     mountDiffers: (d, p, n) => `Not saved – in the lock: ${d}, ${p}, ${n} ${n === 1 ? 'turn' : 'turns'}.`,
+    lockDoor: 'Lock and door',
+    backSettings: 'Back to settings',
+    unsaved: 'Not saved',
     connHead: 'Connection',
     mac: 'MAC address',
     userNo: 'User no.',
@@ -492,7 +512,7 @@ const TXT = {
     turnsToLock: 'Turns to lock',
     mountWarn: 'After saving, open the lock once (“Open” on the lock), otherwise it cannot lock.',
     mountHint: 'The selection changes the drawing right away; it goes to the lock only with “Save to lock”. The bar in the knob is the key, the green arrow the direction to lock.',
-    device: 'Device',
+    general: 'General',
     name: 'Name',
     uptime: 'Uptime',
     page: 'Page',
@@ -680,8 +700,8 @@ const TXT = {
     accSaved: 'Access saved.',
     fpNameCount: (n) => `${n} / 24 characters`,
     fpSaved: 'Name and access saved.',
-    hkOpen: 'not set up',
-    hkPaired: 'set up',
+    pairOpen: 'Ready to pair',   // Apple Home and Matter
+    hkPaired: 'Set up',
     hkCode: 'Setup code',
     hkHow: 'In the Home app: + → Add Accessory, then scan the QR code. If this page is open on the same iPhone: “More options”, choose the lock and enter the code.',
     hkOnce: 'The lock is not certified by Apple, so iOS asks for a confirmation.',
@@ -695,8 +715,7 @@ const TXT = {
     hkResetText: 'The ESP forgets all Apple devices. The lock can then be added again with a QR code.',
     hkResetWarn: 'Also remove the lock in the Home app, it stays there as “No Response”.',
     hkResetDone: 'Apple Home was reset.',
-    mtOpen: 'ready to pair',
-    mtClosed: 'pairing closed',
+    mtClosed: 'Pairing closed',
     mtCode: 'Pairing code',
     mtHow: 'In Google Home, Alexa, Apple Home or Home Assistant: add a device → Matter, then scan the QR code or enter the pairing code.',
     mtClosedHint: 'To add the lock to another app, allow pairing again, or share it from an app that already has it.',
@@ -879,6 +898,9 @@ const TXT = {
     macBad: 'Nicht gespeichert – Format: AA:BB:CC:DD:EE:FF',
     fromLock: 'Werte aus dem Schloss.',
     mountDiffers: (d, p, n) => `Nicht gespeichert – im Schloss: ${d}, ${p}, ${n} Umdrehung${n === 1 ? '' : 'en'}.`,
+    lockDoor: 'Schloss und Tür',
+    backSettings: 'Zurück zu den Einstellungen',
+    unsaved: 'Nicht gespeichert',
     connHead: 'Verbindung',
     mac: 'MAC-Adresse',
     userNo: 'Benutzer-Nr.',
@@ -898,7 +920,7 @@ const TXT = {
     turnsToLock: 'Umdrehungen zum Verriegeln',
     mountWarn: 'Nach dem Speichern muss das Schloss einmal geöffnet werden („Öffnen“ am Schloss), sonst kann es nicht abschließen.',
     mountHint: 'Die Auswahl wirkt sofort auf die Grafik, ans Schloss geht sie erst mit „Im Schloss speichern“. Der Strich im Knauf ist der Schlüssel, der grüne Pfeil die Richtung zum Verriegeln.',
-    device: 'Gerät',
+    general: 'Allgemein',
     name: 'Name',
     uptime: 'Laufzeit',
     page: 'Seite',
@@ -1086,8 +1108,8 @@ const TXT = {
     accSaved: 'Zugang gespeichert.',
     fpNameCount: (n) => `${n} / 24 Zeichen`,
     fpSaved: 'Name und Zugang gespeichert.',
-    hkOpen: 'nicht eingerichtet',
-    hkPaired: 'eingerichtet',
+    pairOpen: 'Bereit zum Koppeln',   // Apple Home and Matter
+    hkPaired: 'Eingerichtet',
     hkCode: 'Setup-Code',
     hkHow: 'In der Home-App: + → „Gerät hinzufügen“, dann den QR-Code scannen. Ist diese Seite auf demselben iPhone offen: „Weitere Optionen“, das Schloss wählen und den Code eingeben.',
     hkOnce: 'Das Schloss ist nicht von Apple zertifiziert, deshalb fragt iOS noch einmal nach.',
@@ -1101,7 +1123,6 @@ const TXT = {
     hkResetText: 'Der ESP vergisst alle Apple-Geräte. Danach lässt sich das Schloss mit einem QR-Code neu hinzufügen.',
     hkResetWarn: 'Entferne das Schloss auch in der Home-App, dort bleibt es sonst mit „Keine Antwort“ stehen.',
     hkResetDone: 'Apple Home wurde zurückgesetzt.',
-    mtOpen: 'bereit zum Koppeln',
     mtClosed: 'Koppeln geschlossen',
     mtCode: 'Kopplungscode',
     mtHow: 'In Google Home, Alexa, Apple Home oder Home Assistant: Gerät hinzufügen → Matter, dann den QR-Code scannen oder den Kopplungscode eingeben.',
@@ -1198,6 +1219,7 @@ function lockMount() {
   if (!m) return null;
   return { dir: m[1] === 'LEFT' ? 'L' : 'R', pos: m[2] === 'HORIZONTAL' ? 'H' : 'V', turns: +m[3] };
 }
+const sameMount = (m, lm) => m.known && lm.dir === m.dir && lm.pos === m.pos && lm.turns === m.turns;
 // Optional parts of the YAML: a card, tile, tab or wizard step shows only when its entities exist (the
 // state listing at every connect carries all entities, buttons included). doorSet: a door sensor is set.
 const F = {
@@ -1252,7 +1274,7 @@ function statusAt() {
 }
 
 /* ---------- UI state ---------- */
-const S = { tab: 'schloss', mode: 'auto', confirmOpen: false, showKey: false, sheet: null, draft: null, pending: null, connDraft: {}, connBase: {}, connSent: { mac: [], userId: [], userKey: [] },
+const S = { tab: 'schloss', sub: '', mode: 'auto', confirmOpen: false, showKey: false, sheet: null, draft: null, pending: null, connDraft: {}, connBase: {}, connSent: { mac: [], userId: [], userKey: [] },
   pos: 'LOCKED', target: 'LOCKED', angle: 0, moveText: '', bolt: 'out', latch: 'out' };
 try { const m = localStorage.getItem('eqiva-ui-mode'); if (m === 'light' || m === 'dark' || m === 'auto') S.mode = m; } catch (e) { /* no storage */ }
 const T = {};
@@ -1761,7 +1783,7 @@ function renderSchloss() {
   const tiles = [
     known(N.lowBattery) && `<div class="tile"><span class="k">${ico('battery', 16)} ${tr.battery}</span><span class="v ${!battKnown ? '' : battLow ? 'danger' : 'ok'}">${!battKnown ? '–' : battLow ? tr.batteryLow : tr.ok}</span><span class="s">${tr.lockWord}</span></div>`,
     known(N.bleState) && `<div class="tile"><span class="k">${ico('ble', 16)} ${tr.connection}</span><span class="v">${esc(bleText(ble))}</span><span class="s">${tr.bleToLock}</span></div>`,
-    F.doorSet() && `<div class="tile"><span class="k">${ico('door', 16)} ${tr.door}</span><span class="v ${!doorKnown() ? '' : doorOpen ? 'warn' : 'ok'}">${!doorKnown() ? '–' : doorOpen ? tr.doorOpen : tr.doorClosed}</span><span class="s">${num(N.doorBattery) !== null ? tr.shellyBattery(Math.round(num(N.doorBattery))) : 'Shelly'}</span></div>`,
+    F.doorSet() && `<div class="tile"><span class="k">${ico('door', 16)} ${tr.door}</span><span class="v ${!doorKnown() ? '' : doorOpen ? 'warn' : 'ok'}">${doorText()}</span><span class="s">${num(N.doorBattery) !== null ? tr.shellyBattery(Math.round(num(N.doorBattery))) : 'Shelly'}</span></div>`,
     F.night() && `<div class="tile"><span class="k">${ico('night', 16)} ${tr.night}</span><span class="v">${!night ? tr.off : nightActive ? tr.active : tr.ready}</span><span class="s">${night && nf !== null && nu !== null ? `${fmt(nf)}–${fmtEnd(nu)} · ESP` : tr.nightOffEsp}</span></div>`,
   ].filter(Boolean).join('');
   return `${offlineNote()}
@@ -2233,7 +2255,8 @@ function renderRelockCard() {
     <div class="note warn">${ico('warn', 20)}<p>${tr.lockNoDoor}</p></div>
   </section>`;
 }
-/* ---------- Tab: Einstellungen ---------- */
+/* ---------- Tab: Einstellungen ----------
+   An overview with one row per part; each part has its own page and address (#einstellungen/<id>, see PAGES). */
 const DIR_OPT = { L: 'Left', R: 'Right' }; const POS_OPT = { V: 'Vertical', H: 'Horizontal' };
 function seg(key, opts, current, labels) {
   return `<div class="seg" role="group">${opts.map((o) => `<button data-a="mount" data-k="${key}" data-v="${o}" aria-pressed="${current === o}">${labels ? labels[o] : o}</button>`).join('')}</div>`;
@@ -2255,7 +2278,8 @@ const cardClass = (v) => (!v.trim() ? '' : parseCard(v) ? 'good' : 'bad');
 const MAC_RE = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 const macHint = (v) => (!v.trim() ? tr.macEmpty : MAC_RE.test(v.trim()) ? tr.macOk : tr.macBad);
 const macClass = (v) => (!v.trim() ? '' : MAC_RE.test(v.trim()) ? 'good' : 'bad');
-const doorKv = () => `<dl class="kv"><dt>${tr.door}</dt><dd>${!doorKnown() ? '–' : isOn(N.door) ? tr.doorOpen : tr.doorClosed}</dd><dt>${tr.battery}</dt><dd>${num(N.doorBattery) !== null ? `${Math.round(num(N.doorBattery))} %` : '–'}</dd></dl>
+const doorText = () => (!doorKnown() ? '–' : isOn(N.door) ? tr.doorOpen : tr.doorClosed);
+const doorKv = () => `<dl class="kv"><dt>${tr.door}</dt><dd>${doorText()}</dd><dt>${tr.battery}</dt><dd>${num(N.doorBattery) !== null ? `${Math.round(num(N.doorBattery))} %` : '–'}</dd></dl>
     ${F.doorSet() && !doorKnown() ? `<p class="hint">${tr.doorWait}</p>` : ''}`;
 // "Connect" does nothing in the ESP while a connection is being built up - unless MAC, user no. or key were edited here.
 const connectOff = () => meta.online && BLE_LINKING.includes(st(N.bleState)) && !connEdited();
@@ -2271,17 +2295,9 @@ function connReported(k, v, listed) {
   if (!listed) sent.splice(0, i + 1);   // reports come in the order of sending
 }
 function syncConnect() { const b = appEl.querySelector('[data-a="connect"]'); if (b) b.disabled = connectOff(); }
-function renderEinstellungen() {
-  const m = mount(); const ble = st(N.bleState);
-  const smac = S.smacDraft != null ? S.smacDraft : st(N.shellyMac);   // an invalid entry stays visible with its hint
-  const up = num(N.uptime);
-  const lm = lockMount();
-  const sameAsLock = lm && m.known && lm.dir === m.dir && lm.pos === m.pos && lm.turns === m.turns;
-  const lockLine = !lm ? '' : sameAsLock
-    ? `<p class="counter good" style="margin:0">${tr.fromLock}</p>`
-    : `<p class="counter bad" style="margin:0">${tr.mountDiffers(tr.dir[lm.dir], tr.pos[lm.pos], lm.turns)}</p>`;
-  return `${offlineNote()}
-  <section class="card">
+function renderConnectionCard() {
+  const ble = st(N.bleState);
+  return `<section class="card" data-card="connection">
     <div class="card-head"><h2>${tr.connHead}</h2><span class="chip ${BLE_CONNECTED.includes(ble) ? 'ok' : ''}">${ico('ble', 16)} ${esc(bleText(ble))}</span></div>
     <div class="field"><label for="f-mac">${tr.mac}</label><input id="f-mac" class="input mono" data-ent="mac" value="${esc(connVal('mac'))}" autocomplete="off" spellcheck="false"></div>
     <div class="row" style="align-items:flex-end">
@@ -2293,32 +2309,94 @@ function renderEinstellungen() {
     <div class="row"><button class="btn primary grow" data-a="connect" ${connectOff() ? 'disabled' : ''}>${tr.connect}</button><button class="btn grow" data-a="disconnect">${tr.disconnect}</button></div>
     ${known(N.bReset) ? `<button class="btn danger" data-a="resetLock">${ico('trash', 18)} ${tr.resetConn}</button>
     <p class="hint">${tr.resetHint}</p>` : ''}
-  </section>
-  ${F.door() ? `<section class="card">
+  </section>`;
+}
+function renderDoorCard() {
+  const smac = S.smacDraft != null ? S.smacDraft : st(N.shellyMac);   // an invalid entry stays visible with its hint
+  return `<section class="card" data-card="door">
     <div class="card-head"><h2>${tr.doorSensor}</h2><span class="tag">ESP</span></div>
     ${known(N.shellyMac) ? `<div class="field"><label for="f-smac">${tr.doorMac}</label><input id="f-smac" class="input mono" data-ent="shellyMac" value="${esc(smac)}" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" spellcheck="false">
       <span class="counter ${macClass(smac)}" id="smac-state">${esc(macHint(smac))}</span></div>` : ''}
     ${doorKv()}
     <p class="hint">${tr.doorHint}</p>
-  </section>` : ''}
-  ${F.mount() ? `<section class="card">
+  </section>`;
+}
+// The drawing is the one of the lock tab (see mountScene); without known values it would show made-up ones.
+function renderMountingCard() {
+  const m = mount(); const lm = lockMount();
+  const lockLine = !lm ? '' : sameMount(m, lm)
+    ? `<p class="counter good" style="margin:0">${tr.fromLock}</p>`
+    : `<p class="counter bad" style="margin:0">${tr.mountDiffers(tr.dir[lm.dir], tr.pos[lm.pos], lm.turns)}</p>`;
+  return `<section class="card" data-card="mounting">
     <div class="card-head"><h2>${tr.mounting}</h2><span class="tag lockside">${tr.tagLock}</span></div>
+    ${m.known ? '<div id="scene-slot"></div>' : ''}
     ${mountFields(m)}
     ${lockLine}
     <div class="note warn">${ico('warn', 20)}<p>${tr.mountWarn}</p></div>
     ${saveButton('mount', 'btn', 'data-a="saveMount"', tr.saveToLock)}
     <p class="hint">${tr.mountHint}</p>
-  </section>` : ''}
-  <section class="card">
-    <div class="card-head"><h2>${tr.device}</h2></div>
+  </section>`;
+}
+function renderGeneralCard() {
+  const up = num(N.uptime);
+  return `<section class="card" data-card="general">
+    <div class="card-head"><h2>${tr.general}</h2></div>
     <dl class="kv"><dt>${tr.name}</dt><dd>${esc(meta.title || '–')}</dd><dt>${tr.uptime}</dt><dd>${up !== null ? duration(up) : '–'}</dd><dt>${tr.page}</dt><dd>${meta.online ? tr.live : tr.disconnected}</dd></dl>
     <div class="field"><span class="label">${tr.language}</span>
       <div class="seg" role="group" aria-label="${tr.language}">${['auto', ...LANG_CODES].map((l) => `<button data-a="lang" data-v="${l}" aria-pressed="${langPref === l}">${l === 'auto' ? tr.langAuto : LANG_NAMES[l]}</button>`).join('')}</div></div>
-  </section>
-  ${F.homekit() ? renderHomekitCard() : ''}
-  ${F.matter() ? renderMatterCard() : ''}
-  ${F.log() ? renderLogCard() : ''}
-  ${F.fwUpload() || F.fwUrl() ? renderFirmwareCard() : ''}`;
+  </section>`;
+}
+
+/* One entry per page. name: key of TXT, or a product name. shown: the YAML has the part. value: what the overview
+   shows at the right, [text, class] - a problem takes the place of the normal value, so it fits a narrow phone. */
+const PAGES = {
+  connection: { icon: 'ble', name: 'connHead', shown: () => true, card: renderConnectionCard, value: () => {
+    const b = st(N.bleState); const idle = b === 'IDLE' && st(N.powerMode) === 'Eco';   // disconnected on purpose
+    return [esc(bleText(b)), b && !idle && ![...BLE_CONNECTED, ...BLE_PASSING].includes(b) ? 'warn' : ''];
+  } },
+  mounting: { icon: 'key', name: 'mounting', shown: F.mount, card: renderMountingCard, value: () => {
+    const m = mount(); const lm = lockMount();
+    if (!m.known) return ['–'];
+    return lm && !sameMount(m, lm) ? [tr.unsaved, 'bad'] : [`${tr.dir[m.dir]}, ${tr.posLower[m.pos]}, ${m.turns}×`];
+  } },
+  door: { icon: 'door', name: 'doorSensor', shown: F.door, card: renderDoorCard, value: () => {
+    const b = num(N.doorBattery);
+    return b !== null && b <= 20 ? [`${tr.battery} ${tr.batteryLow.toLowerCase()}`, 'warn'] : [doorText()];
+  } },
+  log: { icon: 'list', name: 'log', shown: F.log, card: renderLogCard },
+  homekit: { icon: 'home', name: 'Apple Home', shown: F.homekit, card: renderHomekitCard, value: () => [hkText()] },
+  matter: { icon: 'home', name: 'Matter', shown: F.matter, card: renderMatterCard, value: () => [mtText()] },
+  general: { icon: 'sliders', name: 'general', shown: () => true, card: renderGeneralCard },
+  firmware: { icon: 'upload', name: 'firmware', shown: () => F.fwUpload() || F.fwUrl(), card: renderFirmwareCard,
+    value: () => [FW.phase ? `${FW.pct} %` : ''] },
+};
+const PAGE_GROUPS = [['lockDoor', ['connection', 'mounting', 'door', 'log']], ['Smart Home', ['homekit', 'matter']], ['thisDevice', ['general', 'firmware']]];
+// '' = overview, also for a part this YAML does not have (judged once the first state listing is complete).
+const currentSub = () => (S.sub && (!meta.listed || PAGES[S.sub].shown()) ? S.sub : '');
+// The row and the "back" button have the same id: render() hands the keyboard focus from one to the other.
+function settingsRow(id) {
+  const p = PAGES[id]; const [text, cls] = p.value ? p.value() : [''];
+  return `<button id="set-${id}" class="set" data-a="sub" data-v="${id}">${ico(p.icon, 22)}<span>${tr[p.name] || p.name}</span> <span class="v ${cls || ''}">${text}</span>${ico('chev', 18)}</button>`;
+}
+function renderEinstellungen() {
+  const sub = currentSub();
+  if (sub) return `${offlineNote()}
+  <button id="set-${sub}" class="back" data-a="subUp">${ico('back', 20)}${tr.backSettings}</button>
+  ${PAGES[sub].shown() ? PAGES[sub].card() : ''}`;
+  return offlineNote() + PAGE_GROUPS.map(([title, ids]) => {
+    const rows = ids.filter((id) => PAGES[id].shown()).map(settingsRow).join('');
+    return rows && `<section class="group"><h2>${tr[title] || title}</h2><div class="card">${rows}</div></section>`;
+  }).join('');
+}
+/* A row adds one history entry with a state (kept over a reload): the overview is then the entry before it, and
+   going up is a step back - also for the phone's back key. A page opened by its address is replaced instead.
+   T.up: a second tap must not go back twice; a browser that lost the entry before (restored page) gets the replacement. */
+function openSub(id) { history.pushState(1, '', `#einstellungen/${id}`); route(); }
+function subUp() {
+  if (T.up) return;
+  const replace = () => location.replace('#einstellungen');
+  if (!history.state) { replace(); return; }
+  T.up = setTimeout(replace, 500); history.back();
 }
 
 const LOG_ICON = { L: 'lock', U: 'unlock', O: 'door', '?': 'clock' };
@@ -2415,12 +2493,15 @@ const optionSwitch = (key, name, hint) => (known(N[key]) ? `<div class="card-hea
     </div>` : '');
 const optionSwitches = (c) => optionSwitch(`${c}Door`, tr.optDoor, tr.optDoorHint) + optionSwitch(`${c}Latch`, tr.optLatch, tr.optLatchHint)
   + optionSwitch(`${c}Bell`, tr.optBell, tr[`${c}BellHint`]);
+const hkOpen = () => st(N.hkSetup).startsWith('X-HM://');
+const hkText = () => (hkOpen() ? tr.pairOpen : tr.hkPaired);
+const mtText = () => (isOn(N.mtWindow) ? tr.pairOpen : tr.mtClosed);
 function renderHomekitCard() {
-  const uri = st(N.hkSetup); const open = uri.startsWith('X-HM://');
+  const uri = st(N.hkSetup); const open = hkOpen();
   const code = open ? String(parseInt(uri.slice(7, 16), 36) % 2 ** 27).padStart(8, '0').replace(/(...)(..)(...)/, '$1-$2-$3') : '';
   const restart = known(N.bHkRestart) ? `<button class="btn" data-a="restartHk">${ico('refresh', 18)} ${open ? tr.hkNewCode : tr.hkRestart}</button>` : '';
   return `<section class="card" data-card="homekit" aria-label="Apple Home">
-    <div class="card-head"><h2>Apple Home</h2><span class="chip ${open ? '' : 'ok'}">${open ? tr.hkOpen : tr.hkPaired}</span></div>
+    <div class="card-head"><h2>Apple Home</h2><span class="chip ${open ? '' : 'ok'}">${hkText()}</span></div>
     ${open ? `${setupCode(/^X-HM:..[0-9A-Z]{13}$/.test(uri) ? uri : '', tr.hkCode, code)}
     ${restart}
     <p class="hint">${tr.hkHow}</p><p class="hint">${tr.hkOnce}</p>` : `<p class="hint">${tr.hkPairedHint}</p>
@@ -2433,7 +2514,7 @@ function renderHomekitCard() {
 function renderMatterCard() {
   const qr = st(N.mtSetup); const code = esc(st(N.mtCode)); const open = isOn(N.mtWindow);   // both codes: '' right after the start
   return `<section class="card" data-card="matter" aria-label="Matter">
-    <div class="card-head"><h2>Matter</h2><span class="chip ${open ? '' : 'ok'}">${open ? tr.mtOpen : tr.mtClosed}</span></div>
+    <div class="card-head"><h2>Matter</h2><span class="chip ${open ? '' : 'ok'}">${mtText()}</span></div>
     ${open ? `${setupCode(/^MT:[0-9A-Z.-]{19}$/.test(qr) ? qr : '', tr.mtCode, code)}
     <p class="hint">${tr.mtHow}</p>` : `<p class="hint">${tr.mtClosedHint}</p>
     ${known(N.bMtOpen) ? `<button class="btn" data-a="openMt">${ico('plus', 18)} ${tr.mtAllow}</button>` : ''}`}
@@ -3125,7 +3206,12 @@ function bindEvents() {
     const a = el.dataset.a; const v = el.dataset.v; const sh = S.sheet;
     if ((a === 'closeBg' || a === 'pairCancelBg' || a === 'resetCancelBg' || a === 'fpCloseBg' || a === 'fwCancelBg') && ev.target !== el) return;
     switch (a) {
-      case 'tab': if (location.hash !== `#${v}`) location.hash = v; else { S.tab = v; render(); } return;
+      case 'tab':
+        if (v === 'einstellungen' && location.hash.startsWith(`#${v}/`)) subUp();   // on one of its pages: the overview
+        else if (location.hash !== `#${v}`) location.hash = v; else { S.tab = v; render(); }
+        return;
+      case 'sub': openSub(v); return;
+      case 'subUp': subUp(); return;
       case 'mode': S.mode = v; try { localStorage.setItem('eqiva-ui-mode', v); } catch (e) { /* no storage */ } render(); return;
       case 'lang': setLang(v); return;
       case 'refresh': run(tr.reqStatus, () => press(N.bStatus)); return;
@@ -3495,13 +3581,15 @@ function bindEvents() {
 
 /* ---------- Start ---------- */
 function route() {
-  const h = location.hash.slice(1); S.tab = TABS.includes(h) ? h : 'schloss';
+  const [h, sub] = location.hash.slice(1).split('/'); S.tab = TABS.includes(h) ? h : 'schloss';
+  S.sub = S.tab === 'einstellungen' && Object.keys(PAGES).includes(sub) ? sub : '';
+  clearTimeout(T.up); T.up = 0;
   if (S.tab !== 'zeitplan') { S.draft = null; S.draftDirty = false; }
-  S.smacDraft = null; FW.urlDraft = null; S.connDraft = {};   // an unsaved entry does not outlive the tab
-  if (S.pairConfirm) { S.pairConfirm = null; renderDialog(); }
+  S.smacDraft = null; FW.urlDraft = null; S.connDraft = {};   // an unsaved entry does not outlive the tab or page
+  if (S.pairConfirm || S.resetConfirm || FW.confirm) { S.pairConfirm = FW.confirm = null; S.resetConfirm = false; renderDialog(); }
   render(); window.scrollTo(0, 0);
 }
-// Language chosen under Settings -> Device ("auto" = browser); everything open is drawn again.
+// Language chosen under Settings -> General ("auto" = browser); everything open is drawn again.
 function setLang(pref) {
   langPref = pref;
   try { localStorage.setItem('eqiva-ui-lang', pref); } catch (e) { /* no storage */ }
