@@ -667,9 +667,9 @@ e.g. for a second app.
 
 **Tested** with an ESP32-S3 (LilyGO T-ETH-Lite, 16 MB flash, Ethernet with W5500), a real lock and Apple Home:
 
-- The current version with the official SDK: lock, unlock, automatic locking after closing the door, and reporting the
-  door state and a lock that was turned by hand. After the update from the previous version the pairings, the pairing
-  code and the settings were still there.
+- The current version with the official SDK: lock, unlock with and without `pull_latch`, automatic locking after closing
+  the door, and reporting the door state and a lock that was turned by hand. After the update from the previous version
+  the pairings, the pairing code and the settings were still there.
 - Only the previous version on top of esphome-matter: how Apple Home shows both batteries and the contact sensor.
 
 Matter over Wi-Fi was only compiled, not run. Google Home, Alexa and the doorbell button were never tested.
