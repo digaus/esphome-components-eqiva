@@ -56,6 +56,7 @@ const N = {
   mtSetup: 'text_sensor/Matter Setup', mtCode: 'text_sensor/Matter Pairing Code', mtWindow: 'binary_sensor/Matter Commissioning Window',
   bMtOpen: 'button/Open Matter Commissioning', bMtReset: 'button/Matter Factory Reset',
   mtDoor: 'switch/Matter Door Sensor', mtLatch: 'switch/Matter Pull Latch', mtBell: 'switch/Matter Doorbell',
+  mtBattery: 'switch/Matter Battery Percent',
   // Firmware (optional): download from "Firmware URL" (ota platform http_request). The upload (ota platform
   // web_server, POST /update) has no entity; the web server's first ping says "ota": true.
   fwUrl: 'text/Firmware URL', bFwUpdate: 'button/Firmware Update',
@@ -713,6 +714,8 @@ const TXT = {
     optBell: 'Doorbell',
     hkBellHint: 'Rings in Apple Home: notification on the devices, chime on HomePods.',
     mtBellHint: 'Appears as a button for automations, not as a doorbell. As far as known, Apple Home does not support Matter doorbells.',
+    optBattery: 'Lock battery in %',
+    optBatteryHint: 'Estimated, the lock only reports good (100 %) or low (10 %). Meant for Alexa, which shows 0 % without a percentage.',
     optSwitched: (name, on) => `${name}: ${on ? 'on' : 'off'}.`,
     firmware: 'Firmware',
     fwFile: 'Upload a file',
@@ -1117,6 +1120,8 @@ const TXT = {
     optBell: 'Türklingel',
     hkBellHint: 'Klingelt in Apple Home: Mitteilung auf den Geräten, Ton auf HomePods.',
     mtBellHint: 'Erscheint als Taste für Automationen, nicht als Türklingel. Apple Home unterstützt Matter-Türklingeln nach bisherigem Stand nicht.',
+    optBattery: 'Batterie des Schlosses in %',
+    optBatteryHint: 'Geschätzt, das Schloss meldet nur gut (100 %) oder schwach (10 %). Gedacht für Alexa, das ohne Prozentwert 0 % anzeigt.',
     optSwitched: (name, on) => `${name}: ${on ? 'ein' : 'aus'}.`,
     firmware: 'Firmware',
     fwFile: 'Datei hochladen',
@@ -2432,7 +2437,7 @@ function renderMatterCard() {
     ${open ? `${setupCode(/^MT:[0-9A-Z.-]{19}$/.test(qr) ? qr : '', tr.mtCode, code)}
     <p class="hint">${tr.mtHow}</p>` : `<p class="hint">${tr.mtClosedHint}</p>
     ${known(N.bMtOpen) ? `<button class="btn" data-a="openMt">${ico('plus', 18)} ${tr.mtAllow}</button>` : ''}`}
-    ${optionSwitches('mt')}
+    ${optionSwitches('mt')}${optionSwitch('mtBattery', tr.optBattery, tr.optBatteryHint)}
     ${known(N.bMtReset) ? `<button class="btn danger" data-a="resetMt">${ico('trash', 18)} ${tr.mtReset}</button>` : ''}
   </section>`;
 }
