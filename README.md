@@ -39,8 +39,7 @@ closed (night lock), and an optional fingerprint sensor can open the door.
 - **Apple Home:** `homekit_lock` shows the lock directly in Apple Home, without Home Assistant or a bridge in
   between, optionally with a doorbell button.
 - **Matter:** `matter_lock` makes the lock a Matter door lock, e.g. for Apple Home, with the automatic locking that is
-  set in the app, and optionally with the door sensor and a doorbell button. Needs
-  [esphome-matter](https://github.com/DavidvtWout/esphome-matter).
+  set in the app, and optionally with the door sensor and a doorbell button.
 - **Web UI** ([`web_ui/eqiva-ui.js`](web_ui/eqiva-ui.js)) embedded in the firmware: lock control with an animated
   lock, pairing wizard, users and access times, schedules (night lock of the ESP, auto-relock of the lock),
   log, door sensor, mounting, fingerprints with their rights and access times, and firmware updates. English and
@@ -499,36 +498,20 @@ with `return {};`, see "State" below.
 ```yaml
 external_components:
   - source: github://digaus/esphome-components-eqiva
-  - source: github://DavidvtWout/esphome-matter@58fee87e81d13497b00516ceeda6cf2732068e06
-    components: [matter]
 
 network:
   enable_ipv6: true
 
-matter:
-  endpoints:
-    1:
-      door_lock:
-        # with_features: [door_position_sensor]  # with door_sensor_id
-      power_source:                # with low_battery_id
-        with_features: [battery]
-    # 2:                           # contact_endpoint
-    #   contact_sensor:
-    #   power_source:              # with contact_battery_id
-    #     with_features: [battery]
-    # 3:                           # doorbell_endpoint
-    #   generic_switch:
-    #     with_features: [momentary_switch]
-
 matter_lock:
   id: matter_door_lock
   lock_id: door_lock               # the lock entity
+  product_name: Front Door         # shown while pairing, default: the name of the device
+  # vendor_name: eqiva             # optional: the manufacturer, default: ESPHome
   low_battery_id: low_battery      # optional: the low_battery text sensor of eqiva_key_ble
   # door_sensor_id: door_status    # optional: a binary_sensor, ON = open
-  # contact_endpoint: 2            # optional: the door also as a contact sensor
+  # contact_sensor: true           # optional: the door also as a contact sensor
   # contact_battery_id: door_battery  # optional: its battery in %
   # doorbell_id: doorbell_button   # optional: a binary_sensor, ON = pressed
-  # doorbell_endpoint: 3
   # Automatic locking waits until this is true; lock_status_fresh: see example_matter.yaml
   auto_relock_condition: |-
     return id(lock_ble_state).state == "ESTABLISHED" && id(lock_status_fresh) &&
@@ -544,6 +527,28 @@ matter_lock:
 #     pull_latch:
 #       name: "Matter Pull Latch"   # "unlock" also pulls the latch
 
+text_sensor:
+  - platform: matter_lock
+    qr_code:
+      name: "Matter Setup"         # QR code in the web UI
+    pairing_code:
+      name: "Matter Pairing Code"
+
+binary_sensor:
+  - platform: matter_lock
+    commissioning_window:
+      name: "Matter Commissioning Window"  # ON: an app can add the lock
+
+button:
+  - platform: template
+    name: "Open Matter Commissioning"
+    on_press:
+      - matter_lock.open_commissioning_window:
+  - platform: template
+    name: "Matter Factory Reset"
+    on_press:
+      - matter_lock.factory_reset:
+
 lock:
   - platform: template
     id: door_lock
@@ -556,15 +561,15 @@ lock:
       - eqiva_key_ble.open:
 ```
 
-Connects one lock entity with a Matter door lock. Matter itself comes from
-[esphome-matter](https://github.com/DavidvtWout/esphome-matter), a third-party component (Apache License 2.0) in an
-early stage of development; use the pinned version, `matter_lock` was tested with it. Complete example:
+Shows one lock entity as a Matter door lock. It uses the official Matter SDK of Espressif
+([`espressif/esp_matter`](https://components.espressif.com/components/espressif/esp_matter), downloaded by the first
+compile) over Wi-Fi or Ethernet, and needs ESPHome 2026.10 or newer. Complete example:
 [`example_matter.yaml`](example_matter.yaml). Can be combined with `homekit_lock`; Apple Home then shows the lock twice
 if both are added.
 
 To add it: open the web UI -> Settings -> Matter and scan the QR code in the app, or enter the pairing code. The lock
 can be added during the first 48 hours after a start as long as it is in no app. "Allow pairing" in the web UI (the
-action `matter.open_commissioning_window`) makes that possible again; once the lock is in an app only for 15 minutes,
+action `matter_lock.open_commissioning_window`) makes that possible again; once the lock is in an app only for 15 minutes,
 e.g. for a second app.
 
 > [!IMPORTANT]
@@ -572,21 +577,51 @@ e.g. for a second app.
 > protect the web UI with `auth:`.
 
 <details>
-<summary>Options of <code>matter_lock</code> (9)</summary>
+<summary>Options of <code>matter_lock</code> (10)</summary>
 
 | Option | Default | Meaning |
 |---|---|---|
 | `lock_id` | required | The lock entity. |
-| `endpoint` | `1` | Endpoint in `matter:` with `door_lock`. |
-| `low_battery_id` | - | A text sensor with `true` / `false`. Needs `power_source` with the feature `battery` on `endpoint`. |
-| `door_sensor_id` | - | A binary sensor (`ON` = open), e.g. of `shelly_dw`: the state of the door as a part of the lock. Needs the feature `door_position_sensor` of `door_lock`. |
-| `contact_endpoint` | - | Endpoint with an empty `contact_sensor`: shows the same door also as a contact sensor. Needs `door_sensor_id`. |
-| `contact_battery_id` | - | A sensor in %, e.g. the `battery` of `shelly_dw`; low at 20 % or less. Needs `contact_endpoint`, and there `power_source` with the feature `battery`. |
+| `product_name` | name of the device | Shown while pairing, at most 32 bytes. |
+| `vendor_name` | `ESPHome` | The name of the manufacturer, at most 32 bytes. |
+| `connectivity` | - | `wifi` or `ethernet`; only needed if the configuration has both. |
+| `low_battery_id` | - | A text sensor with `true` / `false`. |
+| `door_sensor_id` | - | A binary sensor (`ON` = open), e.g. of `shelly_dw`: the state of the door as a part of the lock. |
+| `contact_sensor` | `false` | `true`: shows the same door also as a contact sensor. Needs `door_sensor_id`. |
+| `contact_battery_id` | - | A sensor in %, e.g. the `battery` of `shelly_dw`; low at 20 % or less. Needs `contact_sensor`. |
 | `doorbell_id` | - | A binary sensor (the button); every change from `OFF` to `ON` is a press. See "Doorbell" below. |
-| `doorbell_endpoint` | - | Endpoint with `generic_switch` and the feature `momentary_switch`. Only together with `doorbell_id`. |
 | `auto_relock_condition` | - | Lambda; the automatic locking waits while it returns `false`. See "Automatic locking" below. |
 
-The features in `matter:` are not checked: without them the values are missing, or the firmware does not link.
+</details>
+
+<details>
+<summary>Update from the version with <code>matter:</code> (esphome-matter)</summary>
+
+- Remove the source `DavidvtWout/esphome-matter`, the whole `matter:` block and `CONFIG_DEVICE_TYPE` /
+  `CONFIG_ENABLE_COMMISSIONABLE_DEVICE_TYPE` in `sdkconfig_options`.
+- In `matter_lock:` remove `endpoint` and `doorbell_endpoint`, and replace `contact_endpoint` by `contact_sensor: true`.
+- `product_name`, `vendor_name` and `connectivity` (`wifi` or `ethernet`) move from `matter:` to `matter_lock:`.
+- If `matter:` had a `vendor_id`, `product_id` or `hardware_version`, set them in the `sdkconfig_options`, in quotes and
+  the ids in hex (a decimal number is read as hex, too). Otherwise the device reports the defaults, and with other ids
+  the QR code changes:
+
+  ```yaml
+  esp32:
+    framework:
+      type: esp-idf
+      sdkconfig_options:
+        CONFIG_DEVICE_VENDOR_ID: "0xFFF1"              # vendor_id, default 0xFFF1
+        CONFIG_DEVICE_PRODUCT_ID: "0x8000"             # product_id, default 0x8000
+        CONFIG_DEFAULT_DEVICE_HARDWARE_VERSION: "0"    # hardware_version, default 0
+  ```
+
+- `platform: matter` becomes `platform: matter_lock`, and the actions `matter.factory_reset` and
+  `matter.open_commissioning_window` become `matter_lock.factory_reset` and `matter_lock.open_commissioning_window`.
+- The pairing codes and the pairings are stored as before. They should stay if the endpoints were numbered as in the old
+  example: lock 1, contact sensor 2, doorbell 3.
+- No longer possible: a `pairing_code:` of your own, `hardware_version_string`, other endpoints and clusters with their
+  actions and triggers (`matter.set_attribute`, `matter.send_command`, `matter.send_event`, `on_attribute`),
+  `matter.close_commissioning_window`, the text sensors of the apps (`fabric_1`, ...), Thread, and pairing over Bluetooth.
 
 </details>
 
@@ -617,29 +652,36 @@ The features in `matter:` are not checked: without them the values are missing, 
 > only knows the last report of the sensor: if a report is lost, the sensor is out of range or its battery is empty, it
 > can lock an open door, too.
 
-- **Contact sensor:** `contact_endpoint` shows the door a second time as a sensor of its own, e.g. for automations of
+- **Contact sensor:** `contact_sensor` shows the door a second time as a sensor of its own, e.g. for automations of
   the app. Switching it on or off with `door_sensor` needs no new pairing.
-- **Doorbell:** the button appears as a programmable button for automations. The first state after a restart of the ESP
-  is never a press, nor is the first one after the state was unknown.
+- **Doorbell:** the button appears as a programmable button for automations. Apple Home shows it as not configured until
+  an action is assigned to the press. A press runs that action, but does not ring a chime. The first state after a
+  restart of the ESP is never a press, nor is the first one after the state was unknown.
 - **Switches** (`switch: - platform: matter_lock`, all optional and `OFF` by default, the state survives a restart):
   - `door_sensor`, `doorbell`: the contact sensor or the button is only part of the device while the switch is `ON`;
     without the switch it always is.
   - `pull_latch`: `ON`: "unlock" in the app also pulls the latch, so the door opens. A lock without `open` is only
     unlocked.
-- **`matter.factory_reset`** (action of esphome-matter) makes the ESP forget all apps, switches the automatic locking
+- **`matter_lock.factory_reset`** (action) makes the ESP forget all apps, switches the automatic locking
   off and restarts the ESP. The lock itself stays paired. In the apps the lock stays as not reachable until it is removed
   there.
 
-**Tested** with an ESP32-S3 (LilyGO T-ETH-Lite, 16 MB flash, Ethernet with W5500), a real lock and Apple Home: lock,
-unlock, door state, automatic locking, both batteries and the contact sensor. Matter over Wi-Fi was only compiled, not
-run. Nothing else was tested, in particular not Google Home, Alexa and the doorbell button.
+**Tested** with an ESP32-S3 (LilyGO T-ETH-Lite, 16 MB flash, Ethernet with W5500), a real lock and Apple Home:
+
+- Lock, unlock with and without `pull_latch`, automatic locking after closing the door, a lock that was turned by hand,
+  the door state, the contact sensor and both batteries.
+- The update from the previous version on top of esphome-matter: the pairings, the pairing code and the settings were
+  still there.
+- The doorbell with a press simulated by the ESP: it runs the action assigned in Apple Home.
+
+Matter over Wi-Fi was only compiled, not run. Google Home and Alexa were never tested.
 
 **Limitations of `matter_lock`:**
 
-- Needs a lot of memory: [`example_matter.yaml`](example_matter.yaml) uses 1.96 MB of flash and 56 % of the static RAM
-  of an ESP32-S3. It does not fit an ESP32-C3 with 4 MB flash and OTA (2.12 MB, the app partition has 1.8 MB), and does
+- Needs a lot of memory: [`example_matter.yaml`](example_matter.yaml) uses 1.93 MB of flash and 56 % of the static RAM
+  of an ESP32-S3. It does not fit an ESP32-C3 with 4 MB flash and OTA (2.09 MB, the app partition has 1.8 MB), and does
   not link for the classic ESP32 (too little static RAM). Other chips were not tried.
-- One lock per ESP.
+- One lock per ESP, and no other Matter devices on the same ESP. No Thread, and no pairing over Bluetooth.
 - Not certified: the device uses the test vendor id `0xFFF1`. Google Home and Home Assistant only accept it after
   [additional steps](https://github.com/DavidvtWout/esphome-matter#ecosystem-specific-settings).
 - At most 5 apps at the same time (`CONFIG_MAX_FABRICS` in the `sdkconfig_options`).
@@ -713,4 +755,7 @@ Big thanks to previous work done by:  [@MariusSchiffer](https://github.com/Mariu
 
 ## License
 
-See [LICENSE](LICENSE).
+See [LICENSE](LICENSE). Exception: `matter_node.*`, `sdk.py`, `text_sensor.py`, `binary_sensor.py` and `sdk_platform/` in
+`components/matter_lock` are based on [esphome-matter](https://github.com/DavidvtWout/esphome-matter) and its fork of the
+Matter SDK, and are under the Apache License 2.0, see
+[LICENSE-APACHE-2.0](components/matter_lock/LICENSE-APACHE-2.0).

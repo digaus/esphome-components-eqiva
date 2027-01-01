@@ -1,44 +1,51 @@
+from esphome import automation
 import esphome.codegen as cg
 from esphome.components import binary_sensor, lock, sensor, text_sensor
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
+from esphome.const import CONF_ENABLE_IPV6, CONF_ID, Framework
+from esphome.core import CORE
+import esphome.final_validate as fv
 
-# Bridges the commands of the Matter DoorLock cluster to an ESPHome lock and reports its state as LockState,
-# optionally also a door contact as DoorState, the batteries of both and a doorbell button.
-# esphome-matter has no YAML trigger for incoming DoorLock commands, so this provides the C++ hook.
+from .sdk import ETHERNET, WIFI, add_sdk
 
-DEPENDENCIES = ["matter", "lock"]
+# A lock entity as a Matter door lock: creates the Matter device (matter_node.cpp), passes the commands of the DoorLock
+# cluster on to the ESPHome lock and reports its state as LockState, optionally also a door contact as DoorState, the
+# batteries of both and a doorbell button (matter_lock.cpp). Uses the official SDK of Espressif, see sdk.py.
+
+DEPENDENCIES = ["network", "lock"]
+CONFLICTS_WITH = ["matter", "openthread"]  # there is only one Matter device per ESP
 
 CONF_LOCK_ID = "lock_id"
-CONF_ENDPOINT = "endpoint"
+CONF_PRODUCT_NAME = "product_name"
+CONF_VENDOR_NAME = "vendor_name"
+CONF_CONNECTIVITY = "connectivity"
 CONF_DOOR_SENSOR_ID = "door_sensor_id"
-CONF_CONTACT_ENDPOINT = "contact_endpoint"
+CONF_CONTACT_SENSOR = "contact_sensor"
 CONF_LOW_BATTERY_ID = "low_battery_id"
 CONF_CONTACT_BATTERY_ID = "contact_battery_id"
 CONF_DOORBELL_ID = "doorbell_id"
-CONF_DOORBELL_ENDPOINT = "doorbell_endpoint"
 CONF_AUTO_RELOCK_CONDITION = "auto_relock_condition"
+CONF_MATTER_NODE_ID = "matter_node_id"
 
 matter_lock_ns = cg.esphome_ns.namespace("matter_lock")
 MatterLock = matter_lock_ns.class_("MatterLock", cg.Component)
+MatterNode = matter_lock_ns.class_("MatterNode", cg.Component)
+FactoryResetAction = matter_lock_ns.class_("FactoryResetAction", automation.Action)
+OpenCommissioningWindowAction = matter_lock_ns.class_("OpenCommissioningWindowAction", automation.Action)
 
 
-def validate_contact_endpoint(config):
-    if CONF_CONTACT_ENDPOINT in config:
-        if CONF_DOOR_SENSOR_ID not in config:
-            raise cv.Invalid("contact_endpoint needs door_sensor_id", path=[CONF_CONTACT_ENDPOINT])
-        # It gets disabled as a whole: never the root node or the lock
-        if config[CONF_CONTACT_ENDPOINT] in (0, config[CONF_ENDPOINT]):
-            raise cv.Invalid("The contact sensor needs an endpoint of its own", path=[CONF_CONTACT_ENDPOINT])
-    elif CONF_CONTACT_BATTERY_ID in config:
-        raise cv.Invalid("contact_battery_id needs contact_endpoint", path=[CONF_CONTACT_BATTERY_ID])
-    return config
+def validate_name(value):
+    value = cv.string_strict(value).strip()
+    if not 1 <= len(value.encode()) <= 32:
+        raise cv.Invalid("The name must have 1-32 bytes")
+    return value
 
 
-def validate_doorbell_endpoint(config):
-    # It gets disabled as a whole, too
-    if config.get(CONF_DOORBELL_ENDPOINT) in (0, config[CONF_ENDPOINT], config.get(CONF_CONTACT_ENDPOINT, 0)):
-        raise cv.Invalid("The doorbell needs an endpoint of its own", path=[CONF_DOORBELL_ENDPOINT])
+def validate_contact_sensor(config):
+    if config[CONF_CONTACT_SENSOR] and CONF_DOOR_SENSOR_ID not in config:
+        raise cv.Invalid("contact_sensor needs door_sensor_id", path=[CONF_CONTACT_SENSOR])
+    if CONF_CONTACT_BATTERY_ID in config and not config[CONF_CONTACT_SENSOR]:
+        raise cv.Invalid("contact_battery_id needs contact_sensor: true", path=[CONF_CONTACT_BATTERY_ID])
     return config
 
 
@@ -46,44 +53,82 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(MatterLock),
+            cv.GenerateID(CONF_MATTER_NODE_ID): cv.declare_id(MatterNode),
             cv.Required(CONF_LOCK_ID): cv.use_id(lock.Lock),
-            cv.Optional(CONF_ENDPOINT, default=1): cv.uint16_t,
-            # ON = open. Needs the DoorState attribute: matter: door_lock: with_features: [door_position_sensor].
-            # This is not checked here; without the feature the writes fail, which is only logged.
+            # Shown while pairing, default: the name of the device
+            cv.Optional(CONF_PRODUCT_NAME): validate_name,
+            # The manufacturer in the apps
+            cv.Optional(CONF_VENDOR_NAME, default="ESPHome"): validate_name,
+            # Only needed if the configuration has both
+            cv.Optional(CONF_CONNECTIVITY): cv.one_of(WIFI, ETHERNET, lower=True),
+            # ON = open
             cv.Optional(CONF_DOOR_SENSOR_ID): cv.use_id(binary_sensor.BinarySensor),
-            # Endpoint with an empty "contact_sensor:" in matter:. Its BooleanState is set here from door_sensor_id:
-            # esphome-matter drops the updates of a disabled endpoint, so its value would be outdated once it is shown.
-            cv.Optional(CONF_CONTACT_ENDPOINT): cv.uint16_t,
-            # Batteries of the lock ("true" = low, "false") and of the door contact (in %), each reported on its own
-            # endpoint. That endpoint needs "power_source: with_features: [battery]" in matter:, after its main device
-            # type. This is not checked here; without any power_source it does not link.
+            # The door also as a contact sensor of its own
+            cv.Optional(CONF_CONTACT_SENSOR, default=False): cv.boolean,
+            # Batteries of the lock ("true" = low, "false") and of the door contact (in %)
             cv.Optional(CONF_LOW_BATTERY_ID): cv.use_id(text_sensor.TextSensor),
             cv.Optional(CONF_CONTACT_BATTERY_ID): cv.use_id(sensor.Sensor),
-            # Doorbell button (ON = pressed) and its endpoint, which needs "generic_switch: with_features:
-            # [momentary_switch]" in matter:. Not checked here either. InitialPress is sent for each press.
-            cv.Inclusive(CONF_DOORBELL_ID, "doorbell"): cv.use_id(binary_sensor.BinarySensor),
-            cv.Inclusive(CONF_DOORBELL_ENDPOINT, "doorbell"): cv.uint16_t,
+            # Doorbell button (ON = pressed). InitialPress is sent for each press.
+            cv.Optional(CONF_DOORBELL_ID): cv.use_id(binary_sensor.BinarySensor),
             # Automatic locking (AutoRelockTime): checked when the time is over. While false it waits, for a lock that
             # keeps a command until it is reachable again. It must become true again by itself, or it never locks.
             cv.Optional(CONF_AUTO_RELOCK_CONDITION): cv.returning_lambda,
+            # Earlier versions had the endpoints in matter: of esphome-matter
+            cv.Optional("endpoint"): cv.invalid("Remove it together with matter:, the lock has an endpoint of its own"),
+            cv.Optional("contact_endpoint"): cv.invalid("Replaced by contact_sensor: true"),
+            cv.Optional("doorbell_endpoint"): cv.invalid("Remove it, doorbell_id is enough"),
         }
     ).extend(cv.COMPONENT_SCHEMA),
-    validate_contact_endpoint,
-    validate_doorbell_endpoint,
+    cv.only_on_esp32,
+    cv.only_with_framework(Framework.ESP_IDF),
+    validate_contact_sensor,
 )
 
 
+def _connectivity(config):
+    available = [name for name in (WIFI, ETHERNET) if name in CORE.loaded_integrations]
+    if not available:
+        raise cv.Invalid("matter_lock needs wifi: or ethernet:")
+    if (wanted := config.get(CONF_CONNECTIVITY)) is None:
+        if len(available) > 1:
+            raise cv.Invalid("Set connectivity to wifi or ethernet, Matter only uses one of them")
+        return available[0]
+    if wanted not in available:
+        raise cv.Invalid(f"{wanted}: is missing in the configuration", path=[CONF_CONNECTIVITY])
+    return wanted
+
+
+def _final_validate(config):
+    cv.validate_esphome_version("2026.10.0")
+    _connectivity(config)
+    if not fv.full_config.get().get("network", {}).get(CONF_ENABLE_IPV6, False):
+        raise cv.Invalid("Matter needs IPv6, set enable_ipv6: true in network:")
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 async def to_code(config):
+    add_sdk(
+        _connectivity(config),
+        # CHIP has room for 32 bytes
+        product_name=config.get(CONF_PRODUCT_NAME) or CORE.name[:32],
+        vendor_name=config[CONF_VENDOR_NAME],
+        contact=config[CONF_CONTACT_SENSOR],
+        doorbell=CONF_DOORBELL_ID in config,
+    )
+    node = cg.new_Pvariable(config[CONF_MATTER_NODE_ID])
+    await cg.register_component(node, {})
+
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_lock(await cg.get_variable(config[CONF_LOCK_ID])))
-    cg.add(var.set_endpoint(config[CONF_ENDPOINT]))
     if CONF_DOOR_SENSOR_ID in config:
         cg.add_define("USE_MATTER_LOCK_DOOR")
         cg.add(var.set_door_sensor(await cg.get_variable(config[CONF_DOOR_SENSOR_ID])))
-    if CONF_CONTACT_ENDPOINT in config:
+    if config[CONF_CONTACT_SENSOR]:
         cg.add_define("USE_MATTER_LOCK_CONTACT")
-        cg.add(var.set_contact_endpoint(config[CONF_CONTACT_ENDPOINT]))
     if CONF_LOW_BATTERY_ID in config:
         cg.add_define("USE_MATTER_LOCK_LOW_BATTERY")
         cg.add(var.set_low_battery(await cg.get_variable(config[CONF_LOW_BATTERY_ID])))
@@ -92,7 +137,25 @@ async def to_code(config):
         cg.add(var.set_contact_battery(await cg.get_variable(config[CONF_CONTACT_BATTERY_ID])))
     if CONF_DOORBELL_ID in config:
         cg.add_define("USE_MATTER_LOCK_DOORBELL")
-        cg.add(var.set_doorbell(await cg.get_variable(config[CONF_DOORBELL_ID]), config[CONF_DOORBELL_ENDPOINT]))
+        cg.add(var.set_doorbell(await cg.get_variable(config[CONF_DOORBELL_ID])))
     if CONF_AUTO_RELOCK_CONDITION in config:
         condition = await cg.process_lambda(config[CONF_AUTO_RELOCK_CONDITION], [], return_type=cg.bool_)
         cg.add(var.set_auto_relock_condition(condition))
+
+
+MATTER_LOCK_ACTION_SCHEMA = cv.Schema({cv.GenerateID(CONF_MATTER_NODE_ID): cv.use_id(MatterNode)})
+
+
+@automation.register_action(
+    "matter_lock.factory_reset", FactoryResetAction, MATTER_LOCK_ACTION_SCHEMA, synchronous=True
+)
+@automation.register_action(
+    "matter_lock.open_commissioning_window",
+    OpenCommissioningWindowAction,
+    MATTER_LOCK_ACTION_SCHEMA,
+    synchronous=True,
+)
+async def matter_lock_action_to_code(config, action_id, template_arg, args):
+    var = cg.new_Pvariable(action_id, template_arg)
+    await cg.register_parented(var, config[CONF_MATTER_NODE_ID])
+    return var

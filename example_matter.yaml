@@ -1,6 +1,5 @@
 # The lock as a Matter door lock, e.g. for Apple Home, without Home Assistant in between (component matter_lock).
-# - Matter itself comes from esphome-matter (https://github.com/DavidvtWout/esphome-matter), a third-party component
-#   under the Apache License 2.0. It is pinned to the tested version. The first compile downloads the Matter SDK.
+# - Uses the official Matter SDK of Espressif. The first compile downloads it and takes long.
 # - Open the ESP's web page: pair the lock first (setup wizard), then Settings -> Matter shows the QR code and the
 #   pairing code. The device is not certified, so the app may ask for a confirmation or refuse it (see the README).
 # - Matter needs IPv6 in the local network. The app may need a hub, e.g. Apple Home a HomePod or Apple TV.
@@ -21,10 +20,6 @@ esp32:
   flash_size: 8MB
   framework:
     type: esp-idf
-    sdkconfig_options:
-      # Announces the device type while pairing (10 = door lock)
-      CONFIG_ENABLE_COMMISSIONABLE_DEVICE_TYPE: y
-      CONFIG_DEVICE_TYPE: "10"
 
 logger:
   hardware_uart: USB_SERIAL_JTAG
@@ -54,7 +49,7 @@ web_server:
 network:
   enable_ipv6: true
 
-# matter_lock was tested over Ethernet (see below), with Wi-Fi it was only compiled so far.
+# Ethernet: see below. What was tested with which of them: see the README.
 wifi:
   reboot_timeout: 0s   # no restart without Wi-Fi: the ESP connects to the lock only after Wi-Fi is there
   ssid: !secret wifi_ssid
@@ -83,35 +78,16 @@ wifi:
 
 external_components:
   - source: github://digaus/esphome-components-eqiva
-  - source: github://DavidvtWout/esphome-matter@58fee87e81d13497b00516ceeda6cf2732068e06
-    components: [matter]
-
-matter:
-  product_name: Front Door         # shown while pairing, default: the name of the device
-  endpoints:
-    1:
-      door_lock:
-        # with_features: [door_position_sensor]  # with the door sensor
-      power_source:                # the battery of the lock; after door_lock, which has to come first
-        with_features: [battery]
-    # 2:                           # with the door sensor: a contact sensor of its own
-    #   contact_sensor:            # empty, matter_lock sets the state
-    #   power_source:
-    #     with_features: [battery]
-    # 3:                           # with the doorbell button
-    #   generic_switch:
-    #     with_features: [momentary_switch]
 
 matter_lock:
   id: matter_door_lock
   lock_id: door_lock
-  endpoint: 1
+  product_name: Front Door         # shown while pairing, default: the name of the device
   low_battery_id: low_battery
   # door_sensor_id: door_status    # the state of the door, see shelly_dw below; needed for automatic locking
-  # contact_endpoint: 2            # optional: the door also as a contact sensor
+  # contact_sensor: true           # optional: the door also as a contact sensor
   # contact_battery_id: door_battery  # optional: the battery of the door sensor
   # doorbell_id: doorbell_button   # optional: a doorbell button, see binary_sensor below
-  # doorbell_endpoint: 3
   # Automatic locking waits until the lock is connected and has reported that it is unlocked. Otherwise the command
   # would stay pending and lock later, maybe with the door open again.
   auto_relock_condition: |-
@@ -150,8 +126,7 @@ globals:
     type: bool
     initial_value: 'false'
 
-# Door sensor (Shelly BLU Door/Window), together with its options in matter: and matter_lock: above and the switch
-# door_sensor below
+# Door sensor (Shelly BLU Door/Window), together with its options in matter_lock: above and the switch door_sensor below
 # shelly_dw:
 #   - mac_address: AA:BB:CC:DD:EE:FF
 #     door:
@@ -162,11 +137,10 @@ globals:
 #       name: "Shelly Battery"
 
 binary_sensor:
-  - platform: matter
+  - platform: matter_lock
     commissioning_window:
       name: "Matter Commissioning Window"  # ON: an app can add the lock
-  # Doorbell button (to GND) on the ESP, together with its options in matter: and matter_lock: above and the switch
-  # doorbell below
+  # Doorbell button (to GND) on the ESP, together with doorbell_id in matter_lock: above and the switch doorbell below
   # - platform: gpio
   #   id: doorbell_button
   #   name: "Doorbell"
@@ -214,7 +188,7 @@ lock:
       - eqiva_key_ble.open:
 
 text_sensor:
-  - platform: matter
+  - platform: matter_lock
     qr_code:
       name: "Matter Setup"         # the web UI shows it as a QR code
     pairing_code:
@@ -281,9 +255,9 @@ button:
     name: "Open Matter Commissioning"  # to add the lock to another app
     entity_category: config
     on_press:
-      - matter.open_commissioning_window:
+      - matter_lock.open_commissioning_window:
   - platform: template
     name: "Matter Factory Reset"   # forgets all apps and restarts; the pairing of the lock itself stays
     entity_category: config
     on_press:
-      - matter.factory_reset:
+      - matter_lock.factory_reset:

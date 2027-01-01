@@ -4,7 +4,7 @@ import esphome.config_validation as cv
 from esphome.const import ENTITY_CATEGORY_CONFIG
 import esphome.final_validate as fv
 
-from . import CONF_CONTACT_ENDPOINT, CONF_DOORBELL_ENDPOINT, MatterLock, matter_lock_ns
+from . import CONF_CONTACT_SENSOR, CONF_DOORBELL_ID, MatterLock, matter_lock_ns
 
 # What Matter controllers may see and do, switchable at runtime.
 
@@ -29,9 +29,9 @@ def setting_schema(class_, icon):
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_MATTER_LOCK_ID): cv.use_id(MatterLock),
-        # ON: contact_endpoint is part of the Matter device
+        # ON: the contact sensor is part of the Matter device
         cv.Optional(CONF_DOOR_SENSOR): setting_schema(DoorSensorSwitch, "mdi:door"),
-        # ON: doorbell_endpoint is part of the Matter device
+        # ON: the doorbell button is part of the Matter device
         cv.Optional(CONF_DOORBELL): setting_schema(DoorbellSwitch, "mdi:doorbell"),
         # ON: UnlockDoor opens the door (lock.open) instead of only unlocking it
         cv.Optional(CONF_PULL_LATCH): setting_schema(PullLatchSwitch, "mdi:door-open"),
@@ -41,9 +41,9 @@ CONFIG_SCHEMA = cv.Schema(
 
 def _final_validate(config):
     parent = fv.get_declaring_config(config[CONF_MATTER_LOCK_ID])
-    for key, endpoint in ((CONF_DOOR_SENSOR, CONF_CONTACT_ENDPOINT), (CONF_DOORBELL, CONF_DOORBELL_ENDPOINT)):
-        if key in config and endpoint not in parent:
-            raise cv.Invalid(f"{key} needs {endpoint} in matter_lock", path=[key])
+    for key, option in ((CONF_DOOR_SENSOR, CONF_CONTACT_SENSOR), (CONF_DOORBELL, CONF_DOORBELL_ID)):
+        if key in config and not parent.get(option):
+            raise cv.Invalid(f"{key} needs {option} in matter_lock", path=[key])
     return config
 
 

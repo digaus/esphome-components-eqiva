@@ -20,6 +20,7 @@
 #include "auto_relock.h"
 #include "battery.h"
 #include "doorbell.h"
+#include "matter_node.h"
 #include "pending.h"
 
 namespace esphome::matter_lock {
@@ -31,13 +32,10 @@ namespace esphome::matter_lock {
 class MatterLock : public Component {
  public:
   void set_lock(lock::Lock *lock) { this->lock_ = lock; }
-  void set_endpoint(uint16_t endpoint) { this->endpoint_ = endpoint; }
-  uint16_t get_endpoint() const { return this->endpoint_; }
 #ifdef USE_MATTER_LOCK_DOOR
   void set_door_sensor(binary_sensor::BinarySensor *sensor) { this->door_sensor_ = sensor; }
 #endif
 #ifdef USE_MATTER_LOCK_CONTACT
-  void set_contact_endpoint(uint16_t endpoint) { this->contact_endpoint_ = endpoint; }
   // Whether controllers see the contact endpoint. May be called before setup().
   void set_contact_enabled(bool enabled);
   bool apply_contact_enabled();  // false: the queue of the CHIP thread is full
@@ -51,10 +49,7 @@ class MatterLock : public Component {
   // Called on the CHIP thread, inside esp_matter::start()
   void create_batteries();
 #ifdef USE_MATTER_LOCK_DOORBELL
-  void set_doorbell(binary_sensor::BinarySensor *button, uint16_t endpoint) {
-    this->doorbell_ = button;
-    this->doorbell_endpoint_ = endpoint;
-  }
+  void set_doorbell(binary_sensor::BinarySensor *button) { this->doorbell_ = button; }
   // As set_contact_enabled, for the doorbell endpoint
   void set_doorbell_enabled(bool enabled);
   bool apply_doorbell_enabled();
@@ -104,9 +99,7 @@ class MatterLock : public Component {
   binary_sensor::BinarySensor *door_sensor_{nullptr};
   bool door_event_{false};  // whether DoorState is to be written with an event
 #endif
-  uint16_t endpoint_{1};
 #ifdef USE_MATTER_LOCK_CONTACT
-  uint16_t contact_endpoint_{0};
   bool contact_enabled_{true};  // without a switch: always
 #endif
   // Last values handed over to Matter, see battery.h. UNKNOWN is also what the clusters start with.
@@ -123,7 +116,6 @@ class MatterLock : public Component {
 #ifdef USE_MATTER_LOCK_DOORBELL
   binary_sensor::BinarySensor *doorbell_{nullptr};
   doorbell::Button doorbell_button_;  // main loop only
-  uint16_t doorbell_endpoint_{0};
   bool doorbell_enabled_{true};  // without a switch: always
 #endif
   bool pull_latch_{false};
@@ -131,7 +123,7 @@ class MatterLock : public Component {
 };
 
 #ifdef USE_MATTER_LOCK_SWITCH
-// Restored in setup(), long before Matter starts (setup priority of matter: AFTER_CONNECTION - 5).
+// Restored in setup(), long before Matter starts (setup priority of MatterNode).
 class MatterLockSwitch : public switch_::Switch, public Component, public Parented<MatterLock> {
  public:
   void setup() override { this->restore(false); }
