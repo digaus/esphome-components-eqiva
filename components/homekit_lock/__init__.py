@@ -4,7 +4,7 @@ import re
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import binary_sensor, lock, sensor, socket, text_sensor
+from esphome.components import binary_sensor, lock, sensor, socket, switch, text_sensor
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -29,6 +29,9 @@ CONF_LOW_BATTERY = "low_battery"
 CONF_DOORBELL = "doorbell"
 CONF_DOOR_SENSOR = "door_sensor"
 CONF_DOOR_SENSOR_BATTERY = "door_sensor_battery"
+CONF_OUTLET = "outlet"
+CONF_OUTLET_NAME = "outlet_name"
+CONF_OUTLET_TYPE = "outlet_type"
 CONF_MANUFACTURER = "manufacturer"
 CONF_MAX_CONNECTIONS = "max_connections"
 CONF_COMMAND_TIMEOUT = "command_timeout"
@@ -37,9 +40,26 @@ CONF_SRP_PARAMETERS_ID = "srp_parameters_id"
 CONF_HOMEKIT_LOCK_ID = "homekit_lock_id"  # in the platforms
 
 homekit_lock_ns = cg.esphome_ns.namespace("homekit_lock")
+OutletMeter = homekit_lock_ns.enum("OutletMeter")
+OutletType = homekit_lock_ns.enum("OutletType")
 HomeKitLock = homekit_lock_ns.class_("HomeKitLock", cg.Component)
 RestartAction = homekit_lock_ns.class_("RestartAction", automation.Action)
 ResetPairingsAction = homekit_lock_ns.class_("ResetPairingsAction", automation.Action)
+
+OUTLET_TYPES = {
+    "outlet": OutletType.OUTLET_OUTLET,
+    "light": OutletType.OUTLET_LIGHT,
+    "fan": OutletType.OUTLET_FAN,
+    "switch": OutletType.OUTLET_SWITCH,
+}
+
+# Measured values of the outlet
+OUTLET_METERS = {
+    "outlet_power": OutletMeter.METER_POWER,  # W
+    "outlet_energy": OutletMeter.METER_ENERGY,  # Wh or kWh
+    "outlet_voltage": OutletMeter.METER_VOLTAGE,  # V
+    "outlet_current": OutletMeter.METER_CURRENT,  # A
+}
 
 # 3072 bit group of RFC 5054 with g = 5
 SRP_G = 5
@@ -91,6 +111,13 @@ def _validate_door_sensor(config):
     return config
 
 
+def _validate_outlet(config):
+    for option in (CONF_OUTLET_NAME, CONF_OUTLET_TYPE, *OUTLET_METERS):
+        if option in config and CONF_OUTLET not in config:
+            raise cv.Invalid("This option needs the option outlet", path=[option])
+    return config
+
+
 def _consume_sockets(config):
     socket.consume_sockets(config[CONF_MAX_CONNECTIONS], "homekit_lock")(config)
     socket.consume_sockets(1, "homekit_lock", socket.SocketType.TCP_LISTEN)(config)
@@ -111,6 +138,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_DOORBELL): cv.use_id(binary_sensor.BinarySensor),
             cv.Optional(CONF_DOOR_SENSOR): cv.use_id(binary_sensor.BinarySensor),  # ON: open
             cv.Optional(CONF_DOOR_SENSOR_BATTERY): cv.use_id(sensor.Sensor),  # %
+            cv.Optional(CONF_OUTLET): cv.use_id(switch.Switch),
+            cv.Optional(CONF_OUTLET_NAME): validate_name,
+            cv.Optional(CONF_OUTLET_TYPE): cv.enum(OUTLET_TYPES, lower=True),
+            **{cv.Optional(option): cv.use_id(sensor.Sensor) for option in OUTLET_METERS},
             cv.Optional(CONF_OPEN_ON_UNLOCK, default=False): cv.boolean,
             cv.Optional(CONF_COMMAND_TIMEOUT, default="20s"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_PORT, default=51827): cv.port,
@@ -120,6 +151,7 @@ CONFIG_SCHEMA = cv.All(
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on([PLATFORM_ESP32, PLATFORM_HOST]),
     _validate_door_sensor,
+    _validate_outlet,
     _consume_sockets,
 )
 
@@ -161,6 +193,15 @@ async def to_code(config):
     if CONF_DOOR_SENSOR_BATTERY in config:
         cg.add_define("USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY")
         cg.add(var.set_door_sensor_battery(await cg.get_variable(config[CONF_DOOR_SENSOR_BATTERY])))
+    if CONF_OUTLET in config:
+        cg.add_define("USE_HOMEKIT_LOCK_OUTLET")
+        cg.add(var.set_outlet(await cg.get_variable(config[CONF_OUTLET]), js(config.get(CONF_OUTLET_NAME, "Outlet"))))
+    if CONF_OUTLET_TYPE in config:
+        cg.add(var.set_outlet_type(config[CONF_OUTLET_TYPE]))
+    for option, meter in OUTLET_METERS.items():
+        if option in config:
+            cg.add_define("USE_HOMEKIT_LOCK_OUTLET_METER")
+            cg.add(var.set_outlet_meter(meter, await cg.get_variable(config[option])))
     cg.add(var.set_open_on_unlock(config[CONF_OPEN_ON_UNLOCK]))
     cg.add(var.set_command_timeout(config[CONF_COMMAND_TIMEOUT]))
     cg.add(var.set_port(config[CONF_PORT]))
