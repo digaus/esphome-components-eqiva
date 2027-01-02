@@ -662,10 +662,19 @@ e.g. for a second app.
     pending and is sent after the next connect, even if the door is open by then.
   - It therefore needs the power mode `fast` (default) or `balanced`. With `eco` the lock is mostly not connected, so it
     is only locked after the next connect, which can take an hour or longer.
+  - **Do not rely on the automatic locking with `power_mode: eco` and a `shelly_dw`:** the door then mostly stays
+    unlocked, because every connect also pauses the scan, see below. This is new: the first version of `matter_lock`
+    locked it after the next connect, but also if the door had been opened while the ESP was connecting.
   - Call `unlock_requested()` before every unlock or open that does not come from Matter, as above. The time then starts
     again, so that the automatic locking cannot replace that command.
-  - The scan for the door sensor must not stop (`continuous: true`, no `esp32_ble_tracker.stop_scan`), otherwise the ESP
-    does not notice that the door was opened.
+  - Keep the scan for a Bluetooth door sensor running (`continuous: true`, no `esp32_ble_tracker.stop_scan`), otherwise
+    the ESP does not notice that the door was opened. Every Bluetooth connection that the ESP opens still pauses it, not
+    only the one to this lock, but also one to a second lock or of a `ble_client`. So does a firmware update.
+  - If `door_sensor_id` is the `door` of a `shelly_dw`, such a pause stops the automatic locking, also a time that is
+    already running. It starts again with the next report of the Shelly: when the door moves, otherwise about every 30
+    minutes. The same applies if the ESP was blocked for more than a second. So with a device that is connected every
+    minute, a time of 3 minutes never ends and the door stays unlocked.
+  - With another Bluetooth sensor a door that was opened during the pause can be locked.
   - A lock that reports an unknown position (`LOCK_STATE_JAMMED` in the example) is not locked automatically until it
     reports "unlocked" again.
   - Removing the lock from the app does not switch it off. Switch it off in the app first, or use "Matter Factory Reset".
@@ -816,6 +825,8 @@ login).
       /tmp/${t}_test
   done
   ```
+- [`tests/shelly_dw/`](tests/shelly_dw) tests in the same way when a report of the door counts as outdated; the command
+  is in the header of [`door_report_test.cpp`](tests/shelly_dw/door_report_test.cpp).
 - [`tests/eqiva_key_ble/`](tests/eqiva_key_ble) tests the bytes of the messages to the lock in the same way; the command
   is in the header of [`message_test.cpp`](tests/eqiva_key_ble/message_test.cpp).
 

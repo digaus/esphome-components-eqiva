@@ -95,8 +95,9 @@ matter_lock:
     return id(lock_ble_state).state == "ESTABLISHED" && id(lock_status_fresh) &&
            (id(lock_state).state == "UNLOCKED" || id(lock_state).state == "OPENED");
 
-# The scan always runs and is never stopped: without it the state of the door sensor would be outdated, and the
-# automatic locking could lock an open door. The ESP only knows the last report of the sensor (see the README).
+# The scan runs all the time, otherwise the ESP does not notice that the door was opened. Every Bluetooth connection
+# that the ESP opens, not only to this lock, and a firmware update pause it: the automatic locking then waits for the
+# next report of the Shelly (see the README).
 esp32_ble_tracker:
   scan_parameters:
     window: 300ms

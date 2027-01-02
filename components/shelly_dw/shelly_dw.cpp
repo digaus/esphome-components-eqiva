@@ -44,6 +44,34 @@ void ShellyDW::set_mac_address(const std::string &text) {
   this->set_address(address);
 }
 
+bool ShellyDW::scan_running_() const {
+  return this->parent_->get_scanner_state() == esp32_ble_tracker::ScannerState::RUNNING;
+}
+
+// The tracker only stops the scan for a connect that it starts itself. eqiva_key_ble.connect and ble_client.connect
+// start it directly, the tracker then goes on.
+bool ShellyDW::scan_paused_() const {
+  using esp32_ble_tracker::ClientState;
+  if (this->parent_->get_scanner_state() == esp32_ble_tracker::ScannerState::STOPPING)
+    return true;
+  for (const auto *client : this->clients_) {
+    const ClientState state = client->state();
+    if (state == ClientState::DISCOVERED || state == ClientState::CONNECTING || state == ClientState::CONNECTED)
+      return true;  // not ESTABLISHED yet
+  }
+  return false;
+}
+
+void ShellyDW::loop() {
+  if (this->door_report_.scan(this->scan_running_(), this->scan_paused_(), millis()))
+    ESP_LOGD(TAG, "A report of the door may have been missed, waiting for the next one");
+}
+
+void ShellyDW::door_reported_() {
+  if (this->door_report_.report(this->scan_running_(), this->scan_paused_(), millis()))
+    this->door_current_callback_.call();
+}
+
 void ShellyDW::dump_config() {
   ESP_LOGCONFIG(TAG, "Shelly BLU Door/Window:\n  MAC: %s", this->address_ ? macText(this->address_).c_str() : "none (set at runtime)");
   LOG_BINARY_SENSOR("  ", "Door", this->door_);
@@ -67,8 +95,9 @@ bool ShellyDW::parse_device(const esp32_ble_tracker::ESPBTDevice &device) {
           this->warned_encrypted_ = true;
         }
         return true;
-      case shelly_dw_parse::Verdict::DUPLICATE:
-        return true;  // the Shelly repeats each frame
+      case shelly_dw_parse::Verdict::DUPLICATE:  // the Shelly repeats each frame
+        if (f.window >= 0) this->door_reported_();
+        return true;
       case shelly_dw_parse::Verdict::PUBLISH:
         break;
     }
@@ -82,6 +111,7 @@ bool ShellyDW::parse_device(const esp32_ble_tracker::ESPBTDevice &device) {
     if (f.window >= 0 && this->door_ != nullptr) this->door_->publish_state(f.window == 1);
     if (f.battery >= 0 && this->battery_ != nullptr) this->battery_->publish_state(f.battery);
     if (f.has_rotation && this->rotation_ != nullptr) this->rotation_->publish_state(f.rotation * 0.1f);
+    if (f.window >= 0) this->door_reported_();
     return true;
   }
   return false;

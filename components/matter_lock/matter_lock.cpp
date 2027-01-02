@@ -395,6 +395,10 @@ void MatterLock::setup() {
     this->report_door_(current, true);
   });
 #endif
+#ifdef USE_MATTER_LOCK_DOOR_SHELLY
+  // The state may be the same as before the pause of the scan, then the callback above is not called.
+  this->door_shelly_->add_on_door_current_callback([this]() { this->update_relock_(); });
+#endif
 #ifdef USE_MATTER_LOCK_LOW_BATTERY
   this->low_battery_->add_on_state_callback(
       [this](const std::string & /* state */) { this->update_(pending::Item::LOW_BATTERY); });
@@ -629,8 +633,14 @@ void MatterLock::update_relock_() {
 #ifdef USE_MATTER_LOCK_DOOR
   if (!this->door_sensor_->has_state()) {
     door = auto_relock::Door::UNKNOWN;
+  } else if (this->door_sensor_->state) {
+    door = auto_relock::Door::OPEN;
+#ifdef USE_MATTER_LOCK_DOOR_SHELLY
+  } else if (!this->door_shelly_->door_current()) {
+    door = auto_relock::Door::OUTDATED;
+#endif
   } else {
-    door = this->door_sensor_->state ? auto_relock::Door::OPEN : auto_relock::Door::CLOSED;
+    door = auto_relock::Door::CLOSED;
   }
 #endif
   this->handle_relock_(

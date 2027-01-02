@@ -137,6 +137,14 @@ def _final_validate(config):
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+def _shelly_dw_id(door_sensor_id):
+    """The shelly_dw that the door sensor belongs to, None for any other binary sensor."""
+    for shelly in CORE.config.get("shelly_dw", []):
+        if "door" in shelly and shelly["door"][CONF_ID] == door_sensor_id:
+            return shelly[CONF_ID]
+    return None
+
+
 async def to_code(config):
     add_sdk(
         _connectivity(config),
@@ -157,6 +165,10 @@ async def to_code(config):
     if CONF_DOOR_SENSOR_ID in config:
         cg.add_define("USE_MATTER_LOCK_DOOR")
         cg.add(var.set_door_sensor(await cg.get_variable(config[CONF_DOOR_SENSOR_ID])))
+        # It knows when a report may have been missed: no automatic locking until the next one
+        if (shelly_dw_id := _shelly_dw_id(config[CONF_DOOR_SENSOR_ID])) is not None:
+            cg.add_define("USE_MATTER_LOCK_DOOR_SHELLY")
+            cg.add(var.set_door_shelly(await cg.get_variable(shelly_dw_id)))
     if config[CONF_CONTACT_SENSOR]:
         cg.add_define("USE_MATTER_LOCK_CONTACT")
     if CONF_LOW_BATTERY_ID in config:

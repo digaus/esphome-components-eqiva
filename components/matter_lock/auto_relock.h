@@ -10,7 +10,7 @@
 // The countdown runs while the lock is unlocked, AutoRelockTime is not 0 and the door, if there is a sensor, is closed.
 // So it starts again whenever the door closes, and by itself after a restart; nothing has to be stored.
 // Deliberate deviations from the spec:
-// - With a door sensor it never locks while the door is open or its state is unknown (then it may be open).
+// - With a door sensor it never locks while the door is open or its state is unknown or outdated (then it may be open).
 // - It takes at least MIN_DELAY_S.
 // - It gives up after MAX_ATTEMPTS.
 namespace auto_relock {
@@ -28,7 +28,7 @@ static constexpr uint8_t MAX_ATTEMPTS = 3;
 static constexpr uint32_t RESULT_TIMEOUT_MS = 60000;
 
 enum class Lock : uint8_t { UNKNOWN, LOCKED, LOCKING, UNLOCKED, UNLOCKING, JAMMED };  // UNLOCKED: also open
-enum class Door : uint8_t { NO_SENSOR, UNKNOWN, OPEN, CLOSED };
+enum class Door : uint8_t { NO_SENSOR, UNKNOWN, OUTDATED, OPEN, CLOSED };  // OUTDATED: may have been opened since
 enum class Change : uint8_t { NONE, STARTED, CANCELLED, GAVE_UP };
 
 class AutoRelock {
@@ -103,6 +103,8 @@ class AutoRelock {
       return "the door is open";
     if (this->door_ == Door::UNKNOWN)
       return "the door state is unknown";
+    if (this->door_ == Door::OUTDATED)
+      return "the door may have been opened since its last report";
     if (this->attempts_ >= MAX_ATTEMPTS)
       return "too many attempts";
     return nullptr;
