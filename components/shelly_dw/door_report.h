@@ -5,9 +5,10 @@
 // Whether the last report of the door is still current, or whether a later one may have been missed because the
 // Bluetooth scan was paused. No ESPHome in here, so that it can be tested on the host: tests/shelly_dw.
 //
-// The tracker stops the scan for every connect to a device, e.g. the lock (1 to 20 s), for a firmware update and for
-// esp32_ble_tracker.stop_scan. The sensor does not repeat a report that was missed, so after a pause only its next one
-// tells the state of the door.
+// The tracker stops the scan for a connect that it starts itself, e.g. to the lock (1 to 20 s), for a firmware update
+// and for esp32_ble_tracker.stop_scan. During a connect that was started directly it goes on, but reports can be missed
+// as well. The sensor does not repeat a report that was missed, so after a pause only its next one tells the state of
+// the door.
 namespace shelly_dw_report {
 
 // Without a scan, or between two loops. The tracker starts a scan that has reached its duration (5 minutes) again
