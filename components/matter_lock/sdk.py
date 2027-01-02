@@ -50,6 +50,8 @@ CLUSTERS = {
 }
 CONTACT_CLUSTERS = {"BOOLEAN_STATE"}
 DOORBELL_CLUSTERS = {"FIXED_LABEL", "SWITCH", "USER_LABEL"}
+OUTLET_CLUSTERS = {"GROUPS", "ON_OFF"}
+OUTLET_METER_CLUSTERS = {"ELECTRICAL_ENERGY_MEASUREMENT", "ELECTRICAL_POWER_MEASUREMENT", "POWER_TOPOLOGY"}
 WIFI_CLUSTERS = {"NETWORK_COMMISSIONING"}
 # Switched off. The SDK has a few more, which stay at their default: this is what esphome-matter switches off as well, and
 # not every combination links.
@@ -75,9 +77,7 @@ OTHER_CLUSTERS = {
     "DEVICE_ENERGY_MANAGEMENT_MODE",
     "DIAGNOSTIC_LOGS",
     "ECOSYSTEM_INFORMATION",
-    "ELECTRICAL_ENERGY_MEASUREMENT",
     "ELECTRICAL_GRID_CONDITIONS",
-    "ELECTRICAL_POWER_MEASUREMENT",
     "ENERGY_EVSE",
     "ENERGY_EVSE_MODE",
     "ENERGY_PREFERENCE",
@@ -86,7 +86,6 @@ OTHER_CLUSTERS = {
     "FLOW_MEASUREMENT",
     "FORMALDEHYDE_CONCENTRATION_MEASUREMENT",
     "GROUPCAST",
-    "GROUPS",
     "HEPA_FILTER_MONITORING",
     "ICD_MANAGEMENT",
     "ILLUMINANCE_MEASUREMENT",
@@ -102,7 +101,6 @@ OTHER_CLUSTERS = {
     "MODE_SELECT",
     "NITROGEN_DIOXIDE_CONCENTRATION_MEASUREMENT",
     "OCCUPANCY_SENSING",
-    "ON_OFF",
     "OPERATIONAL_STATE",
     "OPERATIONAL_STATE_RVC",
     "OTA_SOFTWARE_UPDATE_PROVIDER",
@@ -111,7 +109,6 @@ OTHER_CLUSTERS = {
     "PM10_CONCENTRATION_MEASUREMENT",
     "PM1_CONCENTRATION_MEASUREMENT",
     "PM2_5_CONCENTRATION_MEASUREMENT",
-    "POWER_TOPOLOGY",
     "PRESSURE_MEASUREMENT",
     "PUMP_CONFIGURATION_AND_CONTROL",
     "PUSH_AV_STREAM_TRANSPORT",
@@ -167,7 +164,7 @@ def _add_platform_layer():
     add_idf_sdkconfig_option("CONFIG_CHIP_EXTERNAL_PLATFORM_DIR", PLATFORM_DIR)
 
 
-def add_sdk(connectivity, *, product_name, vendor_name, contact, doorbell):
+def add_sdk(connectivity, *, product_name, vendor_name, contact, doorbell, outlet, outlet_meter):
     wifi = connectivity == WIFI
     add_idf_component(name="espressif/esp_matter", ref=ESP_MATTER_VERSION)
     # The app component of ESPHome is "src", the SDK expects "main"
@@ -210,7 +207,19 @@ def add_sdk(connectivity, *, product_name, vendor_name, contact, doorbell):
         clusters |= CONTACT_CLUSTERS
     if doorbell:
         clusters |= DOORBELL_CLUSTERS
+    if outlet:
+        clusters |= OUTLET_CLUSTERS
+    if outlet_meter:
+        clusters |= OUTLET_METER_CLUSTERS
     if wifi:
         clusters |= WIFI_CLUSTERS
-    for cluster in sorted(CLUSTERS | CONTACT_CLUSTERS | DOORBELL_CLUSTERS | WIFI_CLUSTERS | OTHER_CLUSTERS):
+    for cluster in sorted(
+        CLUSTERS
+        | CONTACT_CLUSTERS
+        | DOORBELL_CLUSTERS
+        | OUTLET_CLUSTERS
+        | OUTLET_METER_CLUSTERS
+        | WIFI_CLUSTERS
+        | OTHER_CLUSTERS
+    ):
         add_idf_sdkconfig_option(f"CONFIG_SUPPORT_{cluster}_CLUSTER", cluster in clusters)

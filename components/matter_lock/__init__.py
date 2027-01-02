@@ -1,6 +1,6 @@
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import binary_sensor, lock, sensor, text_sensor
+from esphome.components import binary_sensor, lock, sensor, switch, text_sensor
 import esphome.config_validation as cv
 from esphome.const import CONF_ENABLE_IPV6, CONF_ID, Framework
 from esphome.core import CORE
@@ -10,7 +10,7 @@ from .sdk import ETHERNET, WIFI, add_sdk
 
 # A lock entity as a Matter door lock: creates the Matter device (matter_node.cpp), passes the commands of the DoorLock
 # cluster on to the ESPHome lock and reports its state as LockState, optionally also a door contact as DoorState, the
-# batteries of both and a doorbell button (matter_lock.cpp). Uses the official SDK of Espressif, see sdk.py.
+# batteries of both, a doorbell button and an outlet (matter_lock.cpp). Uses the official SDK of Espressif, see sdk.py.
 
 DEPENDENCIES = ["network", "lock"]
 CONFLICTS_WITH = ["matter", "openthread"]  # there is only one Matter device per ESP
@@ -24,6 +24,9 @@ CONF_CONTACT_SENSOR = "contact_sensor"
 CONF_LOW_BATTERY_ID = "low_battery_id"
 CONF_CONTACT_BATTERY_ID = "contact_battery_id"
 CONF_DOORBELL_ID = "doorbell_id"
+CONF_OUTLET_ID = "outlet_id"
+CONF_OUTLET_TYPE = "outlet_type"
+CONF_OUTLET_POWER_ID = "outlet_power_id"
 CONF_AUTO_RELOCK_CONDITION = "auto_relock_condition"
 CONF_MATTER_NODE_ID = "matter_node_id"
 
@@ -32,6 +35,15 @@ MatterLock = matter_lock_ns.class_("MatterLock", cg.Component)
 MatterNode = matter_lock_ns.class_("MatterNode", cg.Component)
 FactoryResetAction = matter_lock_ns.class_("FactoryResetAction", automation.Action)
 OpenCommissioningWindowAction = matter_lock_ns.class_("OpenCommissioningWindowAction", automation.Action)
+
+OutletMeter = cg.global_ns.namespace("outlet").enum("Meter")
+# Measured values of the outlet
+OUTLET_METERS = {
+    CONF_OUTLET_POWER_ID: OutletMeter.POWER,  # W
+    "outlet_energy_id": OutletMeter.ENERGY,  # Wh or kWh
+    "outlet_voltage_id": OutletMeter.VOLTAGE,  # V
+    "outlet_current_id": OutletMeter.CURRENT,  # A
+}
 
 
 def validate_name(value):
@@ -46,6 +58,17 @@ def validate_contact_sensor(config):
         raise cv.Invalid("contact_sensor needs door_sensor_id", path=[CONF_CONTACT_SENSOR])
     if CONF_CONTACT_BATTERY_ID in config and not config[CONF_CONTACT_SENSOR]:
         raise cv.Invalid("contact_battery_id needs contact_sensor: true", path=[CONF_CONTACT_BATTERY_ID])
+    return config
+
+
+def validate_outlet(config):
+    for option in (CONF_OUTLET_TYPE, *OUTLET_METERS):
+        if option not in config:
+            continue
+        if CONF_OUTLET_ID not in config:
+            raise cv.Invalid(f"{option} needs outlet_id", path=[option])
+        if option in ("outlet_voltage_id", "outlet_current_id") and CONF_OUTLET_POWER_ID not in config:
+            raise cv.Invalid(f"{option} needs outlet_power_id", path=[option])
     return config
 
 
@@ -70,6 +93,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_CONTACT_BATTERY_ID): cv.use_id(sensor.Sensor),
             # Doorbell button (ON = pressed). InitialPress is sent for each press.
             cv.Optional(CONF_DOORBELL_ID): cv.use_id(binary_sensor.BinarySensor),
+            # An outlet, e.g. of the plug that the ESP is part of, and what it measures
+            cv.Optional(CONF_OUTLET_ID): cv.use_id(switch.Switch),
+            cv.Optional(CONF_OUTLET_TYPE): cv.one_of("outlet", "light", lower=True),
+            **{cv.Optional(option): cv.use_id(sensor.Sensor) for option in OUTLET_METERS},
             # Automatic locking (AutoRelockTime): checked when the time is over. While false it waits, for a lock that
             # keeps a command until it is reachable again. It must become true again by itself, or it never locks.
             cv.Optional(CONF_AUTO_RELOCK_CONDITION): cv.returning_lambda,
@@ -82,6 +109,7 @@ CONFIG_SCHEMA = cv.All(
     cv.only_on_esp32,
     cv.only_with_framework(Framework.ESP_IDF),
     validate_contact_sensor,
+    validate_outlet,
 )
 
 
@@ -117,6 +145,8 @@ async def to_code(config):
         vendor_name=config[CONF_VENDOR_NAME],
         contact=config[CONF_CONTACT_SENSOR],
         doorbell=CONF_DOORBELL_ID in config,
+        outlet=CONF_OUTLET_ID in config,
+        outlet_meter=any(option in config for option in OUTLET_METERS),
     )
     node = cg.new_Pvariable(config[CONF_MATTER_NODE_ID])
     await cg.register_component(node, {})
@@ -138,6 +168,15 @@ async def to_code(config):
     if CONF_DOORBELL_ID in config:
         cg.add_define("USE_MATTER_LOCK_DOORBELL")
         cg.add(var.set_doorbell(await cg.get_variable(config[CONF_DOORBELL_ID])))
+    if CONF_OUTLET_ID in config:
+        cg.add_define("USE_MATTER_LOCK_OUTLET")
+        cg.add(var.set_outlet(await cg.get_variable(config[CONF_OUTLET_ID])))
+    if CONF_OUTLET_TYPE in config:
+        cg.add(var.set_outlet_light(config[CONF_OUTLET_TYPE] == "light"))
+    for option, meter in OUTLET_METERS.items():
+        if option in config:
+            cg.add_define("USE_MATTER_LOCK_OUTLET_METER")
+            cg.add(var.set_outlet_meter(meter, await cg.get_variable(config[option])))
     if CONF_AUTO_RELOCK_CONDITION in config:
         condition = await cg.process_lambda(config[CONF_AUTO_RELOCK_CONDITION], [], return_type=cg.bool_)
         cg.add(var.set_auto_relock_condition(condition))

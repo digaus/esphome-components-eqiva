@@ -37,9 +37,9 @@ closed (night lock), and an optional fingerprint sensor can open the door.
   its own rights - permanent, timed with an own week program, or blocked.
 - **Door sensor:** `shelly_dw` reads a Shelly BLU Door/Window (BTHome v2, unencrypted), MAC changeable at runtime.
 - **Apple Home:** `homekit_lock` shows the lock directly in Apple Home, without Home Assistant or a bridge in
-  between, optionally with a doorbell button.
+  between, optionally with a doorbell button and an outlet with its measured values.
 - **Matter:** `matter_lock` makes the lock a Matter door lock, e.g. for Apple Home, with the automatic locking that is
-  set in the app, and optionally with the door sensor and a doorbell button.
+  set in the app, and optionally with the door sensor, a doorbell button and an outlet with its measured values.
 - **Web UI** ([`web_ui/eqiva-ui.js`](web_ui/eqiva-ui.js)) embedded in the firmware: lock control with an animated
   lock, pairing wizard, users and access times, schedules (night lock of the ESP, auto-relock of the lock),
   log, door sensor, mounting, fingerprints with their rights and access times, and firmware updates. English and
@@ -435,7 +435,7 @@ In an existing YAML also give the lock and the `low_battery` text sensor an `id:
 with `return {};`, see "State" below.
 
 <details>
-<summary>Options of <code>homekit_lock</code> (13)</summary>
+<summary>Options of <code>homekit_lock</code> (20)</summary>
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -446,6 +446,10 @@ with `return {};`, see "State" below.
 | `doorbell` | - | A binary sensor (the button); every change from `OFF` to `ON` rings in Apple Home. See "Doorbell" below. |
 | `door_sensor` | - | A binary sensor (`ON` = open), e.g. of `shelly_dw`; a contact sensor in Apple Home. See "Door sensor" below. |
 | `door_sensor_battery` | - | A sensor in %, e.g. the `battery` of `shelly_dw`; the contact sensor reports a low battery at 20 % or less. Needs `door_sensor`. |
+| `outlet` | - | A switch, e.g. the relay of a smart plug that the ESP is part of; an outlet in Apple Home. See "Outlet" below. |
+| `outlet_name` | `Outlet` | Its name in Apple Home (can be changed there). |
+| `outlet_type` | `outlet` | `outlet`, `light`, `fan` or `switch`: what Apple Home shows, each with its own symbol. |
+| `outlet_power`, `outlet_energy`, `outlet_voltage`, `outlet_current` | - | Sensors in W, kWh (or Wh), V and A: what the outlet measures. Need `outlet`. |
 | `open_on_unlock` | `false` | `true`: "unlock" in Apple Home pulls the latch (the lock's `open`), so the door opens. To change it at runtime use the switch `pull_latch` instead. |
 | `command_timeout` | `20s` | If the lock has not reached the requested state by then, Apple Home goes back to the real state. |
 | `manufacturer`, `model` | `eQ-3`, `eqiva` | Shown in the accessory details. |
@@ -470,6 +474,13 @@ with `return {};`, see "State" below.
   With `door_sensor_battery:` the contact sensor also reports a low battery, separately from the battery of the lock.
   A battery level that is not known counts as normal, also after a restart of the ESP until the sensor has reported
   again.
+- **Outlet:** `outlet:` adds an outlet to the same accessory, so no new pairing is needed. If the switch does not follow
+  a command within a second, Apple Home goes back to the real state. With `outlet_power:` the outlet is "in use" from
+  1 W on, otherwise whenever it is on. HomeKit has no electrical values: **Apple Home does not show them**, other apps
+  for HomeKit do (they are the characteristics of Eve's own plugs). To see the power in Apple Home use `matter_lock`.
+  Changed values are sent at most every 5 seconds. `outlet_type` can also be changed at runtime with a lambda, e.g.
+  `id(homekit).set_outlet_type(homekit_lock::OUTLET_FAN);`. No new pairing is needed, but Apple Home takes it for a new
+  device: it forgets the room, the name and the automations of the old one.
 - **Switches** (`switch: - platform: homekit_lock`, all optional and `OFF` by default, the state survives a restart):
   - `door_sensor`: the contact sensor is only part of the accessory while the switch is `ON`; without the switch it
     always is. No new pairing is needed after a change, but expect that Apple Home forgets the automations of a sensor
@@ -581,7 +592,7 @@ e.g. for a second app.
 > protect the web UI with `auth:`.
 
 <details>
-<summary>Options of <code>matter_lock</code> (10)</summary>
+<summary>Options of <code>matter_lock</code> (16)</summary>
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -594,6 +605,9 @@ e.g. for a second app.
 | `contact_sensor` | `false` | `true`: shows the same door also as a contact sensor. Needs `door_sensor_id`. |
 | `contact_battery_id` | - | A sensor in %, e.g. the `battery` of `shelly_dw`; low at 20 % or less. Needs `contact_sensor`. |
 | `doorbell_id` | - | A binary sensor (the button); every change from `OFF` to `ON` is a press. See "Doorbell" below. |
+| `outlet_id` | - | A switch, e.g. the relay of a smart plug that the ESP is part of. See "Outlet" below. |
+| `outlet_type` | `outlet` | `outlet` or `light`: what the apps show. At runtime with `id(lock).set_outlet_light(true);` and a restart. |
+| `outlet_power_id`, `outlet_energy_id`, `outlet_voltage_id`, `outlet_current_id` | - | Sensors in W, kWh (or Wh), V and A: what the outlet measures. Need `outlet_id`, voltage and current also `outlet_power_id`. |
 | `auto_relock_condition` | - | Lambda; the automatic locking waits while it returns `false`. See "Automatic locking" below. |
 
 </details>
@@ -661,6 +675,10 @@ e.g. for a second app.
 - **Doorbell:** the button appears as a programmable button for automations. Apple Home shows it as not configured until
   an action is assigned to the press. A press runs that action, but does not ring a chime. The first state after a
   restart of the ESP is never a press, nor is the first one after the state was unknown.
+- **Outlet:** an On/Off Plug-in Unit, and for the measured values an Electrical Sensor that refers to it. Apple Home shows
+  the power from iOS 27 on. The switch keeps its own `restore_mode`: a state for the start that an app stores in Matter
+  (`StartUpOnOff`) has no effect. Power, voltage and current are sent at most every 5 seconds, the energy every minute.
+  The energy should go on counting after a restart of the ESP; if its sensor starts at 0 again, so does Matter.
 - **Switches** (`switch: - platform: matter_lock`, all optional and `OFF` by default, the state survives a restart):
   - `door_sensor`, `doorbell`: the contact sensor or the button is only part of the device while the switch is `ON`;
     without the switch it always is.
@@ -684,7 +702,7 @@ With Alexa, these were tested: pairing, lock, unlock with and without `pull_latc
 battery of the lock with `battery_percent`, and the doorbell, where a simulated press started a routine. Alexa blocks
 unlocking by default, it has to be allowed in the Alexa app.
 
-Matter over Wi-Fi was only compiled, not run. Google Home was never tested.
+Matter over Wi-Fi and the outlet were only compiled, not run. Google Home was never tested.
 
 **Limitations of `matter_lock`:**
 
@@ -788,7 +806,7 @@ login).
 - [`tests/matter_lock/`](tests/matter_lock) tests the logic of `matter_lock` that needs neither ESPHome nor Matter,
   on the computer (C++17 compiler, no hardware). From the root of the repository:
   ```bash
-  for t in auto_relock battery doorbell pending; do
+  for t in auto_relock battery doorbell outlet pending; do
     clang++ -std=c++17 -Wall -Wextra -Icomponents/matter_lock tests/matter_lock/${t}_test.cpp -o /tmp/${t}_test &&
       /tmp/${t}_test
   done

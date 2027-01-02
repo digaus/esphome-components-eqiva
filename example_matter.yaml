@@ -88,6 +88,7 @@ matter_lock:
   # contact_sensor: true           # optional: the door also as a contact sensor
   # contact_battery_id: door_battery  # optional: the battery of the door sensor
   # doorbell_id: doorbell_button   # optional: a doorbell button, see binary_sensor below
+  # outlet_id: relay               # optional: a switch, e.g. the relay of a smart plug that this ESP is part of
   # Automatic locking waits until the lock is connected and has reported that it is unlocked. Otherwise the command
   # would stay pending and lock later, maybe with the door open again.
   auto_relock_condition: |-

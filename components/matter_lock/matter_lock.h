@@ -5,10 +5,10 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
 #include "esphome/components/lock/lock.h"
-#ifdef USE_MATTER_LOCK_CONTACT_BATTERY
+#if defined(USE_MATTER_LOCK_CONTACT_BATTERY) || defined(USE_MATTER_LOCK_OUTLET_METER)
 #include "esphome/components/sensor/sensor.h"
 #endif
-#ifdef USE_MATTER_LOCK_SWITCH
+#if defined(USE_MATTER_LOCK_SWITCH) || defined(USE_MATTER_LOCK_OUTLET)
 #include "esphome/components/switch/switch.h"
 #endif
 #ifdef USE_MATTER_LOCK_LOW_BATTERY
@@ -21,6 +21,7 @@
 #include "battery.h"
 #include "doorbell.h"
 #include "matter_node.h"
+#include "outlet.h"
 #include "pending.h"
 
 namespace esphome::matter_lock {
@@ -29,6 +30,7 @@ namespace esphome::matter_lock {
 // door contact (optional) -> DoorState and, on an endpoint of its own that can be hidden, a contact sensor.
 // Also locks by itself after AutoRelockTime, see auto_relock.h, and reports the batteries (optional) of the lock and of
 // the door contact, see battery.h, and the presses of a doorbell button (optional), see doorbell.h.
+// An outlet (optional), e.g. of the plug that the ESP is part of, with its measured values: on/off in both directions.
 class MatterLock : public Component {
  public:
   void set_lock(lock::Lock *lock) { this->lock_ = lock; }
@@ -57,6 +59,16 @@ class MatterLock : public Component {
   // As set_contact_enabled, for the doorbell endpoint
   void set_doorbell_enabled(bool enabled);
   bool apply_doorbell_enabled();
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET
+  void set_outlet(switch_::Switch *outlet) { this->outlet_ = outlet; }
+  // A light instead of an outlet, for the apps. Later than in setup() it only works after a restart.
+  void set_outlet_light(bool light) { matter_lock::set_outlet_light(light); }
+  // Called on the CHIP thread when a controller switches the outlet
+  void handle_outlet(bool on);
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+  void set_outlet_meter(outlet::Meter meter, sensor::Sensor *sensor) { this->outlet_meters_[meter] = sensor; }
 #endif
   // Matter UnlockDoor: open() instead of unlock()
   void set_pull_latch(bool pull_latch) { this->pull_latch_ = pull_latch; }
@@ -89,6 +101,10 @@ class MatterLock : public Component {
 #endif
 #ifdef USE_MATTER_LOCK_DOORBELL
   void report_doorbell_();
+#endif
+
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+  void report_meter_(outlet::Meter meter);
 #endif
 
   lock::Lock *lock_{nullptr};
@@ -126,6 +142,13 @@ class MatterLock : public Component {
   binary_sensor::BinarySensor *doorbell_{nullptr};
   doorbell::Button doorbell_button_;  // main loop only
   bool doorbell_enabled_{true};  // without a switch: always
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET
+  switch_::Switch *outlet_{nullptr};
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+  sensor::Sensor *outlet_meters_[outlet::METER_COUNT]{};
+  uint8_t outlet_changed_{0};  // bits of the meters that Matter has not reported yet
 #endif
   bool pull_latch_{false};
   bool started_{false};

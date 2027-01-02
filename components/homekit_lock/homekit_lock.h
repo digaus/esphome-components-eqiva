@@ -9,10 +9,13 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
 #include "esphome/components/lock/lock.h"
-#ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
+#if defined(USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY) || defined(USE_HOMEKIT_LOCK_OUTLET_METER)
 #include "esphome/components/sensor/sensor.h"
 #endif
 #include "esphome/components/socket/socket.h"
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+#include "esphome/components/switch/switch.h"
+#endif
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
@@ -58,6 +61,12 @@ enum OptionalService : uint8_t {
 };
 static constexpr uint8_t SERVICE_COMBINATIONS = 1 << 2;
 
+// What the outlet is in HomeKit. Apple Home shows each with its own symbol.
+enum OutletType : uint8_t { OUTLET_OUTLET, OUTLET_LIGHT, OUTLET_FAN, OUTLET_SWITCH, OUTLET_TYPE_COUNT };
+
+// Measured values of the outlet
+enum OutletMeter : uint8_t { METER_POWER, METER_ENERGY, METER_VOLTAGE, METER_CURRENT, METER_COUNT };
+
 struct Session {
   std::unique_ptr<socket::Socket> socket;
   uint32_t last_activity{0};
@@ -83,7 +92,7 @@ struct Session {
   uint64_t write_count{0};
   std::string controller;
   bool admin{false};
-  uint32_t subscriptions{0};  // bit per iid
+  uint64_t subscriptions{0};  // bit per iid
   // Timed write (/prepare)
   uint64_t prepared_pid{0};
   uint32_t prepared_at{0};
@@ -114,6 +123,17 @@ class HomeKitLock : public Component {
 #endif
 #ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
   void set_door_sensor_battery(sensor::Sensor *sensor) { this->door_battery_ = sensor; }
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  void set_outlet(switch_::Switch *outlet, const char *name_json) {
+    this->outlet_ = outlet;
+    this->outlet_name_json_ = name_json;
+  }
+  // Also at runtime. For HomeKit that is another service: Apple Home forgets the room and the automations of the old one.
+  void set_outlet_type(OutletType type);
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+  void set_outlet_meter(OutletMeter meter, sensor::Sensor *sensor) { this->outlet_meters_[meter].sensor = sensor; }
 #endif
   // JSON string literals, prepared by __init__.py
   void set_info(const char *name, const char *name_json, const char *manufacturer_json, const char *model_json,
@@ -155,6 +175,8 @@ class HomeKitLock : public Component {
   void update_config_number_(uint32_t hash);
   void save_pairing_(size_t slot);
   void clear_pairings_();
+  uint32_t database_hash_() const;
+  void announce_database_();
   Pairing *find_pairing_(const std::string &id);
   std::string device_id_() const;
   std::string setup_id_() const;
@@ -193,6 +215,7 @@ class HomeKitLock : public Component {
   std::string accessories_json_() const;
   std::string json_value_(uint32_t iid) const;
   bool value_(uint32_t iid, int &value) const;
+  std::string event_value_(uint32_t iid) const;
   bool hidden_(uint32_t iid) const;
   int write_(Session &s, uint32_t iid, int value);
 
@@ -204,6 +227,13 @@ class HomeKitLock : public Component {
 #endif
 #ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
   void on_door_battery_(float level);
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  uint32_t outlet_iid_(uint32_t offset) const;
+  void on_outlet_state_(bool on, const Session *except = nullptr);
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+  void on_outlet_meter_(OutletMeter meter, float value);
 #endif
   void notify_(uint32_t iid, const Session *except = nullptr);
 
@@ -222,6 +252,21 @@ class HomeKitLock : public Component {
 #ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
   sensor::Sensor *door_battery_{nullptr};
   bool door_battery_is_low_{false};
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  switch_::Switch *outlet_{nullptr};
+  const char *outlet_name_json_{""};
+  OutletType outlet_type_{OUTLET_OUTLET};
+  bool outlet_on_{false};
+  bool outlet_in_use_{false};
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+  struct Meter {
+    sensor::Sensor *sensor{nullptr};  // nullptr: not part of the accessory
+    float value{0};                   // in the unit and with the decimals of METERS
+    bool changed{false};              // since the last event
+  };
+  Meter outlet_meters_[METER_COUNT];
 #endif
   const char *name_{""};
   const char *name_json_{""};
@@ -246,7 +291,11 @@ class HomeKitLock : public Component {
   std::vector<Pairing> pairings_list_;  // MAX_PAIRINGS slots
   ESPPreferenceObject pairing_prefs_[MAX_PAIRINGS];
   uint8_t hidden_services_{0};  // OptionalService
-  uint32_t database_hashes_[SERVICE_COMBINATIONS]{};  // by hidden_services_
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  uint32_t database_hashes_[OUTLET_TYPE_COUNT][SERVICE_COMBINATIONS]{};  // by outlet_type_ and hidden_services_
+#else
+  uint32_t database_hashes_[1][SERVICE_COMBINATIONS]{};
+#endif
   ConfigNumber config_{};  // number 0: before setup()
   ESPPreferenceObject config_pref_;
 

@@ -68,6 +68,7 @@ homekit_lock:
   # doorbell: doorbell_button      # optional: a doorbell button without a camera, see binary_sensor below
   # door_sensor: door_status       # optional: a contact sensor in Apple Home, see shelly_dw below
   # door_sensor_battery: door_battery  # optional: warns about a low battery of the door sensor
+  # outlet: relay                  # optional: a switch, e.g. the relay of a smart plug that this ESP is part of
   # open_on_unlock: false          # fixed setting instead of the switch pull_latch below
   # command_timeout: 20s
   # port: 51827

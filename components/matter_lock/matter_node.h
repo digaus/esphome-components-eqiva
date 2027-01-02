@@ -22,6 +22,15 @@ namespace esphome::matter_lock {
 static constexpr uint16_t ENDPOINT_LOCK = 1;
 static constexpr uint16_t ENDPOINT_CONTACT = 2;
 static constexpr uint16_t ENDPOINT_DOORBELL = 3;
+static constexpr uint16_t ENDPOINT_OUTLET = 4;
+static constexpr uint16_t ENDPOINT_METER = 5;   // the measured values of the outlet
+static constexpr uint16_t ENDPOINT_LIGHT = 6;   // the outlet, if it is to be a light
+
+#ifdef USE_MATTER_LOCK_OUTLET
+// Where the outlet is: ENDPOINT_OUTLET or ENDPOINT_LIGHT. Decided when Matter starts.
+uint16_t outlet_endpoint();
+void set_outlet_light(bool light);
+#endif
 
 // The Matter device (node): creates the endpoints, starts the SDK and handles pairing. What happens on the endpoints is
 // the job of MatterLock.

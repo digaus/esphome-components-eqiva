@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cerrno>
 #include <cinttypes>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 
 #include <sodium.h>
 #ifdef USE_ESP32
@@ -47,6 +49,14 @@ static constexpr uint32_t IID_TARGET_STATE = 22;
 static constexpr uint32_t IID_LOCK_NAME = 23;
 static constexpr uint32_t IID_LOW_BATTERY = 26;
 static constexpr uint32_t IID_DOORBELL = 29;
+// An instance ID must never get another meaning, so every OutletType has a block of its own: the service, and behind it
+static constexpr uint32_t IID_OUTLET = 32;
+static constexpr uint32_t OUTLET_ON = 1;
+static constexpr uint32_t OUTLET_IN_USE = 2;
+static constexpr uint32_t OUTLET_NAME = 3;
+static constexpr uint32_t OUTLET_METERS = 4;  // and the following, one per OutletMeter
+static constexpr uint32_t OUTLET_BLOCK = OUTLET_METERS + METER_COUNT;
+static_assert(IID_OUTLET + OUTLET_TYPE_COUNT * OUTLET_BLOCK <= 64);  // Session::subscriptions
 
 // HAP status codes
 static constexpr int HAP_OK = 0;
@@ -66,6 +76,25 @@ static constexpr uint8_t ERROR_BUSY = 7;
 static constexpr int METHOD_ADD_PAIRING = 3;
 static constexpr int METHOD_REMOVE_PAIRING = 4;
 static constexpr int METHOD_LIST_PAIRINGS = 5;
+
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+// HomeKit itself has no electrical values. These are the ones that Eve has invented for its own plugs; several apps show
+// them, Apple Home does not.
+struct MeterType {
+  const char *type;
+  int decimals;
+  float max;
+};
+static constexpr MeterType METERS[METER_COUNT] = {
+    {"E863F10D-079E-48FF-8F27-9C2605A29F52", 1, 12000},   // power in W
+    {"E863F10C-079E-48FF-8F27-9C2605A29F52", 2, 100000},  // energy in kWh
+    {"E863F10A-079E-48FF-8F27-9C2605A29F52", 1, 380},     // voltage in V
+    {"E863F126-079E-48FF-8F27-9C2605A29F52", 2, 48},      // current in A
+};
+static constexpr uint32_t METER_EVENT_INTERVAL_MS = 5000;
+static constexpr float IN_USE_W = 1.0f;      // something is plugged in and switched on from this power on ...
+static constexpr float NOT_IN_USE_W = 0.5f;  // ... until it falls below this one
+#endif
 
 static const char *const JSON_TYPE = "application/hap+json";
 static const char *const TLV_TYPE = "application/pairing+tlv8";
@@ -113,14 +142,25 @@ void HomeKitLock::setup() {
   this->config_pref_ = global_preferences->make_preference<ConfigNumber>(fnv1_hash("homekit_lock_config"), true);
   if (!this->config_pref_.load(&this->config_))
     this->config_ = {};
-  // All variants now, for set_service_shown()
+  // All variants now, for set_service_shown() and set_outlet_type()
   const uint8_t hidden = this->hidden_services_;
-  for (uint8_t variant = 0; variant < SERVICE_COMBINATIONS; variant++) {
-    this->hidden_services_ = variant;
-    this->database_hashes_[variant] = fnv1_hash(this->accessories_json_().c_str());
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  const OutletType type = this->outlet_type_;
+#endif
+  for (uint8_t i = 0; i < std::size(this->database_hashes_); i++) {
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+    this->outlet_type_ = static_cast<OutletType>(i);
+#endif
+    for (uint8_t variant = 0; variant < SERVICE_COMBINATIONS; variant++) {
+      this->hidden_services_ = variant;
+      this->database_hashes_[i][variant] = fnv1_hash(this->accessories_json_().c_str());
+    }
   }
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  this->outlet_type_ = type;
+#endif
   this->hidden_services_ = hidden;
-  this->update_config_number_(this->database_hashes_[hidden]);
+  this->update_config_number_(this->database_hash_());
 
   this->update_setup_code_();
 
@@ -154,6 +194,20 @@ void HomeKitLock::setup() {
 #ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
   this->door_battery_->add_on_state_callback([this](float level) { this->on_door_battery_(level); });
   this->on_door_battery_(this->door_battery_->state);
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  this->outlet_->add_on_state_callback([this](bool on) { this->on_outlet_state_(on); });
+  this->on_outlet_state_(this->outlet_->state);
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+  for (uint8_t i = 0; i < METER_COUNT; i++) {
+    const auto meter = static_cast<OutletMeter>(i);
+    sensor::Sensor *sensor = this->outlet_meters_[i].sensor;
+    if (sensor == nullptr)
+      continue;
+    sensor->add_on_state_callback([this, meter](float value) { this->on_outlet_meter_(meter, value); });
+    this->on_outlet_meter_(meter, sensor->state);
+  }
 #endif
 }
 
@@ -316,6 +370,15 @@ void HomeKitLock::dump_config() {
 #ifdef USE_HOMEKIT_LOCK_DOOR_SENSOR_BATTERY
   LOG_SENSOR("  ", "Door Sensor Battery", this->door_battery_);
 #endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  LOG_SWITCH("  ", "Outlet", this->outlet_);
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+  LOG_SENSOR("  ", "Outlet Power", this->outlet_meters_[METER_POWER].sensor);
+  LOG_SENSOR("  ", "Outlet Energy", this->outlet_meters_[METER_ENERGY].sensor);
+  LOG_SENSOR("  ", "Outlet Voltage", this->outlet_meters_[METER_VOLTAGE].sensor);
+  LOG_SENSOR("  ", "Outlet Current", this->outlet_meters_[METER_CURRENT].sensor);
+#endif
 }
 
 void HomeKitLock::on_shutdown() {
@@ -386,6 +449,54 @@ void HomeKitLock::on_door_battery_(float level) {
 }
 #endif
 
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+void HomeKitLock::on_outlet_state_(bool on, const Session *except) {
+  if (on != this->outlet_on_) {
+    this->outlet_on_ = on;
+    this->notify_(this->outlet_iid_(OUTLET_ON), except);
+  }
+  bool in_use = on;
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+  const Meter &power = this->outlet_meters_[METER_POWER];
+  if (power.sensor != nullptr)
+    in_use = on && power.value >= (this->outlet_in_use_ ? NOT_IN_USE_W : IN_USE_W);
+#endif
+  if (in_use != this->outlet_in_use_) {
+    this->outlet_in_use_ = in_use;
+    this->notify_(this->outlet_iid_(OUTLET_IN_USE));
+  }
+}
+#endif
+
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+void HomeKitLock::on_outlet_meter_(OutletMeter meter, float value) {
+  if (!std::isfinite(value))
+    return;  // no measurement: the last one stays
+  Meter &m = this->outlet_meters_[meter];
+  if (meter == METER_ENERGY && m.sensor->get_unit_of_measurement_ref() != "kWh")
+    value /= 1000.0f;
+  const float scale = pow10_int(METERS[meter].decimals);
+  value = roundf(clamp(value, 0.0f, METERS[meter].max) * scale) / scale;
+  if (value == m.value)
+    return;
+  m.value = value;
+  if (meter == METER_POWER)
+    this->on_outlet_state_(this->outlet_on_);
+  // The values change all the time: their events are collected
+  if (std::none_of(this->outlet_meters_, this->outlet_meters_ + METER_COUNT, [](const Meter &x) { return x.changed; })) {
+    this->set_timeout("outlet_meters", METER_EVENT_INTERVAL_MS, [this]() {
+      for (uint8_t i = 0; i < METER_COUNT; i++) {
+        if (!this->outlet_meters_[i].changed)
+          continue;
+        this->outlet_meters_[i].changed = false;
+        this->notify_(this->outlet_iid_(OUTLET_METERS + i));
+      }
+    });
+  }
+  m.changed = true;
+}
+#endif
+
 void HomeKitLock::set_service_shown(OptionalService service, bool shown) {
   const uint8_t hidden = shown ? this->hidden_services_ & ~service : this->hidden_services_ | service;
   if (hidden == this->hidden_services_)
@@ -394,9 +505,37 @@ void HomeKitLock::set_service_shown(OptionalService service, bool shown) {
   if (this->config_.number == 0)
     return;  // setup() follows
   // The subscriptions stay: after a quick off and on a controller may not notice that it had to subscribe again
-  this->update_config_number_(this->database_hashes_[hidden]);
+  this->announce_database_();
   ESP_LOGI(TAG, "%s %s, configuration number %" PRIu32, service == SERVICE_DOORBELL ? "Doorbell" : "Contact sensor",
            shown ? "added" : "removed", this->config_.number);
+}
+
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+void HomeKitLock::set_outlet_type(OutletType type) {
+  if (type >= OUTLET_TYPE_COUNT || type == this->outlet_type_)
+    return;
+  this->outlet_type_ = type;
+  if (this->config_.number == 0)
+    return;  // setup() follows
+  this->announce_database_();
+  ESP_LOGI(TAG, "Outlet: other service, configuration number %" PRIu32, this->config_.number);
+}
+
+uint32_t HomeKitLock::outlet_iid_(uint32_t offset) const {
+  return IID_OUTLET + this->outlet_type_ * OUTLET_BLOCK + offset;
+}
+#endif
+
+uint32_t HomeKitLock::database_hash_() const {
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  return this->database_hashes_[this->outlet_type_][this->hidden_services_];
+#else
+  return this->database_hashes_[0][this->hidden_services_];
+#endif
+}
+
+void HomeKitLock::announce_database_() {
+  this->update_config_number_(this->database_hash_());
 #ifdef USE_ESP32
   // Setting the item announces it at once: the controllers see the new number and read the database again
   if (this->server_ != nullptr)
@@ -405,15 +544,15 @@ void HomeKitLock::set_service_shown(OptionalService service, bool shown) {
 }
 
 void HomeKitLock::notify_(uint32_t iid, const Session *except) {
-  int value;
-  if (!this->value_(iid, value))
+  const std::string value = this->event_value_(iid);
+  if (value.empty())
     return;
   std::string body;
   for (auto &s : this->sessions_) {
-    if (s.get() == except || !s->secure || s->close || (s->subscriptions & (1UL << iid)) == 0)
+    if (s.get() == except || !s->secure || s->close || (s->subscriptions & (1ULL << iid)) == 0)
       continue;
     if (body.empty()) {
-      body = format(R"({"characteristics":[{"aid":1,"iid":%)" PRIu32 R"(,"value":%d}]})", iid, value);
+      body = format(R"({"characteristics":[{"aid":1,"iid":%)" PRIu32 R"(,"value":%s}]})", iid, value.c_str());
       body = format("EVENT/1.0 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\n\r\n", JSON_TYPE,
                          body.size()) +
              body;
@@ -1052,6 +1191,30 @@ std::string HomeKitLock::accessories_json_() const {
     out.pop_back();
   }
 #endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  static constexpr const char *SERVICES[OUTLET_TYPE_COUNT] = {"47", "43", "40", "49"};
+  out += format(R"(]},{"iid":%)" PRIu32 R"(,"type":"%s","characteristics":[)", this->outlet_iid_(0),
+                SERVICES[this->outlet_type_]);
+  out += format(R"({"iid":%)" PRIu32 R"(,"type":"25","perms":["pr","pw","ev"],"format":"bool","value":%s},)",
+                this->outlet_iid_(OUTLET_ON), this->json_value_(this->outlet_iid_(OUTLET_ON)).c_str());
+  if (this->outlet_type_ == OUTLET_OUTLET) {
+    out += format(R"({"iid":%)" PRIu32 R"(,"type":"26","perms":["pr","ev"],"format":"bool","value":%s},)",
+                  this->outlet_iid_(OUTLET_IN_USE), this->json_value_(this->outlet_iid_(OUTLET_IN_USE)).c_str());
+  }
+  add_string(this->outlet_iid_(OUTLET_NAME), "23");
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+  for (uint8_t i = 0; i < METER_COUNT; i++) {
+    if (this->outlet_meters_[i].sensor == nullptr)
+      continue;
+    const MeterType &meter = METERS[i];
+    out += format(R"({"iid":%)" PRIu32 R"(,"type":"%s","perms":["pr","ev"],"format":"float","minValue":0,)"
+                  R"("maxValue":%.0f,"minStep":%.*f,"value":%s},)",
+                  this->outlet_iid_(OUTLET_METERS + i), meter.type, meter.max, meter.decimals,
+                  1 / pow10_int(meter.decimals), this->json_value_(this->outlet_iid_(OUTLET_METERS + i)).c_str());
+  }
+#endif
+  out.pop_back();
+#endif
   out += "]}]}]}";
   return out;
 }
@@ -1062,9 +1225,13 @@ std::string HomeKitLock::json_value_(uint32_t iid) const {
   if (iid == IID_DOORBELL && !this->hidden_(iid))
     return "null";  // an event, not a state: reading it must not look like somebody rings
 #endif
-  int value;
-  if (this->value_(iid, value))
-    return format("%d", value);
+  const std::string value = this->event_value_(iid);
+  if (!value.empty())
+    return value;
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  if (iid == this->outlet_iid_(OUTLET_NAME))
+    return this->outlet_name_json_;
+#endif
   switch (iid) {
     case IID_MANUFACTURER:
       return this->manufacturer_json_;
@@ -1101,7 +1268,7 @@ bool HomeKitLock::hidden_(uint32_t iid) const {
   }
 }
 
-// The changing values; these can be subscribed to.
+// The changing values that are integers.
 bool HomeKitLock::value_(uint32_t iid, int &value) const {
   if (this->hidden_(iid))
     return false;
@@ -1140,6 +1307,27 @@ bool HomeKitLock::value_(uint32_t iid, int &value) const {
   }
 }
 
+// A changing value as JSON; these can be subscribed to. Empty if there is none.
+std::string HomeKitLock::event_value_(uint32_t iid) const {
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  if (iid == this->outlet_iid_(OUTLET_ON))
+    return this->outlet_on_ ? "true" : "false";
+  if (iid == this->outlet_iid_(OUTLET_IN_USE) && this->outlet_type_ == OUTLET_OUTLET)
+    return this->outlet_in_use_ ? "true" : "false";
+#endif
+#ifdef USE_HOMEKIT_LOCK_OUTLET_METER
+  const uint32_t meters = this->outlet_iid_(OUTLET_METERS);
+  if (iid >= meters && iid < meters + METER_COUNT) {
+    const uint8_t i = iid - meters;
+    return this->outlet_meters_[i].sensor != nullptr
+               ? format("%.*f", METERS[i].decimals, this->outlet_meters_[i].value)
+               : "";
+  }
+#endif
+  int value;
+  return this->value_(iid, value) ? format("%d", value) : "";
+}
+
 void HomeKitLock::get_characteristics_(Session &s, const std::string &query) {
   std::string items;
   bool failed = false;
@@ -1175,6 +1363,19 @@ int HomeKitLock::write_(Session &s, uint32_t iid, int value) {
     ESP_LOGI(TAG, "Identify");
     return HAP_OK;
   }
+#ifdef USE_HOMEKIT_LOCK_OUTLET
+  if (iid == this->outlet_iid_(OUTLET_ON)) {
+    if (value != 0 && value != 1)
+      return HAP_INVALID_VALUE;
+    const bool on = value == 1;
+    ESP_LOGI(TAG, "HomeKit: outlet %s", ONOFF(on));
+    this->on_outlet_state_(on, &s);  // the sender knows it already
+    this->outlet_->control(on);
+    // If the switch has not followed, HomeKit goes back to the real state
+    this->set_timeout("outlet", 1000, [this]() { this->on_outlet_state_(this->outlet_->state); });
+    return HAP_OK;
+  }
+#endif
   if (iid != IID_TARGET_STATE)
     return this->json_value_(iid).empty() ? HAP_NOT_FOUND : HAP_READ_ONLY;
   if (value != 0 && value != 1)
@@ -1222,13 +1423,12 @@ void HomeKitLock::put_characteristics_(Session &s, const std::string &body) {
       } else {
         JsonVariant ev = item["ev"], value = item["value"];
         if (!ev.isNull()) {
-          int unused;
-          if (!this->value_(iid, unused)) {
+          if (this->event_value_(iid).empty()) {
             status = HAP_NO_NOTIFICATION;
           } else if (ev.as<bool>()) {
-            s.subscriptions |= 1UL << iid;
+            s.subscriptions |= 1ULL << iid;
           } else {
-            s.subscriptions &= ~(1UL << iid);
+            s.subscriptions &= ~(1ULL << iid);
           }
         }
         if (status == HAP_OK && !value.isNull()) {
