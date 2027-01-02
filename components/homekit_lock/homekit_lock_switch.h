@@ -22,6 +22,11 @@ class SettingSwitch : public switch_::Switch, public Component, public Parented<
   virtual void apply_(bool state) = 0;
 };
 
+class EnabledSwitch : public SettingSwitch {
+ protected:
+  void apply_(bool state) override { this->parent_->set_enabled(state); }
+};
+
 class DoorSensorSwitch : public SettingSwitch {
  protected:
   void apply_(bool state) override { this->parent_->set_service_shown(SERVICE_DOOR_SENSOR, state); }

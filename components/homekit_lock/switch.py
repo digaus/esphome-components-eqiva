@@ -17,18 +17,20 @@ from . import (
 
 DEPENDENCIES = ["homekit_lock"]
 
+CONF_ENABLED = "enabled"
 CONF_PULL_LATCH = "pull_latch"
 
+EnabledSwitch = homekit_lock_ns.class_("EnabledSwitch", switch.Switch, cg.Component)
 DoorSensorSwitch = homekit_lock_ns.class_("DoorSensorSwitch", switch.Switch, cg.Component)
 DoorbellSwitch = homekit_lock_ns.class_("DoorbellSwitch", switch.Switch, cg.Component)
 PullLatchSwitch = homekit_lock_ns.class_("PullLatchSwitch", switch.Switch, cg.Component)
 
 
-def setting_schema(class_, icon):
+def setting_schema(class_, icon, restore_mode="RESTORE_DEFAULT_OFF"):
     return switch.switch_schema(
         class_,
         block_inverted=True,
-        default_restore_mode="RESTORE_DEFAULT_OFF",
+        default_restore_mode=restore_mode,
         entity_category=ENTITY_CATEGORY_CONFIG,
         icon=icon,
     )
@@ -38,6 +40,8 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(CONF_HOMEKIT_LOCK_ID): cv.use_id(HomeKitLock),
+            # OFF: the lock is not in Apple Home at all. The pairings stay.
+            cv.Optional(CONF_ENABLED): setting_schema(EnabledSwitch, "mdi:apple", "RESTORE_DEFAULT_ON"),
             # ON: the door_sensor of homekit_lock is a contact sensor in Apple Home
             cv.Optional(CONF_DOOR_SENSOR): setting_schema(DoorSensorSwitch, "mdi:door"),
             # ON: the doorbell of homekit_lock rings in Apple Home
@@ -46,7 +50,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_PULL_LATCH): setting_schema(PullLatchSwitch, "mdi:door-open"),
         }
     ),
-    cv.has_at_least_one_key(CONF_DOOR_SENSOR, CONF_DOORBELL, CONF_PULL_LATCH),
+    cv.has_at_least_one_key(CONF_ENABLED, CONF_DOOR_SENSOR, CONF_DOORBELL, CONF_PULL_LATCH),
 )
 
 
@@ -64,7 +68,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config):
-    for key in (CONF_DOOR_SENSOR, CONF_DOORBELL, CONF_PULL_LATCH):
+    for key in (CONF_ENABLED, CONF_DOOR_SENSOR, CONF_DOORBELL, CONF_PULL_LATCH):
         if key in config:
             var = await switch.new_switch(config[key])
             await cg.register_component(var, config[key])

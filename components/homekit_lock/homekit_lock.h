@@ -159,6 +159,8 @@ class HomeKitLock : public Component {
   void set_open_on_unlock(bool open) { this->open_on_unlock_ = open; }
   // The same as a setting at runtime; a lock that cannot open is unlocked.
   void set_pull_latch(bool pull) { this->pull_latch_ = pull; }
+  // Off: not in the network, no connections, no setup code. The pairings stay. On if nobody calls this.
+  void set_enabled(bool enabled);
   // Adds a configured service to the accessory or removes it, also at runtime. Shown if nobody calls this.
   void set_service_shown(OptionalService service, bool shown);
 
@@ -193,6 +195,7 @@ class HomeKitLock : public Component {
 
   // Network
   void start_server_();
+  void stop_server_();
   void accept_();
   void publish_mdns_();
   void update_mdns_();
@@ -285,6 +288,7 @@ class HomeKitLock : public Component {
   bool open_on_unlock_{false};
   bool pull_latch_{false};
   bool restart_requested_{false};
+  bool enabled_{true};
 
   Identity identity_{};
   ESPPreferenceObject identity_pref_;

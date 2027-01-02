@@ -175,7 +175,7 @@ sensor. [`example_web_ui.yaml`](example_web_ui.yaml) contains all of them except
 | Access times | `text_sensor/User Program`, `text/User Program Text`, `button/Read User Program`, `button/Save User Program` | `text_sensor/User Program`, `button/Read User Program` and `number/Admin User Slot` |
 | Log | `text_sensor/Lock Log`, `text_sensor/Last Log Entry`, `button/Read Log`, `button/Show Log`, `switch/Log Auto Read` | `text_sensor/Lock Log` and `button/Show Log` |
 | Finger rights (in the finger dialog) | `text_sensor/Access Entries`, `text_sensor/Access Program`, `text_sensor/Access Event`, `text/Access Key`, `select/Access Rights`, `text/Access Program Text`, `button/Save Access`, `button/Read Access` | all of them except `text_sensor/Access Event` (which adds the reason of a denied finger) |
-| Apple Home | `text_sensor/HomeKit Setup`, `button/Restart HomeKit`, `button/Reset HomeKit`, `switch/HomeKit Door Sensor`, `switch/HomeKit Pull Latch`, `switch/HomeKit Doorbell` | `text_sensor/HomeKit Setup` |
+| Apple Home | `text_sensor/HomeKit Setup`, `button/Restart HomeKit`, `button/Reset HomeKit`, `switch/HomeKit`, `switch/HomeKit Door Sensor`, `switch/HomeKit Pull Latch`, `switch/HomeKit Doorbell` | `text_sensor/HomeKit Setup` |
 | Matter | `text_sensor/Matter Setup`, `text_sensor/Matter Pairing Code`, `binary_sensor/Matter Commissioning Window`, `button/Open Matter Commissioning`, `button/Matter Factory Reset`, `switch/Matter Door Sensor`, `switch/Matter Pull Latch`, `switch/Matter Doorbell`, `switch/Matter Battery Percent` | `text_sensor/Matter Setup` |
 | Fingerprints | `text_sensor/Finger Event`, `text/Finger Names`, `number/Finger ID`, `number/Num Scans`, `button/Enroll`, `button/Cancel enroll`, `button/Remove finger`, `button/Remove all`, `sensor/Fingerprint Count`, `sensor/Fingerprint Capacity`, `sensor/Fingerprint Security Level`, `sensor/Fingerprint Last Finger ID`, `sensor/Fingerprint Last Confidence`, `select/State`, `select/Color`, `button/Set Color` | `text_sensor/Finger Event`, `number/Finger ID` and `button/Enroll` |
 | Firmware | `text/Firmware URL`, `button/Firmware Update` (URL update); `ota: - platform: web_server` (upload, no entity) | either |
@@ -393,6 +393,8 @@ homekit_lock:
 # Optional: settings that can be changed at runtime
 # switch:
 #   - platform: homekit_lock
+#     enabled:
+#       name: "HomeKit"              # OFF: not in Apple Home at all
 #     door_sensor:
 #       name: "HomeKit Door Sensor"  # shows the contact sensor in Apple Home or hides it
 #     doorbell:
@@ -481,7 +483,10 @@ with `return {};`, see "State" below.
   Changed values are sent at most every 5 seconds. `outlet_type` can also be changed at runtime with a lambda, e.g.
   `id(homekit).set_outlet_type(homekit_lock::OUTLET_FAN);`. No new pairing is needed, but Apple Home takes it for a new
   device: it forgets the room, the name and the automations of the old one.
-- **Switches** (`switch: - platform: homekit_lock`, all optional and `OFF` by default, the state survives a restart):
+- **Switches** (`switch: - platform: homekit_lock`, all optional, the state survives a restart; `OFF` by default except
+  `enabled`):
+  - `enabled`: `OFF`: HomeKit is off. The lock is not announced in the network, accepts no connection and shows no setup
+    code (the text sensors are empty). The pairings stay: after `ON`, Apple Home reaches the lock again. `ON` by default.
   - `door_sensor`: the contact sensor is only part of the accessory while the switch is `ON`; without the switch it
     always is. No new pairing is needed after a change, but expect that Apple Home forgets the automations of a sensor
     that disappears.

@@ -262,6 +262,7 @@ void HomeKitLock::reset_pairings() {
 // After every change between paired and unpaired. A generated code is only kept in RAM and works for one pairing.
 void HomeKitLock::update_setup_code_() {
   const bool paired = this->is_paired();
+  const bool open = this->enabled_ && !paired;  // somebody may pair
   // A pairing that is still running (reset or restart in the middle of it) belongs to the old code
   this->srp_ = nullptr;
   this->srp_owner_ = nullptr;
@@ -269,20 +270,20 @@ void HomeKitLock::update_setup_code_() {
     this->generated_ = nullptr;
     this->setup_code_ = 0;
     // Below 2^32 - 2^32 % 10^8, so that all codes are equally likely; without the trivial codes Apple refuses
-    while (!paired && (this->setup_code_ % 11111111 == 0 || this->setup_code_ == 12345678 ||
-                       this->setup_code_ == 87654321)) {
+    while (open && (this->setup_code_ % 11111111 == 0 || this->setup_code_ == 12345678 ||
+                    this->setup_code_ == 87654321)) {
       uint32_t value;
       random_bytes(reinterpret_cast<uint8_t *>(&value), sizeof(value));
       this->setup_code_ = value < 4200000000UL ? value % 100000000UL : 0;
     }
-    if (!paired)
+    if (open)
       ESP_LOGI(TAG, "Setup code: %s", this->setup_code_text_().c_str());
   }
 #ifdef USE_HOMEKIT_LOCK_SETUP_SENSOR
   if (this->setup_code_sensor_ != nullptr)
-    this->setup_code_sensor_->publish_state(paired ? "PAIRED" : this->setup_code_text_());
+    this->setup_code_sensor_->publish_state(open ? this->setup_code_text_() : paired && this->enabled_ ? "PAIRED" : "");
   if (this->setup_uri_sensor_ != nullptr)
-    this->setup_uri_sensor_->publish_state(paired ? "PAIRED" : this->setup_uri_());
+    this->setup_uri_sensor_->publish_state(open ? this->setup_uri_() : paired && this->enabled_ ? "PAIRED" : "");
 #endif
 }
 
@@ -351,13 +352,14 @@ std::string HomeKitLock::device_id_() const {
 void HomeKitLock::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "HomeKit Lock:\n"
+                "  Enabled: %s\n"
                 "  Name: %s\n"
                 "  Port: %u\n"
                 "  Device ID: %s\n"
                 "  Paired: %s\n"
                 "  Unlock also opens: %s\n"
                 "  Configuration number: %" PRIu32,
-                this->name_, this->port_, this->device_id_().c_str(), YESNO(this->is_paired()),
+                YESNO(this->enabled_), this->name_, this->port_, this->device_id_().c_str(), YESNO(this->is_paired()),
                 YESNO(this->open_on_unlock_ || this->pull_latch_), this->config_.number);
 #ifdef USE_HOMEKIT_LOCK_DOORBELL
   LOG_BINARY_SENSOR("  ", "Doorbell", this->doorbell_);
@@ -497,6 +499,15 @@ void HomeKitLock::on_outlet_meter_(OutletMeter meter, float value) {
 }
 #endif
 
+void HomeKitLock::set_enabled(bool enabled) {
+  if (enabled == this->enabled_)
+    return;
+  this->enabled_ = enabled;
+  if (this->config_.number == 0)
+    return;  // setup() follows
+  this->restart_requested_ = true;  // the loop does the rest: this may come from one of the connections it is working on
+}
+
 void HomeKitLock::set_service_shown(OptionalService service, bool shown) {
   const uint8_t hidden = shown ? this->hidden_services_ & ~service : this->hidden_services_ | service;
   if (hidden == this->hidden_services_)
@@ -581,6 +592,10 @@ void HomeKitLock::loop() {
     this->update_mdns_();
   }
 
+  if (!this->enabled_) {
+    this->stop_server_();
+    return;
+  }
   if (this->server_ == nullptr) {
     if (network::is_connected())
       this->start_server_();
@@ -627,6 +642,17 @@ void HomeKitLock::start_server_() {
     return;
   }
   this->publish_mdns_();
+}
+
+void HomeKitLock::stop_server_() {
+  if (this->server_ == nullptr)
+    return;
+  ESP_LOGI(TAG, "HomeKit is switched off");
+  this->sessions_.clear();
+  this->server_ = nullptr;
+#ifdef USE_ESP32
+  mdns_service_remove("_hap", "_tcp");
+#endif
 }
 
 void HomeKitLock::publish_mdns_() {

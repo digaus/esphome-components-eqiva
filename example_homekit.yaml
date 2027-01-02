@@ -124,6 +124,8 @@ switch:
   - platform: homekit_lock
     pull_latch:
       name: "HomeKit Pull Latch"   # ON: "unlock" in Apple Home also opens the door
+    # enabled:                     # OFF: the lock is not in Apple Home at all, the pairing stays
+    #   name: "HomeKit"
     # door_sensor:                 # ON: Apple Home shows the door sensor, e.g. to lock after closing
     #   name: "HomeKit Door Sensor"
     # doorbell:                    # ON: the doorbell button rings in Apple Home
