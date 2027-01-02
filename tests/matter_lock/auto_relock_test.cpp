@@ -256,6 +256,33 @@ static void test_door_unknown() {
   CHECK(s.run(600000) == -1);
 }
 
+// The Bluetooth scan was paused: the door was closed, but may have been opened since
+static void test_door_outdated() {
+  Sim s(60, Lock::UNLOCKED, Door::CLOSED);
+  CHECK(s.run(50000) == -1);
+  CHECK(s.set(Door::OUTDATED) == Change::CANCELLED);
+  CHECK(s.blocked_by("since its last report"));
+  CHECK(s.run(600000) == -1);
+  CHECK(s.unlock_command() == Change::NONE);
+  CHECK(s.set(Door::CLOSED) == Change::STARTED);  // may have been closed just now: the full time again
+  CHECK(s.run(100000) == 60000);
+
+  // Opened during the pause
+  Sim opened(1, Lock::UNLOCKED, Door::CLOSED);
+  CHECK(opened.set(Door::OUTDATED) == Change::CANCELLED);
+  CHECK(opened.set(Door::OPEN) == Change::NONE);
+  CHECK(opened.run(600000) == -1);
+  CHECK(opened.set(Door::CLOSED) == Change::STARTED);
+  CHECK(opened.run(20000) == 5000);
+
+  // Unlocked while outdated, e.g. because the lock had to be connected first
+  Sim unlocked(1, Lock::LOCKED, Door::OUTDATED);
+  CHECK(unlocked.set(Lock::UNLOCKED) == Change::NONE);
+  CHECK(unlocked.run(600000) == -1);
+  CHECK(unlocked.set(Door::CLOSED) == Change::STARTED);
+  CHECK(unlocked.run(20000) == 5000);
+}
+
 // Restart: everything unknown, AutoRelockTime is loaded last or first
 static void test_restart() {
   Sim s(0, Lock::UNKNOWN, Door::UNKNOWN);
@@ -432,6 +459,8 @@ static void test_attempts() {
   fail_three_times(s);
   CHECK(s.set(Door::UNKNOWN) == Change::NONE);
   CHECK(s.set(Door::CLOSED) == Change::NONE);  // not known to have been open
+  CHECK(s.set(Door::OUTDATED) == Change::NONE);
+  CHECK(s.set(Door::CLOSED) == Change::NONE);
   CHECK(s.set(Door::OPEN) == Change::NONE);
   CHECK(s.set(Door::CLOSED) == Change::STARTED);
   fail_three_times(s);
@@ -460,7 +489,7 @@ static void test_unlock_command() {
     CHECK(off.unlock_command() == Change::NONE);
     CHECK(!off.relock.running());
   }
-  for (Door door : {Door::OPEN, Door::UNKNOWN}) {
+  for (Door door : {Door::OPEN, Door::UNKNOWN, Door::OUTDATED}) {
     Sim s(1, Lock::UNLOCKED, door);
     CHECK(s.unlock_command() == Change::NONE);
     CHECK(s.run(100000) == -1);
@@ -518,7 +547,7 @@ static void test_condition() {
     CHECK(attempts.run(20000) == 5000);
     CHECK(attempts.locking_and_back() == Change::GAVE_UP);
   }
-  for (Door other : {Door::OPEN, Door::UNKNOWN}) {
+  for (Door other : {Door::OPEN, Door::UNKNOWN, Door::OUTDATED}) {
     Sim s(60, Lock::UNLOCKED, Door::CLOSED);
     s.condition = false;
     CHECK(s.run(600000) == -1);
@@ -535,6 +564,7 @@ int main() {
   test_lock_states();
   test_lock_unknown();
   test_door_unknown();
+  test_door_outdated();
   test_restart();
   test_automatic();
   test_attempts();

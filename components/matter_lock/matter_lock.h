@@ -5,6 +5,9 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
 #include "esphome/components/lock/lock.h"
+#ifdef USE_MATTER_LOCK_DOOR_SHELLY
+#include "esphome/components/shelly_dw/shelly_dw.h"
+#endif
 #ifdef USE_MATTER_LOCK_CONTACT_BATTERY
 #include "esphome/components/sensor/sensor.h"
 #endif
@@ -34,6 +37,10 @@ class MatterLock : public Component {
   void set_lock(lock::Lock *lock) { this->lock_ = lock; }
 #ifdef USE_MATTER_LOCK_DOOR
   void set_door_sensor(binary_sensor::BinarySensor *sensor) { this->door_sensor_ = sensor; }
+#endif
+#ifdef USE_MATTER_LOCK_DOOR_SHELLY
+  // Where door_sensor_ comes from: knows whether a report may have been missed
+  void set_door_shelly(shelly_dw::ShellyDW *shelly) { this->door_shelly_ = shelly; }
 #endif
 #ifdef USE_MATTER_LOCK_CONTACT
   // Whether controllers see the contact endpoint. May be called before setup().
@@ -102,6 +109,9 @@ class MatterLock : public Component {
 #ifdef USE_MATTER_LOCK_DOOR
   binary_sensor::BinarySensor *door_sensor_{nullptr};
   bool door_event_{false};  // whether DoorState is to be written with an event
+#endif
+#ifdef USE_MATTER_LOCK_DOOR_SHELLY
+  shelly_dw::ShellyDW *door_shelly_{nullptr};
 #endif
 #ifdef USE_MATTER_LOCK_CONTACT
   bool contact_enabled_{true};  // without a switch: always
