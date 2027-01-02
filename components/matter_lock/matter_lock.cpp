@@ -1,5 +1,6 @@
 #include "matter_lock.h"
 #include "esphome/core/log.h"
+#include "outlet_meter.h"
 
 #include <app-common/zap-generated/attributes/Accessors.h>
 #ifdef USE_MATTER_LOCK_CONTACT
@@ -347,6 +348,33 @@ static void write_doorbell_enabled(intptr_t context) {
 }
 #endif
 
+#ifdef USE_MATTER_LOCK_OUTLET
+namespace OnOff = chip::app::Clusters::OnOff;
+
+// Whether OnOff holds the real state. Before, the SDK sets it by itself: to the one before the restart or to what a
+// controller has stored as StartUpOnOff. Neither may switch the outlet, which has its own restore_mode. CHIP thread only.
+static bool outlet_reported = false;  // NOLINT
+
+static void write_outlet(intptr_t context) {
+  esp_matter_attr_val_t value = esp_matter_bool((context & 0xFF) != 0);
+  // report() and not update(), which would call on_attribute_update
+  esp_err_t err = esp_matter::attribute::report(static_cast<uint16_t>(context >> 8), OnOff::Id,
+                                                OnOff::Attributes::OnOff::Id, &value);
+  outlet_reported = true;
+  if (err != ESP_OK)
+    ESP_LOGW(TAG, "Could not report the outlet: %s", esp_err_to_name(err));
+}
+
+// Commands, scenes and timers of the SDK all end in a new value of OnOff
+static esp_err_t on_attribute_update(esp_matter::attribute::callback_type_t type, uint16_t endpoint, uint32_t cluster,
+                                     uint32_t attribute, esp_matter_attr_val_t *value, void * /* priv_data */) {
+  if (type == esp_matter::attribute::POST_UPDATE && endpoint == outlet_endpoint() && cluster == OnOff::Id &&
+      attribute == OnOff::Attributes::OnOff::Id && outlet_reported)
+    global_matter_lock->handle_outlet(value->val.b);
+  return ESP_OK;
+}
+#endif
+
 static bool schedule(chip::DeviceLayer::AsyncWorkFunct work, uint16_t endpoint, intptr_t value, const char *what) {
   CHIP_ERROR err = chip::DeviceLayer::PlatformMgr().ScheduleWork(work, (static_cast<intptr_t>(endpoint) << 8) | value);
   if (err != CHIP_NO_ERROR)
@@ -382,6 +410,19 @@ void MatterLock::setup() {
 #ifdef USE_MATTER_LOCK_DOORBELL
   this->doorbell_->add_full_state_callback(
       [this](optional<bool> /* previous */, optional<bool> /* current */) { this->report_doorbell_(); });
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET
+  this->outlet_->add_on_state_callback([this](bool /* state */) { this->update_(pending::Item::OUTLET_STATE); });
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+  for (uint8_t i = 0; i < outlet::METER_COUNT; i++) {
+    if (this->outlet_meters_[i] == nullptr)
+      continue;
+    const auto meter = static_cast<outlet::Meter>(i);
+    enable_meter(meter);
+    this->outlet_meters_[i]->add_on_state_callback([this, meter](float /* state */) { this->report_meter_(meter); });
+    this->report_meter_(meter);
+  }
 #endif
 }
 
@@ -421,6 +462,13 @@ void MatterLock::loop() {
 #endif
 #ifdef USE_MATTER_LOCK_CONTACT_BATTERY
   this->update_(pending::Item::CONTACT_BATTERY);
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET
+  this->update_(pending::Item::OUTLET_STATE);
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+  this->update_(pending::Item::OUTLET_POWER);
+  this->update_(pending::Item::OUTLET_ENERGY);
 #endif
   // The countdown may be running already, if AutoRelockTime has been written since the start
   if (!this->relock_.running() && !this->pending_.any())
@@ -536,6 +584,26 @@ bool MatterLock::hand_over_(pending::Item item) {
       return true;
     }
 #endif
+#ifdef USE_MATTER_LOCK_OUTLET
+    case pending::Item::OUTLET_STATE:
+      return schedule(write_outlet, outlet_endpoint(), this->outlet_->state, "outlet");
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+    case pending::Item::OUTLET_POWER: {
+      static constexpr uint8_t ENERGY_BIT = 1U << outlet::ENERGY;
+      const uint8_t changed = this->outlet_changed_ & ~ENERGY_BIT;
+      if (changed != 0 && !schedule(report_power, ENDPOINT_METER, changed, "outlet power"))
+        return false;
+      this->outlet_changed_ &= ENERGY_BIT;
+      return true;
+    }
+    case pending::Item::OUTLET_ENERGY:
+      if ((this->outlet_changed_ & (1U << outlet::ENERGY)) != 0 &&
+          !schedule(report_energy, ENDPOINT_METER, 0, "outlet energy"))
+        return false;
+      this->outlet_changed_ &= ~(1U << outlet::ENERGY);
+      return true;
+#endif
     default:
       return true;
   }
@@ -650,6 +718,44 @@ bool MatterLock::apply_doorbell_enabled() {
 }
 #endif
 
+#ifdef USE_MATTER_LOCK_OUTLET
+void MatterLock::handle_outlet(bool on) {
+  ESP_LOGI(TAG, "Matter switches the outlet %s", ONOFF(on));
+  // Hand over to the ESPHome main loop, as in handle_command
+  this->defer([this, on]() {
+    this->outlet_->control(on);
+    // If the switch has not followed, Matter goes back to the real state
+    this->set_timeout("outlet", 1000, [this]() { this->update_(pending::Item::OUTLET_STATE); });
+  });
+}
+#endif
+
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+void MatterLock::report_meter_(outlet::Meter meter) {
+  const sensor::Sensor *sensor = this->outlet_meters_[meter];
+  float value = sensor->state;
+  if (meter == outlet::ENERGY && sensor->get_unit_of_measurement_ref() == "kWh")
+    value *= 1000.0f;
+  if (!set_meter(meter, outlet::to_steps(meter, value)))
+    return;
+  // The values change all the time: Matter hears of them together, after a while. Bits are set as long as a report is
+  // on its way.
+  static constexpr uint8_t ENERGY_BIT = 1U << outlet::ENERGY;
+  const uint8_t bit = 1U << meter;
+  const uint8_t waiting = this->outlet_changed_ & (meter == outlet::ENERGY ? ENERGY_BIT : ~ENERGY_BIT);
+  this->outlet_changed_ |= bit;
+  if (waiting != 0)
+    return;
+  if (meter == outlet::ENERGY) {
+    this->set_timeout("outlet_energy", outlet::ENERGY_INTERVAL_MS,
+                      [this]() { this->update_(pending::Item::OUTLET_ENERGY); });
+  } else {
+    this->set_timeout("outlet_power", outlet::POWER_INTERVAL_MS,
+                      [this]() { this->update_(pending::Item::OUTLET_POWER); });
+  }
+}
+#endif
+
 void MatterLock::create_batteries() {
   // The values follow in work of its own, when all endpoints are enabled. So this has to be scheduled before
   // apply_contact_enabled.
@@ -745,6 +851,15 @@ void MatterLock::dump_config() {
 #ifdef USE_MATTER_LOCK_DOORBELL
   LOG_BINARY_SENSOR("  ", "Doorbell", this->doorbell_);
 #endif
+#ifdef USE_MATTER_LOCK_OUTLET
+  LOG_SWITCH("  ", "Outlet", this->outlet_);
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+  LOG_SENSOR("  ", "Outlet power", this->outlet_meters_[outlet::POWER]);
+  LOG_SENSOR("  ", "Outlet energy", this->outlet_meters_[outlet::ENERGY]);
+  LOG_SENSOR("  ", "Outlet voltage", this->outlet_meters_[outlet::VOLTAGE]);
+  LOG_SENSOR("  ", "Outlet current", this->outlet_meters_[outlet::CURRENT]);
+#endif
 }
 
 #ifdef USE_MATTER_LOCK_SWITCH
@@ -784,6 +899,9 @@ void on_cluster_init(chip::EndpointId endpoint) {
                                     esp_matter::ATTRIBUTE_FLAG_WRITABLE | esp_matter::ATTRIBUTE_FLAG_NONVOLATILE,
                                     esp_matter_uint32(0)) == nullptr)
     ESP_LOGW(TAG, "Could not create AutoRelockTime");
+#ifdef USE_MATTER_LOCK_OUTLET
+  esp_matter::attribute::set_callback(on_attribute_update);
+#endif
   global_matter_lock->create_batteries();
 #ifdef USE_MATTER_LOCK_CONTACT
   global_matter_lock->apply_contact_enabled();

@@ -161,11 +161,12 @@ if (SETS.has('finger')) {   // fingerprint_grow device (fingerprint.yaml): 3 fin
 if (SETS.has('fw')) {   // ota platforms web_server (upload) and http_request ("Firmware URL" + "Firmware Update")
   STATES = STATES.concat([['text/Firmware URL', '', null], ['button/Firmware Update', null, null]]);
 }
+let hkKept = '';   // "HomeKit Setup" from before HomeKit was switched off
 const options = (app) => [[`switch/${app} Door Sensor`, true, 'ON'], [`switch/${app} Pull Latch`, false, 'OFF'],
   [`switch/${app} Doorbell`, true, 'ON']];
 if (SETS.has('homekit')) {   // component homekit_lock: not in Apple Home yet; mode "hkpaired": already added
   STATES = STATES.concat([['text_sensor/HomeKit Setup', MODE === 'hkpaired' ? 'PAIRED' : 'X-HM://0062ZWRSYDEMO', null],
-    ['button/Restart HomeKit', null, null], ['button/Reset HomeKit', null, null]], options('HomeKit'));
+    ['switch/HomeKit', true, 'ON'], ['button/Restart HomeKit', null, null], ['button/Reset HomeKit', null, null]], options('HomeKit'));
 }
 if (SETS.has('matter')) {   // test codes of the Matter SDK
   STATES = STATES.concat([['text_sensor/Matter Setup', 'MT:Y.K9042C00KA0648G00', null], ['text_sensor/Matter Pairing Code', '3497-011-2332', null],
@@ -564,6 +565,11 @@ function handlePost(path, params) {
     publish(domain + '/' + name, value);
   } else if (domain === 'switch' && (action === 'turn_on' || action === 'turn_off')) {
     const on = action === 'turn_on';
+    if (name === 'HomeKit') {   // no code while it is off; the pairing stays
+      const setup = current.get('text_sensor/HomeKit Setup').value;
+      if (!on && setup) hkKept = setup;
+      publish('text_sensor/HomeKit Setup', on ? hkKept : '');
+    }
     publish('switch/' + name, on, on ? 'ON' : 'OFF');
   }
   return undefined;

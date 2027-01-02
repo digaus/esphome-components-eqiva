@@ -28,6 +28,9 @@ enum class Item : uint8_t {
   CONTACT_ENABLED,
   DOORBELL_ENABLED,
   DOORBELL,
+  OUTLET_STATE,
+  OUTLET_POWER,  // also voltage and current
+  OUTLET_ENERGY,
   COUNT,
 };
 

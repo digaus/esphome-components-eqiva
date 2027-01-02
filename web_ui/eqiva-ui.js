@@ -51,6 +51,7 @@ const N = {
   bAccSave: 'button/Save Access', bAccRead: 'button/Read Access',
   // Apple Home (component homekit_lock, optional): content of the HomeKit QR code, "PAIRED" once paired
   hkSetup: 'text_sensor/HomeKit Setup', bHkRestart: 'button/Restart HomeKit', bHkReset: 'button/Reset HomeKit',
+  hkOn: 'switch/HomeKit',   // OFF: no HomeKit at all, "HomeKit Setup" is empty then
   hkDoor: 'switch/HomeKit Door Sensor', hkLatch: 'switch/HomeKit Pull Latch', hkBell: 'switch/HomeKit Doorbell',
   // Matter (optional): content of the Matter QR code, the same as digits, ON while a controller can add the lock
   mtSetup: 'text_sensor/Matter Setup', mtCode: 'text_sensor/Matter Pairing Code', mtWindow: 'binary_sensor/Matter Commissioning Window',
@@ -731,6 +732,8 @@ const TXT = {
     optLatch: 'Pull the latch when unlocking',
     optLatchHint: 'Unlocking then opens the door.',
     optBell: 'Doorbell',
+    optOn: 'Apple Home',
+    optOnHint: 'Off: Apple Home does not see the lock. A pairing is kept.',
     hkBellHint: 'Rings in Apple Home: notification on the devices, chime on HomePods.',
     mtBellHint: 'Appears as a button for automations, not as a doorbell. As far as known, Apple Home does not support Matter doorbells.',
     optBattery: 'Lock battery in %',
@@ -1139,6 +1142,8 @@ const TXT = {
     optLatch: 'Beim Aufschließen Falle ziehen',
     optLatchHint: 'Aufschließen öffnet dann direkt die Tür.',
     optBell: 'Türklingel',
+    optOn: 'Apple Home',
+    optOnHint: 'Aus: Apple Home sieht das Schloss nicht. Eine Kopplung bleibt erhalten.',
     hkBellHint: 'Klingelt in Apple Home: Mitteilung auf den Geräten, Ton auf HomePods.',
     mtBellHint: 'Erscheint als Taste für Automationen, nicht als Türklingel. Apple Home unterstützt Matter-Türklingeln nach bisherigem Stand nicht.',
     optBattery: 'Batterie des Schlosses in %',
@@ -2494,9 +2499,14 @@ const optionSwitch = (key, name, hint) => (known(N[key]) ? `<div class="card-hea
 const optionSwitches = (c) => optionSwitch(`${c}Door`, tr.optDoor, tr.optDoorHint) + optionSwitch(`${c}Latch`, tr.optLatch, tr.optLatchHint)
   + optionSwitch(`${c}Bell`, tr.optBell, tr[`${c}BellHint`]);
 const hkOpen = () => st(N.hkSetup).startsWith('X-HM://');
-const hkText = () => (hkOpen() ? tr.pairOpen : tr.hkPaired);
+const hkOff = () => known(N.hkOn) && !isOn(N.hkOn);
+const hkText = () => (hkOff() ? tr.off : hkOpen() ? tr.pairOpen : tr.hkPaired);
 const mtText = () => (isOn(N.mtWindow) ? tr.pairOpen : tr.mtClosed);
 function renderHomekitCard() {
+  if (hkOff()) return `<section class="card" data-card="homekit" aria-label="Apple Home">
+    <div class="card-head"><h2>Apple Home</h2><span class="chip">${hkText()}</span></div>
+    ${optionSwitch('hkOn', tr.optOn, tr.optOnHint)}
+  </section>`;
   const uri = st(N.hkSetup); const open = hkOpen();
   const code = open ? String(parseInt(uri.slice(7, 16), 36) % 2 ** 27).padStart(8, '0').replace(/(...)(..)(...)/, '$1-$2-$3') : '';
   const restart = known(N.bHkRestart) ? `<button class="btn" data-a="restartHk">${ico('refresh', 18)} ${open ? tr.hkNewCode : tr.hkRestart}</button>` : '';
@@ -2506,7 +2516,7 @@ function renderHomekitCard() {
     ${restart}
     <p class="hint">${tr.hkHow}</p><p class="hint">${tr.hkOnce}</p>` : `<p class="hint">${tr.hkPairedHint}</p>
     ${restart}`}
-    ${optionSwitches('hk')}
+    ${optionSwitch('hkOn', tr.optOn, tr.optOnHint)}${optionSwitches('hk')}
     ${!open && known(N.bHkReset) ? `<button class="btn danger" data-a="resetHk">${ico('trash', 18)} ${tr.hkReset}</button>` : ''}
   </section>`;
 }

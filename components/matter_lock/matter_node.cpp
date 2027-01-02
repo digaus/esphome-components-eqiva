@@ -4,6 +4,7 @@
 #include "matter_node.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "outlet_meter.h"
 
 #include <app/server/Server.h>
 #include <crypto/CHIPCryptoPAL.h>
@@ -209,6 +210,33 @@ static bool create_doorbell_endpoint(esp_matter::node_t *node) {
 }
 #endif
 
+#ifdef USE_MATTER_LOCK_OUTLET
+static bool outlet_light = false;          // as set  // NOLINT
+static bool outlet_created_light = false;  // as Matter has it  // NOLINT
+
+void set_outlet_light(bool light) { outlet_light = light; }
+
+uint16_t outlet_endpoint() { return outlet_created_light ? ENDPOINT_LIGHT : ENDPOINT_OUTLET; }
+
+static bool create_outlet_endpoint(esp_matter::node_t *node) {
+  outlet_created_light = outlet_light;
+  auto *endpoint = create_endpoint(node, outlet_endpoint());
+  if (outlet_created_light) {
+    esp_matter::endpoint::on_off_light::config_t config{};
+    return endpoint != nullptr && check(esp_matter::endpoint::on_off_light::add(endpoint, &config), "light");
+  }
+  esp_matter::endpoint::on_off_plug_in_unit::config_t config{};
+  return endpoint != nullptr && check(esp_matter::endpoint::on_off_plug_in_unit::add(endpoint, &config), "outlet");
+}
+#endif
+
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+static bool create_meter_endpoint(esp_matter::node_t *node) {
+  auto *endpoint = create_endpoint(node, ENDPOINT_METER);
+  return endpoint != nullptr && check(add_meters(endpoint), "electrical sensor");
+}
+#endif
+
 static bool create_endpoints(esp_matter::node_t *node) {
   if (!create_lock_endpoint(node))
     return false;
@@ -218,6 +246,14 @@ static bool create_endpoints(esp_matter::node_t *node) {
 #endif
 #ifdef USE_MATTER_LOCK_DOORBELL
   if (!create_doorbell_endpoint(node))
+    return false;
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET
+  if (!create_outlet_endpoint(node))
+    return false;
+#endif
+#ifdef USE_MATTER_LOCK_OUTLET_METER
+  if (!create_meter_endpoint(node))
     return false;
 #endif
   return true;
