@@ -11,6 +11,7 @@ from esphome.const import (
     UNIT_DEGREES,
     UNIT_PERCENT,
 )
+from esphome.core import CORE
 
 CODEOWNERS = ["@digaus"]
 DEPENDENCIES = ["esp32_ble_tracker"]
@@ -54,6 +55,10 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await esp32_ble_tracker.register_ble_device(var, config)
+    # Reports of the door can be missed while the ESP connects to one of them
+    for component in ("eqiva_key_ble", "ble_client"):
+        for client in CORE.config.get(component, []):
+            cg.add(var.add_client(await cg.get_variable(client[CONF_ID])))
     if CONF_MAC_ADDRESS in config:
         cg.add(var.set_address(config[CONF_MAC_ADDRESS].as_hex))
     if CONF_DOOR in config:

@@ -10,32 +10,40 @@
 // tells the state of the door.
 namespace shelly_dw_report {
 
-// The tracker also starts a scan that has reached its duration (5 minutes) again, without stopping it. That only takes
-// a moment and is not a pause, unless something delays the start.
-static constexpr uint32_t MAX_RESTART_MS = 1000;
+// Without a scan, or between two loops. The tracker starts a scan that has reached its duration (5 minutes) again
+// without stopping it, that only takes a moment and is not a pause. While the loop is blocked the scan goes on, but
+// after about a second the queue of ESPHome is full and new reports are dropped.
+static constexpr uint32_t MAX_GAP_MS = 1000;
+// After a blocked loop: reports that are older than the dropped ones are still in the queue, it takes a few loops
+static constexpr uint32_t QUEUE_MS = 1000;
 
 class DoorReport {
  public:
-  // To be called in every loop with the state of the tracker. now: in ms, may overflow. Returns true if the last report
-  // has just become outdated.
-  bool scan(bool running, bool stopping, uint32_t now) {
+  // To be called in every loop. running: the tracker scans. paused: it is stopping the scan, or the ESP is connecting
+  // to a device, then reports can be missed even if the tracker still scans. now: in ms, may overflow. Returns true if
+  // the last report has just become outdated.
+  bool scan(bool running, bool paused, uint32_t now) {
     const bool was_current = this->current_;
-    // Running before and now: no pause, even if the loop was blocked for a while
-    if (!(running && this->running_) && (stopping || now - this->last_running_ > MAX_RESTART_MS))
+    if (now - this->last_loop_ > MAX_GAP_MS) {
+      this->old_queue_ = true;
+      this->blocked_until_ = now;
+    } else if (now - this->blocked_until_ > QUEUE_MS) {
+      this->old_queue_ = false;
+    }
+    this->last_loop_ = now;
+    if (paused || now - this->last_running_ > MAX_GAP_MS)
       this->current_ = false;
-    this->running_ = running;
     if (running)
       this->last_running_ = now;
     return was_current && !this->current_;
   }
 
-  // To be called for every report of the door, also a repeated one. Not running: it still comes in while the scan is
-  // being stopped, so a later one can already be missed. Returns true if the last one was outdated.
-  bool report(bool running, uint32_t now) {
-    if (!running)
-      return false;
-    this->scan(true, false, now);  // the scan may have started again since the last loop
-    if (this->current_)
+  // To be called for every report of the door, also a repeated one. It does not count if a later one may already have
+  // been missed: during a pause, or from the queue after a blocked loop. Returns true if the last one was outdated and
+  // this one counts.
+  bool report(bool running, bool paused, uint32_t now) {
+    this->scan(running, paused, now);  // may have changed since the last loop
+    if (!running || paused || this->old_queue_ || this->current_)
       return false;
     this->current_ = true;
     return true;
@@ -45,7 +53,9 @@ class DoorReport {
 
  protected:
   uint32_t last_running_{0};
-  bool running_{false};
+  uint32_t last_loop_{0};
+  uint32_t blocked_until_{0};
+  bool old_queue_{false};
   bool current_{false};
 };
 

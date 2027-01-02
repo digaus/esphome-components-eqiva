@@ -642,15 +642,20 @@ e.g. for a second app.
   - `auto_relock_condition` should be `false` while the lock is not connected, as above. Otherwise the lock command stays
     pending and is sent after the next connect, even if the door is open by then.
   - It therefore needs the power mode `fast` (default) or `balanced`. With `eco` the lock is mostly not connected, so it
-    is only locked after the next connect, which can take an hour or longer. With `shelly_dw` it is then mostly not
-    locked at all, because every connect also pauses the scan, see the next point.
+    is only locked after the next connect, which can take an hour or longer.
+  - **Do not rely on the automatic locking with `power_mode: eco` and a `shelly_dw`:** the door then mostly stays
+    unlocked, because every connect also pauses the scan, see below. This is new: the first version of `matter_lock`
+    locked it after the next connect, but also if the door had been opened while the ESP was connecting.
   - Call `unlock_requested()` before every unlock or open that does not come from Matter, as above. The time then starts
     again, so that the automatic locking cannot replace that command.
   - Keep the scan for a Bluetooth door sensor running (`continuous: true`, no `esp32_ble_tracker.stop_scan`), otherwise
-    the ESP does not notice that the door was opened. Connecting to the lock and a firmware update still pause it. If
-    `door_sensor_id` is the `door` of a `shelly_dw`, the automatic locking stops after such a pause, and the time starts
-    with the next report of the Shelly: when the door moves, otherwise about every 30 minutes. With another Bluetooth
-    sensor a door that was opened during the pause can be locked.
+    the ESP does not notice that the door was opened. Every Bluetooth connection that the ESP opens still pauses it, not
+    only the one to this lock, but also one to a second lock or of a `ble_client`. So does a firmware update.
+  - If `door_sensor_id` is the `door` of a `shelly_dw`, such a pause stops the automatic locking, also a time that is
+    already running. It starts again with the next report of the Shelly: when the door moves, otherwise about every 30
+    minutes. The same applies if the ESP was blocked for more than a second. So with a device that is connected every
+    minute, a time of 3 minutes never ends and the door stays unlocked.
+  - With another Bluetooth sensor a door that was opened during the pause can be locked.
   - A lock that reports an unknown position (`LOCK_STATE_JAMMED` in the example) is not locked automatically until it
     reports "unlocked" again.
   - Removing the lock from the app does not switch it off. Switch it off in the app first, or use "Matter Factory Reset".

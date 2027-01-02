@@ -44,16 +44,31 @@ void ShellyDW::set_mac_address(const std::string &text) {
   this->set_address(address);
 }
 
+bool ShellyDW::scan_running_() const {
+  return this->parent_->get_scanner_state() == esp32_ble_tracker::ScannerState::RUNNING;
+}
+
+// The tracker only stops the scan for a connect that it starts itself. eqiva_key_ble.connect and ble_client.connect
+// start it directly, the tracker then goes on.
+bool ShellyDW::scan_paused_() const {
+  using esp32_ble_tracker::ClientState;
+  if (this->parent_->get_scanner_state() == esp32_ble_tracker::ScannerState::STOPPING)
+    return true;
+  for (const auto *client : this->clients_) {
+    const ClientState state = client->state();
+    if (state == ClientState::DISCOVERED || state == ClientState::CONNECTING || state == ClientState::CONNECTED)
+      return true;  // not ESTABLISHED yet
+  }
+  return false;
+}
+
 void ShellyDW::loop() {
-  using esp32_ble_tracker::ScannerState;
-  const ScannerState state = this->parent_->get_scanner_state();
-  if (this->door_report_.scan(state == ScannerState::RUNNING, state == ScannerState::STOPPING, millis()))
-    ESP_LOGD(TAG, "The scan is paused, the door may have moved since its last report");
+  if (this->door_report_.scan(this->scan_running_(), this->scan_paused_(), millis()))
+    ESP_LOGD(TAG, "A report of the door may have been missed, waiting for the next one");
 }
 
 void ShellyDW::door_reported_() {
-  const bool running = this->parent_->get_scanner_state() == esp32_ble_tracker::ScannerState::RUNNING;
-  if (this->door_report_.report(running, millis()))
+  if (this->door_report_.report(this->scan_running_(), this->scan_paused_(), millis()))
     this->door_current_callback_.call();
 }
 
